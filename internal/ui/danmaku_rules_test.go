@@ -105,13 +105,19 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 		}
 	}
 
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	sess := &uiDanmakuSession{}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	rulesMgr := app.NewDanmakuRules(store, post, func() {})
+	rulesMgr := app.NewDanmakuRules(store, post, notify)
 	t.Cleanup(rulesMgr.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, DanmakuRules: rulesMgr,
 		Pages: pages, Assets: assets, Preferences: store, Theme: theme.Default(),
 	})
@@ -126,6 +132,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	// 1. Toggle default show danmaku -> persists in store.
 	state.Focus = danmakuPrefShow
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -141,6 +148,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	// 2. Open Area picker (modalDrawer) -> initial focus on current selection (index 0 = upper), select Top (index 2).
 	state.Focus = danmakuPrefArea
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -149,6 +157,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	}
 	state.Focus = danmakuPickerOptionID(2)
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -158,6 +167,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	// Re-open Area picker -> MUST default focus to index 2 (currently selected Top)!
 	state.Focus = danmakuPrefArea
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -170,6 +180,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	// 3. Enter Block Rules subview and open Add Rule editor (modalFrameless).
 	state.Focus = danmakuPrefBlocklist
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -185,6 +196,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	// Validation: empty submit -> RuleRequired.
 	state.Focus = danmakuEditorSave
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -197,6 +209,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	view.danmakuUI.draft.body = "not-a-uid"
 	state.Focus = danmakuEditorSave
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -209,6 +222,7 @@ func TestDanmakuSettingsRulesEditorFilteringAndCapabilityHiding(t *testing.T) {
 	view.danmakuUI.draft.body = "spoiler"
 	state.Focus = danmakuEditorSave
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()

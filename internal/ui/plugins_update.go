@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/plugin"
@@ -132,134 +133,138 @@ func (v *View) startPluginUpdate() {
 	pluginID := st.installed.ID
 	offer := st.offer
 	v.PluginCatalog.Update(pluginID, offer, func(out app.PluginUpdateOutcome) {
-		if out.Canceled {
-			return
-		}
-		if out.Err != nil {
-			st.phase = pluginUpdateError
-			st.failure = v.pluginTransferErrorMessage(out.Err)
-			st.retryable = out.Retryable
-			if out.Retryable {
-				v.State.Focus, v.reveal = pluginUpdateRetryBtn, true
-			} else {
-				v.State.Focus, v.reveal = app.CloseModal, true
+		v.dispatch(func() {
+			if out.Canceled {
+				return
 			}
-			return
-		}
-		l := v.Assets.Text.Plugins
-		name := out.Receipt.Name
-		if name == "" {
-			name = st.installed.Name
-		}
-		v.State.Back()
-		if v.pluginsUI.selectedInstalledID != "" {
-			v.State.Focus, v.reveal = pluginsDetailVersion, true
-		} else {
-			v.State.Focus, v.reveal = pluginsInstalledFocus(out.Receipt.ID), true
-		}
-		v.showSettingsFeedback(fmt.Sprintf(l.UpdateSuccessToast, name, out.Receipt.Version))
+			if out.Err != nil {
+				st.phase = pluginUpdateError
+				st.failure = v.pluginTransferErrorMessage(out.Err)
+				st.retryable = out.Retryable
+				if out.Retryable {
+					v.State.Focus, v.reveal = pluginUpdateRetryBtn, true
+				} else {
+					v.State.Focus, v.reveal = app.CloseModal, true
+				}
+				return
+			}
+			l := v.Assets.Text.Plugins
+			name := out.Receipt.Name
+			if name == "" {
+				name = st.installed.Name
+			}
+			v.State.Back()
+			if v.pluginsUI.selectedInstalledID != "" {
+				v.State.Focus, v.reveal = pluginsDetailVersion, true
+			} else {
+				v.State.Focus, v.reveal = pluginsInstalledFocus(out.Receipt.ID), true
+			}
+			v.showSettingsFeedback(fmt.Sprintf(l.UpdateSuccessToast, name, out.Receipt.Version))
+		})
 	})
 }
 
 type pluginUpdateDialogPage struct{}
 
-func (pluginUpdateDialogPage) Render(c *ui.Context, p *PageContext) {
+func (pluginUpdateDialogPage) Render(p *PageContext) {
 	v := p.host
-	st := &v.pluginsUI.update
-	l, colors := p.Assets.Text.Plugins, p.Theme.Colors
+	ui.Dynamic(func() {
+		v.pluginsSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		st := &v.pluginsUI.update
+		l, colors := p.Assets.Text.Plugins, p.Theme.Colors
 
-	p.region("plugin-update-actions", nil)
+		p.region("plugin-update-actions", nil)
 
-	name := st.installed.Name
-	if name == "" {
-		name = st.offer.Item.Manifest.Name
-	}
-	versionLine := name
-	if st.installed.Version != "" && st.offer.Item.Manifest.Version != "" {
-		versionLine += " \u00b7 " + st.installed.Version + " \u2192 " + st.offer.Item.Manifest.Version
-	}
+		name := st.installed.Name
+		if name == "" {
+			name = st.offer.Item.Manifest.Name
+		}
+		versionLine := name
+		if st.installed.Version != "" && st.offer.Item.Manifest.Version != "" {
+			versionLine += " \u00b7 " + st.installed.Version + " \u2192 " + st.offer.Item.Manifest.Version
+		}
 
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		switch st.phase {
-		case pluginUpdateConfirm:
-			body := versionLine
-			if st.offer.Item.Repository != "" {
-				body += "\n" + l.SourceLabel + " \u00b7 " + st.offer.Item.Repository
-				if st.offer.Item.Release.TagName != "" {
-					body += " (" + st.offer.Item.Release.TagName + ")"
-				}
-			}
-			p.framelessHeader(c, "PLUGINS \u00b7 UPDATE", "refresh", l.UpdateDialogTitle, body)
-
-			addedSet := make(map[string]bool, len(st.offer.AddedPermissions))
-			for _, host := range st.offer.AddedPermissions {
-				addedSet[strings.ToLower(strings.TrimSpace(host))] = true
-			}
-			expanded := len(st.offer.AddedPermissions) > 0
-			domains := st.offer.Item.Permissions
-
-			if st.installed.Kind == plugin.ThemeKind {
-				expanded = false
-				ui.Text(c, l.ThemeUpdateConfirmBody).FillWidth().Margin(24, 0, 0, 0).
-					FontSize(19).LineHeight(1.6).TextColor(paint(colors.Text.Secondary))
-			} else if st.installed.Kind == plugin.LocaleKind {
-				expanded = false
-				ui.Text(c, l.LocaleUpdateConfirmBody).FillWidth().Margin(24, 0, 0, 0).
-					FontSize(19).LineHeight(1.6).TextColor(paint(colors.Text.Secondary))
-			} else if expanded && len(domains) > 0 {
-				ui.Text(c, l.InstallPermissionsIntro).FillWidth().Margin(24, 0, 14, 0).
-					FontSize(19).LineHeight(1.6).TextColor(paint(colors.Text.Secondary))
-				p.renderPluginPermissionList(c, domains, addedSet)
-			} else {
-				ui.Text(c, l.UpdateNoNewPermissions).FillWidth().Margin(24, 0, 0, 0).
-					FontSize(19).LineHeight(1.6).TextColor(paint(colors.Text.Secondary))
-			}
-
-			confirmLabel := l.UpdateConfirmAction
-			if expanded {
-				confirmLabel = l.UpdateConfirmAllowAction
-			}
-			ui.Row(c.Key("plugin-update-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-				p.styledButton(c, confirmLabel, "", pluginUpdateConfirmBtn, "plugin-update-actions", func() {
-					v.startPluginUpdate()
-				}, p.framelessButtonAppearance())
-				p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "plugin-update-actions", func() {
-					p.State.Back()
-				}, p.framelessButtonAppearance())
-			})
-
-		case pluginUpdatePending:
-			p.framelessHeader(c, "PLUGINS \u00b7 UPDATING", "refresh", l.UpdatePendingTitle, versionLine)
-			ui.Row(c).FillWidth().Margin(28, 0, 0, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-				p.loadingSpinner(c, 32)
-				ui.Text(c, l.UpdatePendingBody).Grow(1).MinWidth(0).FontSize(19).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
-			})
-			ui.Row(c.Key("plugin-update-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-				p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "plugin-update-actions", func() {
-					if v.PluginCatalog != nil {
-						v.PluginCatalog.CancelUpdate()
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			switch st.phase {
+			case pluginUpdateConfirm:
+				body := versionLine
+				if st.offer.Item.Repository != "" {
+					body += "\n" + l.SourceLabel + " \u00b7 " + st.offer.Item.Repository
+					if st.offer.Item.Release.TagName != "" {
+						body += " (" + st.offer.Item.Release.TagName + ")"
 					}
-					p.State.Back()
-				}, p.framelessButtonAppearance())
-			})
+				}
+				p.framelessHeader("PLUGINS \u00b7 UPDATE", "refresh", l.UpdateDialogTitle, body)
 
-		case pluginUpdateError:
-			body := st.failure
-			if body == "" {
-				body = l.InstallErrNetwork
-			}
-			body += "\n" + l.UpdateFailedPreserved
-			p.framelessHeader(c, "PLUGINS \u00b7 ERROR", "wifi", l.UpdateFailedTitle, body)
-			ui.Row(c.Key("plugin-update-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-				if st.retryable {
-					p.styledButton(c, l.InstallRetryAction, "refresh", pluginUpdateRetryBtn, "plugin-update-actions", func() {
+				addedSet := make(map[string]bool, len(st.offer.AddedPermissions))
+				for _, host := range st.offer.AddedPermissions {
+					addedSet[strings.ToLower(strings.TrimSpace(host))] = true
+				}
+				expanded := len(st.offer.AddedPermissions) > 0
+				domains := st.offer.Item.Permissions
+
+				if st.installed.Kind == plugin.ThemeKind {
+					expanded = false
+					ui.Text(l.ThemeUpdateConfirmBody).Style(s.Width(s.Fill), s.Margin(24, 0, 0, 0), s.FontSize(19), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Secondary)))
+				} else if st.installed.Kind == plugin.LocaleKind {
+					expanded = false
+					ui.Text(l.LocaleUpdateConfirmBody).Style(s.Width(s.Fill), s.Margin(24, 0, 0, 0), s.FontSize(19), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Secondary)))
+				} else if expanded && len(domains) > 0 {
+					ui.Text(l.InstallPermissionsIntro).Style(s.Width(s.Fill), s.Margin(24, 0, 14, 0), s.FontSize(19), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Secondary)))
+					p.renderPluginPermissionList(domains, addedSet)
+				} else {
+					ui.Text(l.UpdateNoNewPermissions).Style(s.Width(s.Fill), s.Margin(24, 0, 0, 0), s.FontSize(19), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Secondary)))
+				}
+
+				confirmLabel := l.UpdateConfirmAction
+				if expanded {
+					confirmLabel = l.UpdateConfirmAllowAction
+				}
+				ui.Row().Key("plugin-update-actions").Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
+					p.styledButton(confirmLabel, "", pluginUpdateConfirmBtn, "plugin-update-actions", func() {
 						v.startPluginUpdate()
 					}, p.framelessButtonAppearance())
+					p.styledButton(p.Assets.Text.Cancel, "", app.CloseModal, "plugin-update-actions", func() {
+						p.State.Back()
+					}, p.framelessButtonAppearance())
+				})
+
+			case pluginUpdatePending:
+				p.framelessHeader("PLUGINS \u00b7 UPDATING", "refresh", l.UpdatePendingTitle, versionLine)
+				ui.Row().Style(s.Width(s.Fill), s.Margin(28, 0, 0, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+					p.loadingSpinner(32)
+					ui.Text(l.UpdatePendingBody).Style(s.Grow(1), s.MinWidth(0), s.FontSize(19), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Muted)))
+				})
+				ui.Row().Key("plugin-update-actions").Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
+					p.styledButton(p.Assets.Text.Cancel, "", app.CloseModal, "plugin-update-actions", func() {
+						if v.PluginCatalog != nil {
+							v.PluginCatalog.CancelUpdate()
+						}
+						p.State.Back()
+					}, p.framelessButtonAppearance())
+				})
+
+			case pluginUpdateError:
+				body := st.failure
+				if body == "" {
+					body = l.InstallErrNetwork
 				}
-				p.styledButton(c, l.InstallRetryLater, "", app.CloseModal, "plugin-update-actions", func() {
-					p.State.Back()
-				}, p.framelessButtonAppearance())
-			})
-		}
+				body += "\n" + l.UpdateFailedPreserved
+				p.framelessHeader("PLUGINS \u00b7 ERROR", "wifi", l.UpdateFailedTitle, body)
+				ui.Row().Key("plugin-update-actions").Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
+					if st.retryable {
+						p.styledButton(l.InstallRetryAction, "refresh", pluginUpdateRetryBtn, "plugin-update-actions", func() {
+							v.startPluginUpdate()
+						}, p.framelessButtonAppearance())
+					}
+					p.styledButton(l.InstallRetryLater, "", app.CloseModal, "plugin-update-actions", func() {
+						p.State.Back()
+					}, p.framelessButtonAppearance())
+				})
+			}
+		})
 	})
 }

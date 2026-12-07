@@ -161,17 +161,22 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	creds := newMemoryCreds()
-	var view *View
-	auth := app.NewAuth(creds, post, func() {}, func() {
+	auth := app.NewAuth(creds, post, notify, func() {
 		if view != nil {
 			view.SyncAccountActivity()
 		}
-	}, func() {})
+	}, notify)
 	t.Cleanup(auth.Close)
-	following := app.NewFollowingFeed(post, func() {})
+	following := app.NewFollowingFeed(post, notify)
 	t.Cleanup(following.Close)
 
 	view = newTestView(t, Options{
@@ -202,11 +207,11 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 	// Load Account A & Account B into credential store and switch cleanly via auth.
 	_ = creds.Save(entry.SourceID, entry.ID, []byte(`{"selected":"acc-a","accounts":[{"account":{"id":"acc-a","name":"Account A"},"data":{"csrf":"a"}},{"account":{"id":"acc-b","name":"Account B"},"data":{"csrf":"b"}}]}`))
 	auth.Close()
-	auth = app.NewAuth(creds, post, func() {}, func() {
+	auth = app.NewAuth(creds, post, notify, func() {
 		if view != nil {
 			view.SyncAccountActivity()
 		}
-	}, func() {})
+	}, notify)
 	t.Cleanup(auth.Close)
 	view.Auth = auth
 	view.SyncEntry()
@@ -225,6 +230,7 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 
 	// Move right on top tabs -> immediately switches to live tab.
 	state.Focus = followingTabAll
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
@@ -240,6 +246,7 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 
 	// Open Creator Alpha from avatar strip -> unfollow -> return -> Alpha pruned from Following!
 	state.Focus = followingCreatorFocus("c1")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()
@@ -251,6 +258,7 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 		t.Fatalf("expected Creator page for c1, got page=%s creator=%v", state.Page, view.creator)
 	}
 	state.Focus = creatorFollowFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for len(sess.followCalls) == 0 {
@@ -281,6 +289,7 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 
 	// Open VideoDetail from remaining update card -> Back restores exact update card focus!
 	state.Focus = followingUpdateFocus(ref2)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()
@@ -295,8 +304,9 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 	}
 
 	// Scroll updates shelf horizontally so card 0 would be scrolled off-screen; Down from avatar still targets visible update card.
-	view.following.updatesScroll.X = 1200
+	view.following.updatesScrollState().ScrollTo(1200, 0)
 	state.Focus = followingCreatorFocus("c2")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
@@ -306,6 +316,7 @@ func TestFollowingGuestTabsCreatorUnfollowSyncAndAccountSwitch(t *testing.T) {
 
 	// Open See All modal and close it cleanly.
 	state.Focus = followingUpdatesAll
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -374,18 +385,23 @@ func TestFollowingHidesLiveTabWithoutLiveCapabilityAndUsesRequestError(t *testin
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	creds := newMemoryCreds()
 	_ = creds.Save(entry.SourceID, entry.ID, []byte(`{"selected":"u1","accounts":[{"account":{"id":"u1","name":"Listener"},"data":{}}]}`))
-	var view *View
-	auth := app.NewAuth(creds, post, func() {}, func() {
+	auth := app.NewAuth(creds, post, notify, func() {
 		if view != nil {
 			view.SyncAccountActivity()
 		}
-	}, func() {})
+	}, notify)
 	t.Cleanup(auth.Close)
-	following := app.NewFollowingFeed(post, func() {})
+	following := app.NewFollowingFeed(post, notify)
 	t.Cleanup(following.Close)
 
 	view = newTestView(t, Options{

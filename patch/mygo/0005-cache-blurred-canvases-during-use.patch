@@ -1,0 +1,258 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Sun, 20 Dec 2026 14:02:10 +0800
+Subject: [PATCH 5/6] cache-blurred-canvases-during-use
+
+---
+ internal/gpu/metal/metal.go | 105 ++++++++++++++++++++++++++++--------
+ internal/scene/scene.go     |   7 ++-
+ ui/effect.go                |   8 ++-
+ 3 files changed, 90 insertions(+), 30 deletions(-)
+
+diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
+index 4ac0090..cda8fc5 100644
+--- a/internal/gpu/metal/metal.go
++++ b/internal/gpu/metal/metal.go
+@@ -370,6 +370,11 @@ type texture struct {
+ 	gpu bool
+ }
+ 
++type imageBlurKey struct {
++	id, version uint64
++	area        scene.Backdrop
++}
++
+ // drawState is what drawing scenes into a target keeps from frame to
+ // frame: a frame's, and each canvas's.
+ type drawState struct {
+@@ -502,8 +507,11 @@ type Renderer struct {
+ 	// (gpu.Builder.BlurredImage), the first used of them, and blurTmp the
+ 	// textures their passes go through; stopsTex is the texture of the
+ 	// stops of the scene drawn.
+-	blurred  []texture
+-	used     int
++	// blurredCache holds blurred retained canvases keyed independently of draw
++	// order while frames continue referencing them.
++	blurred      []texture
++	blurredCache map[imageBlurKey]*texture
++	used         int
+ 	blurTmp  [2]texture
+ 	stopsTex id
+ 	frame    uint64
+@@ -1256,7 +1264,12 @@ func (r *Renderer) track(cb id) {
+ 
+ // encode encodes drawing s into target, whole, returning the
+ // autoreleased command buffer, not yet committed.
+-func (r *Renderer) encode(s *scene.Scene, target id) (id, error) {
++func (r *Renderer) encode(s *scene.Scene, target id) (cb id, err error) {
++	defer func() {
++		if err != nil {
++			r.forgetFrames()
++		}
++	}()
+ 	cb, built, err := r.prepare(s)
+ 	if err != nil {
+ 		return 0, err
+@@ -1315,6 +1328,8 @@ func (r *Renderer) prepare(s *scene.Scene) (cb id, built *scene.Scene, err error
+ 	if built, err = r.build(cb, s, &r.drawState); err != nil {
+ 		return 0, nil, err
+ 	}
++	r.sweepCanvases()
++	r.sweepBlurredCache()
+ 	return cb, built, nil
+ }
+ 
+@@ -1744,10 +1759,18 @@ func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr
+ 	}
+ 	src := id(r.imageTexture(img))
+ 	w, h := bk.Size()
+-	f := &r.formats[0]
+ 	if src == 0 || w <= 0 || h <= 0 {
+ 		return 0
+ 	}
++	var key imageBlurKey
++	if img.Scene != nil {
++		key = imageBlurKey{id: img.ID(), version: img.Version(), area: bk}
++		if cached := r.blurredCache[key]; cached != nil && cached.tex != 0 {
++			cached.lastFrame = r.frame
++			return uintptr(cached.tex)
++		}
++	}
++	f := &r.formats[0]
+ 	if f.downPipe == 0 {
+ 		if err := r.makePipelines(f); err != nil {
+ 			return 0
+@@ -1765,11 +1788,25 @@ func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr
+ 			t.w, t.h = nw, nh
+ 		}
+ 	}
++	if key.id != 0 {
++		tex := r.newTexture(w, h, pixelFormatBGRA8Unorm, usageRenderTarget|usageShaderRead, nil, 0)
++		if tex == 0 {
++			return 0
++		}
++		if err := r.encodeBlurPasses(cb, f, src, tex, w, h, bk); err != nil {
++			release(&tex)
++			return 0
++		}
++		if r.blurredCache == nil {
++			r.blurredCache = make(map[imageBlurKey]*texture)
++		}
++		r.blurredCache[key] = &texture{tex: tex, w: w, h: h, lastFrame: r.frame}
++		return uintptr(tex)
++	}
+ 	if r.used == len(r.blurred) {
+ 		r.blurred = append(r.blurred, texture{})
+ 	}
+ 	out := &r.blurred[r.used]
+-	r.used++
+ 	if out.tex == 0 || out.w != w || out.h != h {
+ 		release(&out.tex)
+ 		if out.tex = r.newTexture(w, h, pixelFormatBGRA8Unorm, usageRenderTarget|usageShaderRead, nil, 0); out.tex == 0 {
+@@ -1778,25 +1815,43 @@ func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr
+ 		}
+ 		out.w, out.h = w, h
+ 	}
++	if err := r.encodeBlurPasses(cb, f, src, out.tex, w, h, bk); err != nil {
++		return 0
++	}
++	r.used++
++	return uintptr(out.tex)
++}
++
++func (r *Renderer) encodeBlurPasses(cb id, f *formatState, src, dst id, w, h int, bk scene.Backdrop) error {
+ 	p := gpu.ImageDownPass(bk)
+ 	if bk.Radius == 0 {
+-		if err := r.pass(cb, f.downPipe, src, out.tex, w, h, &p); err != nil {
+-			return 0
+-		}
+-		return uintptr(out.tex)
++		return r.pass(cb, f.downPipe, src, dst, w, h, &p)
+ 	}
+ 	if err := r.pass(cb, f.downPipe, src, r.blurTmp[0].tex, w, h, &p); err != nil {
+-		return 0
++		return err
+ 	}
+ 	p = gpu.ImageBlurPass(bk, [2]int32{1, 0})
+ 	if err := r.pass(cb, f.blurPipe, r.blurTmp[0].tex, r.blurTmp[1].tex, w, h, &p); err != nil {
+-		return 0
++		return err
+ 	}
+ 	p = gpu.ImageBlurPass(bk, [2]int32{0, 1})
+-	if err := r.pass(cb, f.blurPipe, r.blurTmp[1].tex, out.tex, w, h, &p); err != nil {
+-		return 0
++	return r.pass(cb, f.blurPipe, r.blurTmp[1].tex, dst, w, h, &p)
++}
++
++func (r *Renderer) discardBlurredCache() {
++	for key, t := range r.blurredCache {
++		release(&t.tex)
++		delete(r.blurredCache, key)
++	}
++}
++
++func (r *Renderer) sweepBlurredCache() {
++	for key, t := range r.blurredCache {
++		if t.lastFrame != r.frame {
++			release(&t.tex)
++			delete(r.blurredCache, key)
++		}
+ 	}
+-	return uintptr(out.tex)
+ }
+ 
+ // readBackdrop encodes the passes computing the backdrop bk of what
+@@ -2172,6 +2227,11 @@ var noPartial = runtime.GOOS == "ios" || os.Getenv("MYGO_PARTIAL") == "0"
+ func (r *Renderer) forgetFrames() {
+ 	r.ages.Reset()
+ 	r.diff.Invalidate()
++	// An abandoned command buffer may not have written the cached textures.
++	for _, canvas := range r.canvases {
++		canvas.ver = 0
++	}
++	r.discardBlurredCache()
+ }
+ 
+ // fit sizes the layer and its drawables for frames of w×h pixels at
+@@ -2220,6 +2280,7 @@ func (r *Renderer) releaseTextures() {
+ 	for i := range r.blurred {
+ 		release(&r.blurred[i].tex)
+ 	}
++	r.discardBlurredCache()
+ 	r.blurred, r.used = nil, 0
+ 	for i := range r.blurTmp {
+ 		release(&r.blurTmp[i].tex)
+@@ -2499,11 +2560,7 @@ func (r *Renderer) FrameInfo() string {
+ // sweepEvery is how many frames go by between sweeps.
+ const sweepEvery = 120
+ 
+-// sweepIfDue sweeps once sweepEvery frames went by since the last sweep.
+-// Every frame presented calls it, whether render drew it at once or
+-// finishPending once its drawable came: frames of an animation mostly
+-// take the second way, and counting only the first, they swept seldom if
+-// ever, while each frame's transient canvases piled up on the GPU.
++// sweepIfDue frees images and idle pooled canvases after sweepEvery frames.
+ func (r *Renderer) sweepIfDue() {
+ 	if len(r.video.images) != 0 {
+ 		r.sweepVideo()
+@@ -2514,8 +2571,8 @@ func (r *Renderer) sweepIfDue() {
+ 	}
+ }
+ 
+-// sweep frees the textures of images no frame drew for a while, and
+-// those of canvases gone, or transient and not drawn this frame.
++// sweep frees the textures of images no frame drew for a while and idle
++// pooled canvas render targets.
+ func (r *Renderer) sweep() {
+ 	for key, t := range r.images {
+ 		if r.frame-t.lastFrame > 240 {
+@@ -2534,6 +2591,12 @@ func (r *Renderer) sweep() {
+ 		t.drawState.release()
+ 		return true
+ 	})
++}
++
++// sweepCanvases recycles or frees canvases that went away or were scoped to
++// drawing a layer that is no longer used. In-flight command buffers retain
++// the textures and buffers they encoded.
++func (r *Renderer) sweepCanvases() {
+ 	for key, t := range r.canvases {
+ 		if c := t.canvas.Value(); c == nil || c.Transient && t.lastFrame != r.frame {
+ 			delete(r.canvases, key)
+diff --git a/internal/scene/scene.go b/internal/scene/scene.go
+index 5b9b5e8..794eb16 100644
+--- a/internal/scene/scene.go
++++ b/internal/scene/scene.go
+@@ -542,10 +542,9 @@ type Image struct {
+ 	// PixVersion is the version Pix holds.
+ 	Scene      *Scene
+ 	PixVersion uint64
+-	// Transient marks a canvas drawn anew in every frame that shows it,
+-	// as an element's effect layer: renderers free its texture once
+-	// frames stop drawing it, rather than once it is collected, which
+-	// the little memory it takes of Go's heap may put off for minutes.
++	// Transient marks a canvas whose GPU texture is needed only while
++	// frames draw it, as with an element's effect layer. The texture
++	// can be freed as soon as the canvas leaves the frame.
+ 	Transient bool
+ 	// Restore re-creates Pix when a renderer needs the pixels after an
+ 	// owner dropped them, to upload or to draw them again, and Dropped
+diff --git a/ui/effect.go b/ui/effect.go
+index 13bf1b9..a4135c3 100644
+--- a/ui/effect.go
++++ b/ui/effect.go
+@@ -629,11 +629,9 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer
+ 			// Its top left w×h pixels, sharing its texture.
+ 			st.bmp = &Bitmap{img: st.img, w: w, h: h}
+ 		}
+-		// A kept layer (a Cache's, a group's) keeps its texture while
+-		// frames that leave it as it is draw elsewhere; one an effect or
+-		// a blur draws anew is freed
+-		// once frames stop drawing it.
+-		st.img.Transient = !st.cache && !st.slide && !st.group || p.copying
++		// The canvas is needed only while the layer is drawn. Cache keeps
++		// its content version steady across those frames.
++		st.img.Transient = true
+ 		ls := st.img.Scene
+ 		ls.Reset(st.img.W, st.img.H, scene.Color{})
+ 		part := st.img.W != w || st.img.H != h

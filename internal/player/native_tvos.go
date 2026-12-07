@@ -148,34 +148,34 @@ var (
 		vtHardwareDecode      func(uint32) bool
 
 		// Framework string constants.
-		kCVPixelBufferPixelFormatTypeKey      objc.ID
-		kCMFmtExtTransferFunction             uintptr
-		kCMFmtExtAltTransferCharacteristics   uintptr
-		kCMFmtExtColorPrimaries               uintptr
-		kCMFmtTransferPQ                      uintptr
-		kCMFmtTransferHLG                     uintptr
-		uiAppWillResignActiveNotification     objc.ID
-		uiAppDidBecomeActiveNotification      objc.ID
+		kCVPixelBufferPixelFormatTypeKey          objc.ID
+		kCMFmtExtTransferFunction                 uintptr
+		kCMFmtExtAltTransferCharacteristics       uintptr
+		kCMFmtExtColorPrimaries                   uintptr
+		kCMFmtTransferPQ                          uintptr
+		kCMFmtTransferHLG                         uintptr
+		uiAppWillResignActiveNotification         objc.ID
+		uiAppDidBecomeActiveNotification          objc.ID
 		avPlayerItemDidPlayToEndNotification      objc.ID
 		avPlayerItemFailedToPlayNotification      objc.ID
 		avPlayerItemFailedErrorKey                objc.ID
 		avPlayerItemPlaybackStalledNotification   objc.ID
 		avPlayerItemNewAccessLogEntryNotification objc.ID
-		avDisplayModeSwitchStartNotification    objc.ID
-		avDisplayModeSwitchEndNotification      objc.ID
-		avDisplayModeSwitchSettingsNotification objc.ID
-		avLayerVideoGravityResizeAspect         objc.ID
-		avLayerVideoGravityResizeAspectFill     objc.ID
-		avAudioSessionCategoryPlayback          objc.ID
-		avAudioSessionModeMoviePlayback         objc.ID
-		avAudioSessionModeDefault               objc.ID
-		avAudioSessionInterruptionNotification  objc.ID
-		avAudioSessionInterruptionTypeKey       objc.ID
-		avAudioSessionInterruptionOptionKey     objc.ID
-		avMediaTypeAudio                      objc.ID
-		avMediaTypeVideo                      objc.ID
-		avMediaCharacteristicAudible          objc.ID
-		avMediaCharacteristicContainsHDRVideo objc.ID
+		avDisplayModeSwitchStartNotification      objc.ID
+		avDisplayModeSwitchEndNotification        objc.ID
+		avDisplayModeSwitchSettingsNotification   objc.ID
+		avLayerVideoGravityResizeAspect           objc.ID
+		avLayerVideoGravityResizeAspectFill       objc.ID
+		avAudioSessionCategoryPlayback            objc.ID
+		avAudioSessionModeMoviePlayback           objc.ID
+		avAudioSessionModeDefault                 objc.ID
+		avAudioSessionInterruptionNotification    objc.ID
+		avAudioSessionInterruptionTypeKey         objc.ID
+		avAudioSessionInterruptionOptionKey       objc.ID
+		avMediaTypeAudio                          objc.ID
+		avMediaTypeVideo                          objc.ID
+		avMediaCharacteristicAudible              objc.ID
+		avMediaCharacteristicContainsHDRVideo     objc.ID
 
 		// Cached selectors.
 		selAlloc, selInit, selRetain, selRelease                    objc.SEL
@@ -205,15 +205,15 @@ var (
 		selIsEqual, selIsEqualToString                              objc.SEL
 		selLoadValuesAsynchronously, selStatusOfValueForKey         objc.SEL
 		selCancelLoading, selIsPlayable                             objc.SEL
-		selInitWithPixelBufferAttrs, selAddOutput, selRemoveOutput objc.SEL
-		selPause, selSetRate, selSeekToTime, selCancelPendingSeeks objc.SEL
-		selCurrentTime, selDuration, selLoadedTimeRanges           objc.SEL
-		selCMTimeRangeValue, selStatus, selError, selCode            objc.SEL
-		selDomain, selLocalizedDescription                            objc.SEL
-		selTimeControlStatus, selReasonForWaitingToPlay            objc.SEL
-		selIsReadyForDisplay                                       objc.SEL
-		selAccessLog, selEvents, selLastObject                     objc.SEL
-		selNumberOfStalls, selNumberOfDroppedVideoFrames           objc.SEL
+		selInitWithPixelBufferAttrs, selAddOutput, selRemoveOutput  objc.SEL
+		selPause, selSetRate, selSeekToTime, selCancelPendingSeeks  objc.SEL
+		selCurrentTime, selDuration, selLoadedTimeRanges            objc.SEL
+		selCMTimeRangeValue, selStatus, selError, selCode           objc.SEL
+		selDomain, selLocalizedDescription                          objc.SEL
+		selTimeControlStatus, selReasonForWaitingToPlay             objc.SEL
+		selIsReadyForDisplay                                        objc.SEL
+		selAccessLog, selEvents, selLastObject                      objc.SEL
+		selNumberOfStalls, selNumberOfDroppedVideoFrames            objc.SEL
 		selIndicatedBitrate, selObservedBitrate, selDurationWatched objc.SEL
 		selTracks, selIsEnabled, selAssetTrack, selMediaType        objc.SEL
 		selMediaSelectionGroup, selOptions, selDisplayName          objc.SEL
@@ -239,15 +239,15 @@ var (
 		selHandleModeSwitchSettings, selHandleAudioInterruption     objc.SEL
 
 		// Retained constant NSStrings.
-		strPlayable               objc.ID
-		strPreferredDisplayCrit   objc.ID
-		strAvailMediaChars        objc.ID
-		strStatus                 objc.ID
-		strTracks                 objc.ID
-		strReadyForDisplay        objc.ID
-		assetLoadKeys             objc.ID
-		layerClass                objc.Class
-		observerClass             objc.Class
+		strPlayable             objc.ID
+		strPreferredDisplayCrit objc.ID
+		strAvailMediaChars      objc.ID
+		strStatus               objc.ID
+		strTracks               objc.ID
+		strReadyForDisplay      objc.ID
+		assetLoadKeys           objc.ID
+		layerClass              objc.Class
+		observerClass           objc.Class
 	}
 
 	observerMu sync.Mutex
@@ -830,8 +830,10 @@ type tvosPlayer struct {
 	audioClosed           bool
 
 	remoteTargets      []remoteCommandTarget
+	nowPlayingArt      objc.ID
 	nowPlayingArtImg   objc.ID
 	nowPlayingArtBlock objc.Block
+	nowPlayingArtBytes []byte
 }
 
 // NewNative is owned by the UIKit main thread, including its disposal.
@@ -1572,7 +1574,7 @@ func (p *tvosPlayer) applyForwardBuffer(item objc.ID) {
 func (p *tvosPlayer) attachBackdropOutputIfSafe() {
 	n := &tvosNative
 	item := n.getObj(p.player, n.selCurrentItem)
-	if item == 0 || p.videoOutput != 0 || p.hdrVideo {
+	if item == 0 || p.videoOutput != 0 || p.audioOnly || !p.resolvedVideoFormat || p.hdrVideo || p.seeking || !n.getBool(p.layer, n.selIsReadyForDisplay) {
 		return
 	}
 	// Only attach 8-bit BGRA frame sampling to SDR items on demand (pause,
@@ -1614,7 +1616,7 @@ func (p *tvosPlayer) applyRate() {
 	allowBackgroundAudio := p.audioOnly && !p.foreground
 	if (!p.foreground && !allowBackgroundAudio) || (!p.fullscreen && !p.preview && !p.audioOnly) || p.audioInterrupted || p.seeking || p.ended || p.rate == 0 {
 		n.getObj(p.player, n.selPause)
-		if !p.audioOnly && p.fullscreen && !p.hdrVideo && n.getBool(p.layer, n.selIsReadyForDisplay) && !p.seeking {
+		if !p.audioOnly && p.fullscreen && p.resolvedVideoFormat && !p.hdrVideo && n.getBool(p.layer, n.selIsReadyForDisplay) && !p.seeking {
 			p.attachBackdropOutputIfSafe()
 			p.sampleBackdropAt(n.caCurrentMediaTime())
 		}

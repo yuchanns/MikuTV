@@ -3,6 +3,7 @@
 package player
 
 import (
+	"bytes"
 	"log"
 	"sync"
 	"unsafe"
@@ -17,9 +18,9 @@ const (
 )
 
 var (
-	mpOnce    sync.Once
-	mpLoaded  bool
-	mpNative  struct {
+	mpOnce   sync.Once
+	mpLoaded bool
+	mpNative struct {
 		keyTitle    objc.ID
 		keyArtist   objc.ID
 		keyAlbum    objc.ID
@@ -141,6 +142,10 @@ type remoteCommandTarget struct {
 
 func (p *tvosPlayer) clearNowPlayingArtwork() {
 	n := &tvosNative
+	if p.nowPlayingArt != 0 {
+		n.getObj(p.nowPlayingArt, n.selRelease)
+		p.nowPlayingArt = 0
+	}
 	if p.nowPlayingArtBlock != 0 {
 		p.nowPlayingArtBlock.Release()
 		p.nowPlayingArtBlock = 0
@@ -149,6 +154,7 @@ func (p *tvosPlayer) clearNowPlayingArtwork() {
 		n.getObj(p.nowPlayingArtImg, n.selRelease)
 		p.nowPlayingArtImg = 0
 	}
+	p.nowPlayingArtBytes = nil
 }
 
 func (p *tvosPlayer) setNowPlaying(info NowPlayingInfo) {
@@ -191,13 +197,16 @@ func (p *tvosPlayer) setNowPlaying(info NowPlayingInfo) {
 	}
 	mp.setObjectForKey(dict, mp.selSetObjectForKey, mp.numberWithDouble(nsNum, mp.selNumberWithDouble, info.Rate), mp.keyRate)
 
+	var newArt objc.ID
 	var newImg objc.ID
 	var newBlock objc.Block
+	reusedArt := false
 	if len(info.Artwork) > 0 && mp.keyArtwork != 0 {
-		data := mp.dataWithBytesLength(objc.ID(objc.GetClass("NSData")), mp.selDataWithBytesLength, unsafe.Pointer(&info.Artwork[0]), uintptr(len(info.Artwork)))
-		if data != 0 {
-			img := n.withObj(objc.ID(objc.GetClass("UIImage")), mp.selImageWithData, data)
-			if img != 0 {
+		if p.nowPlayingArt != 0 && bytes.Equal(p.nowPlayingArtBytes, info.Artwork) {
+			mp.setObjectForKey(dict, mp.selSetObjectForKey, p.nowPlayingArt, mp.keyArtwork)
+			reusedArt = true
+		} else if data := mp.dataWithBytesLength(objc.ID(objc.GetClass("NSData")), mp.selDataWithBytesLength, unsafe.Pointer(&info.Artwork[0]), uintptr(len(info.Artwork))); data != 0 {
+			if img := n.withObj(objc.ID(objc.GetClass("UIImage")), mp.selImageWithData, data); img != 0 {
 				n.getObj(img, n.selRetain)
 				sz := mp.getSize(img, mp.selSize)
 				artBlock := objc.NewBlock(func(_ objc.Block, _ cgSize) objc.ID {
@@ -207,7 +216,7 @@ func (p *tvosPlayer) setNowPlaying(info NowPlayingInfo) {
 				art := mp.initArtworkWithBounds(alloc, mp.selInitWithBoundsHandler, sz, artBlock)
 				if art != 0 {
 					mp.setObjectForKey(dict, mp.selSetObjectForKey, art, mp.keyArtwork)
-					n.getObj(art, n.selRelease)
+					newArt = art
 					newImg = img
 					newBlock = artBlock
 				} else {
@@ -219,10 +228,14 @@ func (p *tvosPlayer) setNowPlaying(info NowPlayingInfo) {
 	}
 	n.setObj(center, mp.selSetNowPlayingInfo, dict)
 	// Release previous artwork only after the center holds the new dictionary.
-	if newImg != 0 || len(info.Artwork) == 0 {
+	if !reusedArt && (newArt != 0 || len(info.Artwork) == 0) {
 		p.clearNowPlayingArtwork()
-		p.nowPlayingArtImg = newImg
-		p.nowPlayingArtBlock = newBlock
+		if newArt != 0 {
+			p.nowPlayingArt = newArt
+			p.nowPlayingArtImg = newImg
+			p.nowPlayingArtBlock = newBlock
+			p.nowPlayingArtBytes = bytes.Clone(info.Artwork)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -19,7 +20,7 @@ const (
 	playerLiveChatGroup                 = "player-live-chat"
 )
 
-func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current playbackItem) {
+func (p *PageContext) liveChatPanel(drawer ui.Element, current playbackItem) {
 	v, s := p.host, &p.host.player
 	colors, text := p.Theme.Colors, p.Assets.Text
 	entry, _ := p.State.Current()
@@ -29,9 +30,10 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 	if v.LiveChat != nil {
 		snap = v.LiveChat.Snapshot()
 	}
+	scroll := s.liveChatScrollState()
 	if s.liveChatAutoFollow && snap.Revision != s.liveChatLastRev {
 		s.liveChatLastRev = snap.Revision
-		s.liveChatScroll.Y = math.MaxFloat32
+		scroll.ScrollTo(0, math.MaxFloat32)
 	}
 
 	viewers := snap.Viewers
@@ -45,23 +47,19 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 
 	drawer.Children(func() {
 		// Header: [LIVE] Live Chat + viewer count
-		ui.Row(c.Key("live-chat-header")).FillWidth().Height(110).Padding(25, 31).Gap(14).
-			AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).Radius(5).
-				Background(paint(colors.Accent.Primary)).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(paint(colors.Accent.Foreground))
-				ui.Text(c, text.Following.LiveBadge).FontSize(13).FontWeight(650).LetterSpacing(0.8).
-					TextColor(paint(colors.Accent.Foreground))
+		ui.Row().Key("live-chat-header").Style(style.Width(style.Fill), style.Height(110), style.Padding(25, 31), style.Gap(14), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Padding(5, 10), style.Gap(6), style.Align(style.Center), style.Radius(5), style.Background(paint(colors.Accent.Primary))).Children(func() {
+				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(paint(colors.Accent.Foreground)))
+				ui.Text(text.Following.LiveBadge).Style(style.FontSize(13), style.FontWeight(650), style.LetterSpacing(0.8), style.TextColor(paint(colors.Accent.Foreground)))
 			})
-			ui.Text(c, text.Playback.LiveChatTitle).FontSize(27).FontWeight(550).
-				TextColor(paint(colors.Text.Primary)).SingleLine()
-			ui.Spacer(c).Grow(1)
+			ui.Text(text.Playback.LiveChatTitle).Style(style.FontSize(27), style.FontWeight(550), style.TextColor(paint(colors.Text.Primary)), style.SingleLine(true))
+			ui.Spacer().Style(style.Grow(1))
 			if viewers != nil && *viewers > 0 {
-				ui.Text(c, catalogViews(*viewers, text.Home)+" "+text.Playback.LiveChatViewers).
-					FontSize(16).TextColor(paint(colors.Text.Secondary)).SingleLine()
+				ui.Text(catalogViews(*viewers, text.Home)+" "+text.Playback.LiveChatViewers).
+					Style(style.FontSize(16), style.TextColor(paint(colors.Text.Secondary)), style.SingleLine(true))
 			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(withAlpha(colors.Playback.Foreground, 0x0f))
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(withAlpha(colors.Playback.Foreground, 0x0f)))
 
 		if snap.Status == provider.LiveChatConnecting || snap.Status == provider.LiveChatReconnecting || showReconnect {
 			statusText := text.Playback.LiveChatConnecting
@@ -74,11 +72,10 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 				statusText = text.Playback.LiveChatDisconnected
 				statusColor = paint(colors.Status.Error.Foreground)
 			}
-			ui.Row(c.Key("live-chat-status")).FillWidth().Padding(12, 31).Gap(12).AlignItems(ui.Center).
-				Background(withAlpha(colors.Surface.Raised, 0x70)).Children(func() {
-				ui.Text(c, statusText).Grow(1).Shrink(1).FontSize(16).TextColor(statusColor).MaxLines(1)
+			ui.Row().Key("live-chat-status").Style(style.Width(style.Fill), style.Padding(12, 31), style.Gap(12), style.Align(style.Center), style.Background(withAlpha(colors.Surface.Raised, 0x70))).Children(func() {
+				ui.Text(statusText).Style(style.Grow(1), style.Shrink(1), style.FontSize(16), style.TextColor(statusColor), style.MaxLines(1))
 				if showReconnect {
-					p.styledButton(c, text.Playback.Reconnect, "refresh", playerLiveChatReconnect, playerLiveChatGroup, func() {
+					p.styledButton(text.Playback.Reconnect, "refresh", playerLiveChatReconnect, playerLiveChatGroup, func() {
 						if v.LiveChat != nil {
 							v.LiveChat.Reconnect()
 						}
@@ -92,19 +89,22 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 		}
 
 		// Scrollable chat message feed (focus indicated by subtle background tint, no vertical bar per §7).
-		scrollFocused := p.paintFocus() == playerLiveChatScroll
-		scrollFill := ui.Transparent
-		if scrollFocused {
-			scrollFill = withAlpha(colors.Focus.Background, 0x06)
-		}
-		feed := ui.Scroll(c.Key("live-chat-scroll")).FillWidth().Grow(1).TrackScroll(&s.liveChatScroll).
-			Background(scrollFill).Focusable().Label(text.Playback.LiveChatTitle)
+		feed := ui.ScrollView().Key("live-chat-scroll").Style(
+			style.Width(style.Fill), style.Grow(1),
+			style.Background(func() style.Color {
+				if p.isFocused(playerLiveChatScroll) {
+					return withAlpha(colors.Focus.Background, 0x06)
+				}
+				return style.Transparent
+			}),
+		).TrackScroll(scroll).
+			Focusable().Label(text.Playback.LiveChatTitle)
 		p.bindDirection(feed, playerLiveChatScroll, playerLiveChatGroup, func(dir app.Direction) bool {
 			switch dir {
 			case app.Up:
-				if s.liveChatScroll.Y > 0 {
+				if scroll.Y() > 0 {
 					s.liveChatAutoFollow = false
-					s.liveChatScroll.ScrollTo(0, max(0, s.liveChatScroll.Y-140), focusScroll)
+					scroll.ScrollTo(0, max(0, scroll.Y()-140), focusScroll)
 					return true
 				}
 				if showReconnect {
@@ -113,10 +113,10 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 				}
 				return true
 			case app.Down:
-				if s.liveChatScroll.Y < s.liveChatScroll.MaxY-2 {
-					nextY := min(s.liveChatScroll.MaxY, s.liveChatScroll.Y+140)
-					s.liveChatScroll.ScrollTo(0, nextY, focusScroll)
-					if nextY >= s.liveChatScroll.MaxY-4 {
+				if scroll.Y() < scroll.MaxY()-2 {
+					nextY := min(scroll.MaxY(), scroll.Y()+140)
+					scroll.ScrollTo(0, nextY, focusScroll)
+					if nextY >= scroll.MaxY()-4 {
 						s.liveChatAutoFollow = true
 					}
 					return true
@@ -132,13 +132,13 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 			return false
 		})
 		feed.Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 30, 24, 30).Gap(22).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(18, 30, 24, 30), style.Gap(22)).Children(func() {
 				if len(snap.Messages) == 0 {
 					empty := text.Playback.LiveChatEmpty
 					if snap.Status == provider.LiveChatConnecting {
 						empty = text.Playback.LiveChatConnecting
 					}
-					ui.Text(c, empty).Margin(24, 0, 0, 0).FontSize(19).TextColor(paint(colors.Text.Muted))
+					ui.Text(empty).Style(style.Margin(24, 0, 0, 0), style.FontSize(19), style.TextColor(paint(colors.Text.Muted)))
 					return
 				}
 				for idx, msg := range snap.Messages {
@@ -154,9 +154,9 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 					if key == "" {
 						key = fmt.Sprintf("m-%d", idx)
 					}
-					ui.Column(c.Key("chat-msg/"+key)).FillWidth().Gap(5).Children(func() {
-						ui.Text(c, author).FillWidth().FontSize(17).LineHeight(1.45).TextColor(authorColor).MaxLines(1)
-						ui.Text(c, msg.Body).FillWidth().FontSize(23).LineHeight(1.6).TextColor(paint(colors.Text.Primary))
+					ui.Column().Key("chat-msg/"+key).Style(style.Width(style.Fill), style.Gap(5)).Children(func() {
+						ui.Text(author).Style(style.Width(style.Fill), style.FontSize(17), style.LineHeight(1.45), style.TextColor(authorColor), style.MaxLines(1))
+						ui.Text(msg.Body).Style(style.Width(style.Fill), style.FontSize(23), style.LineHeight(1.6), style.TextColor(paint(colors.Text.Primary)))
 					})
 				}
 			})
@@ -164,27 +164,32 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 
 		// Bottom compose bar (hidden if source does not declare live.chatWrite; disabled when muted).
 		if canWrite {
-			ui.Box(c).FillWidth().Height(1).Background(withAlpha(colors.Playback.Foreground, 0x0f))
-			ui.Box(c.Key("live-chat-compose-bar")).FillWidth().Height(85).Padding(15, 25).Children(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(withAlpha(colors.Playback.Foreground, 0x0f)))
+			ui.Box().Key("live-chat-compose-bar").Style(style.Width(style.Fill), style.Height(85), style.Padding(15, 25)).Children(func() {
 				if snap.Muted {
 					mutedLabel := text.Playback.LiveChatMuted
-					ui.Row(c.Key("live-chat-muted")).Fill().Padding(0, 17).Gap(13).AlignItems(ui.Center).
-						Radius(12).Background(paint(colors.Disabled.Background)).
-						Border(1, withAlpha(colors.Playback.Foreground, 0x10)).IgnoreInput(true).Children(func() {
-						ui.Icon(c, p.Assets.Icon("comment")).Size(23, 23).TextColor(paint(colors.Disabled.Foreground))
-						ui.Text(c, mutedLabel).FontSize(21).TextColor(paint(colors.Disabled.Foreground)).SingleLine()
+					ui.Row().Key("live-chat-muted").Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 17), style.Gap(13), style.Align(style.Center), style.Radius(12), style.Background(paint(colors.Disabled.Background)), style.BorderWidth(1), style.BorderColor(withAlpha(colors.Playback.Foreground, 0x10))).IgnoreInput(true).Children(func() {
+						ui.Icon(p.Assets.Icon("comment")).Style(style.Width(23), style.Height(23), style.TextColor(paint(colors.Disabled.Foreground)))
+						ui.Text(mutedLabel).Style(style.FontSize(21), style.TextColor(paint(colors.Disabled.Foreground)), style.SingleLine(true))
 					})
 					return
 				}
-				focused := p.paintFocus() == playerLiveCompose
-				fill, ink := ui.Transparent, paint(colors.Text.Secondary)
-				border := withAlpha(colors.Playback.Foreground, 0x18)
-				if focused {
-					fill, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-					border = paint(colors.Focus.Ring)
+				inkFn := func() style.Color {
+					if p.isFocused(playerLiveCompose) {
+						return paint(colors.Focus.Foreground)
+					}
+					return paint(colors.Text.Secondary)
 				}
-				btn := ui.Button(c.Key(string(playerLiveCompose)), "").Label(text.Playback.LiveChatSend).
-					Fill().Padding(0, 17).Radius(12).Background(fill).Border(1, border).
+				btn := ui.Button("").Key(string(playerLiveCompose)).Label(text.Playback.LiveChatSend).
+					Style(
+						style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 17), style.Radius(12), style.BorderWidth(1),
+						style.Dynamic(func() style.Attr {
+							if p.isFocused(playerLiveCompose) {
+								return style.Of(style.Background(paint(colors.Focus.Background)), style.BorderColor(paint(colors.Focus.Ring)))
+							}
+							return style.Of(style.Background(style.Transparent), style.BorderColor(withAlpha(colors.Playback.Foreground, 0x18)))
+						}),
+					).
 					OnClick(func() { p.dispatch(func() { p.beginLiveChatCompose(playerLiveCompose) }) })
 				p.bindDirection(btn, playerLiveCompose, playerLiveChatGroup, func(dir app.Direction) bool {
 					if dir == app.Up {
@@ -197,9 +202,9 @@ func (p *PageContext) liveChatPanel(c *ui.Context, drawer ui.Element, current pl
 					return false
 				})
 				btn.Children(func() {
-					ui.Row(c).Fill().Gap(13).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, p.Assets.Icon("comment")).Size(23, 23).TextColor(ink)
-						ui.Text(c, text.Playback.LiveChatSend).FontSize(21).TextColor(ink).SingleLine()
+					ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(13), style.Align(style.Center)).Children(func() {
+						ui.Icon(p.Assets.Icon("comment")).Style(style.Width(23), style.Height(23), style.TextColor(inkFn))
+						ui.Text(text.Playback.LiveChatSend).Style(style.FontSize(21), style.TextColor(inkFn), style.SingleLine(true))
 					})
 				})
 			})
@@ -261,6 +266,7 @@ func (p *PageContext) sendLiveChat(draft *danmakuDraft) {
 				draft.failureDetail = pe.Message
 			}
 			p.State.Focus, v.reveal = danmakuSend, true
+			v.NotifyPlayback()
 			return
 		}
 		if res.Muted {
@@ -269,6 +275,7 @@ func (p *PageContext) sendLiveChat(draft *danmakuDraft) {
 				v.LiveChat.MarkMuted(res.MuteReason)
 			}
 			p.State.Focus, v.reveal = danmakuEdit, true
+			v.NotifyPlayback()
 			return
 		}
 		returnFocus := draft.returnFocus
@@ -284,6 +291,8 @@ func (p *PageContext) sendLiveChat(draft *danmakuDraft) {
 			returnFocus = playerComments
 		}
 		p.State.Focus, v.reveal = returnFocus, true
+		v.NotifyPlayback()
+		v.NotifyLiveChat()
 	})
 }
 
@@ -317,7 +326,8 @@ func (s *playbackContent) needsLiveDanmakuFrame(v *View, state app.PlaybackState
 	return false
 }
 
-func (p *PageContext) drawLiveDanmaku(c *ui.Context, state app.PlaybackState) {
+func (p *PageContext) drawLiveDanmaku(state app.PlaybackState) {
+	c := ui.Current()
 	v := p.host
 	snap := v.DanmakuRules.Snapshot()
 	display := snap.Display
@@ -353,9 +363,10 @@ func (p *PageContext) drawLiveDanmaku(c *ui.Context, state app.PlaybackState) {
 		if dm.Self {
 			color = selfInk
 		}
-		ui.Text(c.Key(liveDanmakuNodeKey{dm.Seq}), dm.Body).Absolute().
-			Left(0).Top(153 + float32(lane)*stride).Width(w).MaxLines(1).
-			FontSize(fontSize).FontWeight(640).Opacity(opacity).
-			TextColor(color).TextShadow(0, 1, 4, shadow).Translate(x, 0).Cache()
+		ui.Text(dm.Body).Key(liveDanmakuNodeKey{dm.Seq}).Style(
+			style.Position(style.Absolute), style.Left(0), style.Top(153+float32(lane)*stride),
+			style.Width(w), style.MaxLines(1), style.FontSize(fontSize), style.FontWeight(640),
+			style.Opacity(opacity), style.TextColor(color), ui.TextShadow(0, 1, 4, shadow), style.X(x),
+		).Cache()
 	}
 }

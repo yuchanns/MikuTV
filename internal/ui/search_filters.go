@@ -1,6 +1,7 @@
 package tvui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -89,7 +90,19 @@ func (p *PageContext) openSearchFilters() {
 	}
 }
 
-func (searchFiltersPage) Render(c *ui.Context, p *PageContext) {
+func (searchFiltersPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.searchSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSearchFilters()
+	})
+}
+
+func (p *PageContext) renderSearchFilters() {
 	text, colors := p.Assets.Text.Search, p.Theme.Colors
 	draft := &p.host.search.filterDraft
 	if draft.sort == "" {
@@ -110,63 +123,71 @@ func (searchFiltersPage) Render(c *ui.Context, p *PageContext) {
 	})
 
 	modalText := p.Assets.Text.Modal
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "SEARCH \u00b7 REFINE", text.FiltersTitle, "", "")
-		ui.Row(c).FillWidth().Margin(0, 0, 16, 0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text.SortLabel).FontSize(16).LetterSpacing(1.5).TextColor(paint(colors.Text.Muted))
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, "SORT").FontSize(13).LetterSpacing(2.2).TextColor(paint(colors.Text.Muted))
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.drawerHeader("SEARCH \u00b7 REFINE", text.FiltersTitle, "", "")
+		ui.Row().Style(s.Width(s.Fill), s.Margin(0, 0, 16, 0), s.Align(s.Center)).Children(func() {
+			ui.Text(text.SortLabel).Style(s.FontSize(16), s.LetterSpacing(1.5), s.TextColor(paint(colors.Text.Muted)))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text("SORT").Style(s.FontSize(13), s.LetterSpacing(2.2), s.TextColor(paint(colors.Text.Muted)))
 		})
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			for _, sort := range searchSortOptions {
-				p.searchFilterChip(c, p.searchSortLabel(sort), searchFilterSortFocus(sort), searchFilterSortRegion, draft.sort == sort, func() {
+				sort := sort
+				p.searchFilterChip(p.searchSortLabel(sort), searchFilterSortFocus(sort), searchFilterSortRegion, draft.sort == sort, func() {
 					draft.sort = sort
 				})
 			}
 		})
-		ui.Row(c).FillWidth().Margin(34, 0, 16, 0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text.DurationLabel).FontSize(16).LetterSpacing(1.5).TextColor(paint(colors.Text.Muted))
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, "DURATION").FontSize(13).LetterSpacing(2.2).TextColor(paint(colors.Text.Muted))
+		ui.Row().Style(s.Width(s.Fill), s.Margin(34, 0, 16, 0), s.Align(s.Center)).Children(func() {
+			ui.Text(text.DurationLabel).Style(s.FontSize(16), s.LetterSpacing(1.5), s.TextColor(paint(colors.Text.Muted)))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text("DURATION").Style(s.FontSize(13), s.LetterSpacing(2.2), s.TextColor(paint(colors.Text.Muted)))
 		})
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			for _, duration := range searchDurationOptions {
-				p.searchFilterChip(c, p.searchDurationLabel(duration), searchFilterDurationFocus(duration), searchFilterDurRegion, draft.duration == duration, func() {
+				duration := duration
+				p.searchFilterChip(p.searchDurationLabel(duration), searchFilterDurationFocus(duration), searchFilterDurRegion, draft.duration == duration, func() {
 					draft.duration = duration
 				})
 			}
 		})
-		ui.Row(c).Margin(40, 0, 0, 0).Gap(14).Children(func() {
-			p.styledButton(c, text.ApplyFilters, "", searchFilterApply, searchFilterActionRegion, func() {
+		ui.Row().Style(s.Margin(40, 0, 0, 0), s.Gap(14)).Children(func() {
+			p.styledButton(text.ApplyFilters, "", searchFilterApply, searchFilterActionRegion, func() {
 				applied := *draft
 				p.State.Back()
 				p.host.Search.ApplyFilters(applied.sort, applied.duration)
 			}, p.drawerButtonAppearance())
 		})
-		ui.Spacer(c).Grow(1)
-		p.drawerFooter(c, modalText.HintSwitch, modalText.HintApply)
+		ui.Spacer().Style(s.Grow(1))
+		p.drawerFooter(modalText.HintSwitch, modalText.HintApply)
 	})
 }
 
-func (p *PageContext) searchFilterChip(c *ui.Context, label string, id app.FocusID, region string, selected bool, action func()) {
+func (p *PageContext) searchFilterChip(label string, id app.FocusID, region string, selected bool, action func()) {
 	colors, d := p.Theme.Colors, p.uiColors()
-	focused := p.paintFocus() == id
-	background, ink, border := d.subtleFill, paint(colors.Text.Secondary), paint(colors.Border.Subtle)
+	baseBg, baseInk, baseBorder := d.subtleFill, paint(colors.Text.Secondary), paint(colors.Border.Subtle)
 	if selected {
-		background = withAlpha(colors.Accent.Primary, 0x20)
-		ink = paint(colors.Accent.Soft)
-		border = withAlpha(colors.Accent.Soft, 0x58)
+		baseBg = withAlpha(colors.Accent.Primary, 0x20)
+		baseInk = paint(colors.Accent.Soft)
+		baseBorder = withAlpha(colors.Accent.Soft, 0x58)
 	}
-	if focused {
-		background = paint(colors.Focus.Background)
-		ink = paint(colors.Focus.Foreground)
-		border = ui.Transparent
-	}
-	button := ui.Button(c.Key(string(id)), label).Label(label).Role(ui.RoleRadio).AccessSelected(selected).
-		Height(50).Padding(0, 17).Radius(13).FontSize(18).Center().Shrink(0).
-		Background(background).TextColor(ink).Border(1, border).
+	button := ui.Button(label).Key(string(id)).Label(label).Role(ui.RoleRadio).AccessSelected(selected).
+		Style(
+			s.Height(50), s.Padding(0, 17), s.Radius(13), s.FontSize(18),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1),
+			s.Dynamic(func() s.Attr {
+				if p.isFocused(id) {
+					return s.Of(
+						s.Background(paint(colors.Focus.Background)),
+						s.TextColor(paint(colors.Focus.Foreground)),
+						s.BorderColor(s.Transparent),
+					)
+				}
+				return s.Of(s.Background(baseBg), s.TextColor(baseInk), s.BorderColor(baseBorder))
+			}),
+			p.videoFocusShadowStyle(id),
+			ui.Animate(&focusColorShadowTransition),
+		).
 		OnClick(func() { p.dispatch(action) })
-	p.addVideoFocusShadow(button, focused)
-	p.animateFocus(button, background, ink)
 	p.bind(button, id, region)
 }
