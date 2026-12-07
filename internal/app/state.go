@@ -34,6 +34,17 @@ type State struct {
 	positions    map[viewKey]Location
 	sessions     map[string]session
 	history      []Location
+	onChange     func()
+}
+
+// SetOnChange registers a UI-thread hook called whenever navigation, focus,
+// or entries change through State methods.
+func (s *State) SetOnChange(fn func()) { s.onChange = fn }
+
+func (s *State) notify() {
+	if s.onChange != nil {
+		s.onChange()
+	}
 }
 
 func NewState(entries []Entry, recent string, routes *Routes) (*State, error) {
@@ -57,6 +68,7 @@ func (s *State) RecordPosition(position Position) {
 	}
 	s.Position = position
 	s.remember()
+	s.notify()
 }
 
 func (s *State) ContentFocus() FocusID {
@@ -146,6 +158,7 @@ func (s *State) Back() bool {
 	}
 	if root.ExitFocus != "" && s.Focus != root.ExitFocus {
 		s.Focus, s.Area = root.ExitFocus, NavigationArea
+		s.notify()
 		return true
 	}
 	return false
@@ -233,4 +246,5 @@ func (s *State) remember() {
 func (s *State) show(location Location) {
 	s.Location = location
 	s.Revision++
+	s.notify()
 }

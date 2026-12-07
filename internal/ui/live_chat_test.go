@@ -118,21 +118,31 @@ func TestLiveChatDrawerReadOnlyWriteComposeMutedAndDanmaku(t *testing.T) {
 		}
 	}
 
-	cat := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
-	live := app.NewLiveCatalog(post, func() {})
-	liveChat := app.NewLiveChat(post, func() {})
-	view := newTestView(t, Options{
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	cat := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
+	live := app.NewLiveCatalog(post, notify)
+	liveChat := app.NewLiveChat(post, notify)
+	view = newTestView(t, Options{
 		State: state, Catalog: cat, Live: live, LiveChat: liveChat,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
-	view.Auth = app.NewAuth(nil, post, func() {}, func() {}, func() {})
+	view.Auth = app.NewAuth(nil, post, notify, notify, notify)
 	var clock player.Status
 	view.Playback = app.NewPlayback(cat, player.Engine{
 		Open:     func(string, float64) bool { clock = player.Status{HasFrame: true}; return true },
 		SetRate:  func(float64) {},
 		Stop:     func() {},
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	view.SyncEntry()
 	drain()
 
@@ -143,7 +153,7 @@ func TestLiveChatDrawerReadOnlyWriteComposeMutedAndDanmaku(t *testing.T) {
 		Ref:   provider.MediaRef{EntryID: "live-ro", Kind: provider.Live, ID: "392731"},
 		Title: "ReadOnly Stage",
 	}
-	view.context(state.Location, true, 1920, 1080).openLivePlayback(roRoom, false)
+	view.context(state.Location, nil, true, 1920, 1080).openLivePlayback(roRoom, false)
 	drain()
 	tester.Frame()
 
@@ -179,7 +189,7 @@ func TestLiveChatDrawerReadOnlyWriteComposeMutedAndDanmaku(t *testing.T) {
 		Title:   "Full Live Stage",
 		Creator: &provider.Creator{ID: "host-1", Name: "CityStage"},
 	}
-	view.context(state.Location, true, 1920, 1080).openLivePlayback(fullRoom, false)
+	view.context(state.Location, nil, true, 1920, 1080).openLivePlayback(fullRoom, false)
 	drain()
 	sub := sess.currentSub()
 	if sub == nil {
@@ -220,6 +230,7 @@ func TestLiveChatDrawerReadOnlyWriteComposeMutedAndDanmaku(t *testing.T) {
 		body:        "Good evening!",
 		edit:        false,
 	}
+	view.Notify()
 	tester.Frame()
 	if view.focus.item(danmakuEdit) == nil || view.focus.item(danmakuSend) == nil {
 		t.Fatal("expected frameless live compose edit and send controls")
@@ -232,7 +243,7 @@ func TestLiveChatDrawerReadOnlyWriteComposeMutedAndDanmaku(t *testing.T) {
 	}
 
 	// Trigger sendLiveChat and verify it sends, records local message, and closes overlay.
-	view.context(state.Location, true, 1920, 1080).sendLiveChat(view.player.content.draft)
+	view.context(state.Location, nil, true, 1920, 1080).sendLiveChat(view.player.content.draft)
 	drain()
 	tester.Frame()
 	sess.chatMu.Lock()
@@ -290,7 +301,7 @@ func TestLiveHubBackdropFollowsFocusedRoom(t *testing.T) {
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
 	snap := app.LiveSnapshot{Hero: &r1, Rooms: []provider.MediaItem{r1, r2}}
 
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	state.Focus = liveRoomCardFocus("rooms", r2.Ref)
 	got := page.liveFeaturedItem(snap)
 	if got == nil || got.Ref != r2.Ref || view.live.featuredRef != r2.Ref {

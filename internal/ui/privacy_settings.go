@@ -1,6 +1,7 @@
 package tvui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -15,8 +16,8 @@ const (
 )
 
 const (
-	privacyClearSearch  app.FocusID = "settings/privacy/clear-search"
-	privacyClearHistory app.FocusID = "settings/privacy/clear-history"
+	privacyClearSearch   app.FocusID = "settings/privacy/clear-search"
+	privacyClearHistory  app.FocusID = "settings/privacy/clear-history"
 	privacyConfirmAccept app.FocusID = "privacy/confirm-clear"
 	privacyManageAction  app.FocusID = "privacy/manage-settings"
 )
@@ -87,115 +88,156 @@ func (v *View) openPrivacyConfirm(kind privacyClearKind) {
 
 type privacySettingsPage struct{}
 
-func (privacySettingsPage) Render(c *ui.Context, p *PageContext) {
+func (privacySettingsPage) Render(p *PageContext) {
 	v := p.host
-	showSync, showSearch, showHistory := v.privacyRowAvailability()
-	if !showSync && !showSearch && !showHistory {
-		settingsEmptyPage{}.Render(c, p)
-		return
-	}
-	act, priv := p.Assets.Text.Activity, p.Assets.Text.Privacy
-	p.region("content", nil)
-	p.settingsSectionHeader(c, p.Title, act.PrivacyIntro)
+	ui.Dynamic(func() {
+		v.privacySig.Get()
+		v.activitySig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		v.searchSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		showSync, showSearch, showHistory := v.privacyRowAvailability()
+		if !showSync && !showSearch && !showHistory {
+			settingsEmptyPage{}.Render(p)
+			return
+		}
+		act, priv := p.Assets.Text.Activity, p.Assets.Text.Privacy
+		p.region("content", nil)
+		title := p.Title
+		if reg, ok := p.Pages.components[p.Location.Route]; ok && reg.Title != "" {
+			title = reg.Title
+		}
+		p.settingsSectionHeader(title, act.PrivacyIntro)
 
-	if showSync {
-		enabled := v.Activity.HistorySync()
-		p.settingsToggleRow(c, app.HistorySync, "history", act.HistorySync, act.HistorySyncNote, enabled, func() {
-			if err := v.Activity.ToggleHistorySync(); err != nil {
-				v.showSettingsFeedback(priv.SyncSaveFailed)
-				return
-			}
-			v.SyncTopShelf()
-		})
-	}
-	if showSearch {
-		p.settingsValueRow(c, privacyClearSearch, "trash", priv.ClearSearch, "", "", func() {
-			v.openPrivacyConfirm(privacyClearKindSearch)
-		})
-	}
-	if showHistory {
-		p.settingsValueRow(c, privacyClearHistory, "trash", priv.ClearHistory, "", "", func() {
-			v.openPrivacyConfirm(privacyClearKindHistory)
-		})
-	}
+		if showSync {
+			enabled := v.Activity.HistorySync()
+			p.settingsToggleRow(app.HistorySync, "history", act.HistorySync, act.HistorySyncNote, enabled, func() {
+				if err := v.Activity.ToggleHistorySync(); err != nil {
+					v.showSettingsFeedback(priv.SyncSaveFailed)
+					return
+				}
+				v.SyncTopShelf()
+			})
+		}
+		if showSearch {
+			p.settingsValueRow(privacyClearSearch, "trash", priv.ClearSearch, "", "", func() {
+				v.openPrivacyConfirm(privacyClearKindSearch)
+			})
+		}
+		if showHistory {
+			p.settingsValueRow(privacyClearHistory, "trash", priv.ClearHistory, "", "", func() {
+				v.openPrivacyConfirm(privacyClearKindHistory)
+			})
+		}
+	})
 }
 
 type privacyConfirmPage struct{}
 
-func (privacyConfirmPage) Render(c *ui.Context, p *PageContext) {
+func (privacyConfirmPage) Render(p *PageContext) {
 	v := p.host
-	priv, colors := p.Assets.Text.Privacy, p.Theme.Colors
-	title, body := priv.ClearSearchTitle, priv.ClearSearchBody
-	if v.privacyUI.confirmKind == privacyClearKindHistory {
-		title, body = priv.ClearHistoryTitle, priv.ClearHistoryBody
-	}
-	p.region("privacy-confirm", nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "PRIVACY \u00b7 CONFIRM", "trash", title, body)
-		if v.privacyUI.confirmError != "" {
-			ui.Text(c, v.privacyUI.confirmError).FillWidth().Margin(18, 0, 0, 0).
-				FontSize(18).LineHeight(1.6).TextColor(paint(colors.Status.Warning.Foreground))
+	ui.Dynamic(func() {
+		v.privacySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		priv, colors := p.Assets.Text.Privacy, p.Theme.Colors
+		title, body := priv.ClearSearchTitle, priv.ClearSearchBody
+		if v.privacyUI.confirmKind == privacyClearKindHistory {
+			title, body = priv.ClearHistoryTitle, priv.ClearHistoryBody
 		}
-		ui.Row(c).Margin(40, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, priv.ConfirmClear, "", privacyConfirmAccept, "privacy-confirm", func() {
-				entry, owner := v.currentPrivacyScope()
-				if entry.ID == "" || entry.ID != v.privacyUI.confirmEntry || owner != v.privacyUI.confirmOwner {
+		p.region("privacy-confirm", nil)
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("PRIVACY \u00b7 CONFIRM", "trash", title, body)
+			if v.privacyUI.confirmError != "" {
+				ui.Text(v.privacyUI.confirmError).Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.FontSize(18), s.LineHeight(1.6), s.TextColor(paint(colors.Status.Warning.Foreground)))
+			}
+			ui.Row().Style(s.Margin(40, 0, 0, 0), s.Gap(16)).Children(func() {
+				p.styledButton(priv.ConfirmClear, "", privacyConfirmAccept, "privacy-confirm", func() {
+					entry, owner := v.currentPrivacyScope()
+					if entry.ID == "" || entry.ID != v.privacyUI.confirmEntry || owner != v.privacyUI.confirmOwner {
+						p.State.Back()
+						return
+					}
+					var err error
+					switch v.privacyUI.confirmKind {
+					case privacyClearKindSearch:
+						store, _ := v.Preferences.(app.SearchHistoryStore)
+						err = app.ClearLocalSearchHistory(store, v.Search, entry.ID, owner)
+					case privacyClearKindHistory:
+						cleaner, _ := v.Preferences.(app.LocalPlaybackCleaner)
+						err = app.ClearLocalWatchHistory(cleaner, v.Activity, v.Playback, entry.ID, owner)
+					}
+					if err != nil {
+						v.privacyUI.confirmError = priv.ClearFailed
+						return
+					}
+					clearedKind := v.privacyUI.confirmKind
 					p.State.Back()
-					return
-				}
-				var err error
-				switch v.privacyUI.confirmKind {
-				case privacyClearKindSearch:
-					store, _ := v.Preferences.(app.SearchHistoryStore)
-					err = app.ClearLocalSearchHistory(store, v.Search, entry.ID, owner)
-				case privacyClearKindHistory:
-					cleaner, _ := v.Preferences.(app.LocalPlaybackCleaner)
-					err = app.ClearLocalWatchHistory(cleaner, v.Activity, v.Playback, entry.ID, owner)
-				}
-				if err != nil {
-					v.privacyUI.confirmError = priv.ClearFailed
-					return
-				}
-				clearedKind := v.privacyUI.confirmKind
-				p.State.Back()
-				if clearedKind == privacyClearKindSearch && !entry.Capabilities.Has(provider.SearchCatalog) {
-					p.State.Focus, v.reveal = v.firstPrivacyFocus(), true
-				}
-				if clearedKind == privacyClearKindHistory {
-					v.SyncTopShelf()
-				}
-				v.showSettingsFeedback(priv.Cleared)
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "privacy-confirm", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+					if clearedKind == privacyClearKindSearch && !entry.Capabilities.Has(provider.SearchCatalog) {
+						p.State.Focus, v.reveal = v.firstPrivacyFocus(), true
+					}
+					if clearedKind == privacyClearKindHistory {
+						v.SyncTopShelf()
+					}
+					v.showSettingsFeedback(priv.Cleared)
+				}, p.framelessButtonAppearance())
+				p.styledButton(p.Assets.Text.Cancel, "", app.CloseModal, "privacy-confirm", func() {
+					p.State.Back()
+				}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }
 
 type privacyDetailsPage struct{}
 
-func (privacyDetailsPage) Render(c *ui.Context, p *PageContext) {
+func (privacyDetailsPage) Render(p *PageContext) {
 	v := p.host
-	priv := p.Assets.Text.Privacy
-	canManage := v.settingsSectionAvailable("privacy")
-	if p.active && !canManage && p.State.Focus == privacyManageAction {
-		p.State.Focus, v.reveal = app.CloseModal, true
+	type privacyGuard struct {
+		canManage bool
+		focus     app.FocusID
 	}
-	p.region("privacy-details", nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "PRIVACY \u00b7 DATA", "lock", priv.DetailsTitle, priv.DetailsBody)
-		ui.Row(c).Margin(40, 0, 0, 0).Gap(16).Children(func() {
-			if canManage {
-				p.styledButton(c, priv.ManageAction, "", privacyManageAction, "privacy-details", func() {
+	ui.Watch(func() privacyGuard {
+		v.privacySig.Get()
+		v.activitySig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		return privacyGuard{canManage: v.settingsSectionAvailable("privacy"), focus: v.focusSig.Get()}
+	}, func(g, _ privacyGuard) {
+		if p.active && !g.canManage && p.State.Focus == privacyManageAction {
+			p.State.Focus, v.reveal = app.CloseModal, true
+			v.syncNavState()
+		}
+	})
+	ui.Dynamic(func() {
+		v.privacySig.Get()
+		v.activitySig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		priv := p.Assets.Text.Privacy
+		canManage := v.settingsSectionAvailable("privacy")
+		p.region("privacy-details", nil)
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("PRIVACY \u00b7 DATA", "lock", priv.DetailsTitle, priv.DetailsBody)
+			ui.Row().Style(s.Margin(40, 0, 0, 0), s.Gap(16)).Children(func() {
+				if canManage {
+					p.styledButton(priv.ManageAction, "", privacyManageAction, "privacy-details", func() {
+						p.State.Back()
+						p.State.Navigate(app.Route{Page: app.Settings, Section: "privacy"})
+						p.State.Focus, p.State.Area, v.reveal = v.firstPrivacyFocus(), app.ContentArea, true
+					}, p.framelessButtonAppearance())
+				}
+				p.styledButton(p.Assets.Text.Close, "", app.CloseModal, "privacy-details", func() {
 					p.State.Back()
-					p.State.Navigate(app.Route{Page: app.Settings, Section: "privacy"})
-					p.State.Focus, p.State.Area, v.reveal = v.firstPrivacyFocus(), app.ContentArea, true
 				}, p.framelessButtonAppearance())
-			}
-			p.styledButton(c, p.Assets.Text.Close, "", app.CloseModal, "privacy-details", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }

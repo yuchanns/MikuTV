@@ -116,7 +116,12 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 				}
 			}
 		}
-		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+		var view *View
+		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.Notify()
+			}
+		})
 		catalog.Open(entries[0])
 
 		clock := &player.Status{HasFrame: true, AudioOnly: sess.audioOnly, Position: 5.0, Duration: 240}
@@ -125,10 +130,14 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 			SetRate:  func(float64) {},
 			Stop:     func() {},
 			Snapshot: func() player.Status { return *clock },
-		}, nil, func(fn func()) { queue <- fn }, func() {})
+		}, nil, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.NotifyPlayback()
+			}
+		})
 
 		prefs := app.NewPlaybackSettings(nil, nil) // Default Subtitle pref is Off!
-		view := newTestView(t, Options{
+		view = newTestView(t, Options{
 			State:            state,
 			Catalog:          catalog,
 			PlaybackSettings: prefs,
@@ -198,6 +207,7 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 			t.Fatalf("expected stationary audio stage without drift, before=%+v after=%+v", titleHidden, titleLater)
 		}
 		view.player.visible = true
+		view.Notify()
 		tester.Frame()
 		tester.Advance(300 * time.Millisecond)
 		tester.Frame()
@@ -213,6 +223,7 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 				darkImg.RGBAAt(385, 460), visImg.RGBAAt(385, 460), titleHidden)
 		}
 		view.player.panel = playerInfo
+		view.Notify()
 		tester.Frame()
 		drawerImg := tester.Image()
 		if darkImg.RGBAAt(385, 460) != drawerImg.RGBAAt(385, 460) {
@@ -221,6 +232,7 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 		}
 		view.player.panel = ""
 		view.player.visible = false
+		view.Notify()
 		tester.Frame()
 		tester.Advance(300 * time.Millisecond)
 		tester.Frame()
@@ -229,9 +241,7 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 		// (no transparent bleed!) and strictly dimmer than the undimmed ambient wash.
 		undimmedCorner := darkImg.RGBAAt(2, 2)
 		view.Playback.Toggle()
-		past := time.Now().Add(-6 * time.Minute)
-		view.Playback.Tick(past)
-		view.Playback.Tick(time.Now())
+		tester.Advance(5*time.Minute + 10*time.Second)
 		if !view.Playback.State().AudioDimmed {
 			t.Fatal("expected AudioDimmed=true after 5 minutes paused")
 		}
@@ -336,7 +346,12 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 				}
 			}
 		}
-		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+		var view *View
+		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.Notify()
+			}
+		})
 		catalog.Open(entries[0])
 		clock := &player.Status{HasFrame: true, Position: 5.0, Duration: 240}
 		pb := app.NewPlayback(catalog, player.Engine{
@@ -345,9 +360,13 @@ func TestAudioStagePlanALyricsNoLyricsLightAndOLEDPauseDim(t *testing.T) {
 			SetAudioOnly: func(a bool) { clock.AudioOnly = a },
 			Stop:         func() {},
 			Snapshot:     func() player.Status { return *clock },
-		}, nil, func(fn func()) { queue <- fn }, func() {})
+		}, nil, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.NotifyPlayback()
+			}
+		})
 		prefs := app.NewPlaybackSettings(nil, nil) // Default Subtitle=Off
-		view := newTestView(t, Options{
+		view = newTestView(t, Options{
 			State:            state,
 			Catalog:          catalog,
 			PlaybackSettings: prefs,
@@ -501,21 +520,30 @@ func TestPlaybackDrawerVirtualizesLargePlaylistAndRelatedAutoplay(t *testing.T) 
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	defer catalog.Close()
 	catalog.Open(entries[0])
 
 	clock := &player.Status{HasFrame: true, AudioOnly: true, Position: 10, Duration: 180}
 	pb := app.NewPlayback(catalog, player.Engine{
-		Open:        func(string, float64) bool { return true },
-		SetRate:     func(float64) {},
-		Stop:        func() {},
+		Open:         func(string, float64) bool { return true },
+		SetRate:      func(float64) {},
+		Stop:         func() {},
 		SetAudioOnly: func(a bool) { clock.AudioOnly = a },
-		Snapshot:    func() player.Status { return *clock },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+		Snapshot:     func() player.Status { return *clock },
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	defer pb.Close()
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.Playback = pb
 	state.Push(app.Route{Page: app.Player})
 

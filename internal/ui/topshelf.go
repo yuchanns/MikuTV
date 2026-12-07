@@ -14,7 +14,6 @@ import (
 
 type topShelfWrite struct {
 	snapshot topshelf.Snapshot
-	hash     [32]byte
 }
 
 func (v *View) SyncTopShelf() {
@@ -41,19 +40,8 @@ func (v *View) publishTopShelf(snapshot topshelf.Snapshot) {
 	if v.TopShelf == nil {
 		return
 	}
-	sanitized := topshelf.SanitizeSnapshot(snapshot)
-	encoded, err := topshelf.Encode(sanitized)
-	if err != nil {
-		return
-	}
-	hash := sha256.Sum256(encoded)
-	v.topShelfSnapshot = sanitized
 	v.topShelfMu.Lock()
-	if v.hasTopShelfHash && hash == v.lastTopShelfHash && !v.topShelfInflight && v.topShelfPending == nil {
-		v.topShelfMu.Unlock()
-		return
-	}
-	v.topShelfPending = &topShelfWrite{snapshot: sanitized, hash: hash}
+	v.topShelfPending = &topShelfWrite{snapshot: snapshot}
 	if !v.topShelfInflight {
 		v.topShelfInflight = true
 		v.topShelfDone = make(chan struct{})
@@ -97,10 +85,20 @@ func (v *View) drainTopShelfSaves() {
 		lastErrHash := v.lastTopShelfErrHash
 		v.topShelfMu.Unlock()
 
+		sanitized := topshelf.SanitizeSnapshot(req.snapshot)
+		encoded, err := topshelf.Encode(sanitized)
+		if err != nil {
+			continue
+		}
+		reqHash := sha256.Sum256(encoded)
+		v.topShelfMu.Lock()
+		v.topShelfSnapshot = sanitized
+		v.topShelfMu.Unlock()
+
 		if needLoad && !hasHash {
 			if existing, err := v.TopShelf.Load(); err == nil {
-				if encoded, encErr := topshelf.Encode(existing); encErr == nil {
-					lastHash = sha256.Sum256(encoded)
+				if existingEncoded, encErr := topshelf.Encode(existing); encErr == nil {
+					lastHash = sha256.Sum256(existingEncoded)
 					hasHash = true
 					v.topShelfMu.Lock()
 					v.lastTopShelfHash = lastHash
@@ -109,24 +107,23 @@ func (v *View) drainTopShelfSaves() {
 				}
 			}
 		}
-		if hasHash && req.hash == lastHash {
+		if hasHash && reqHash == lastHash {
 			continue
 		}
-		sanitized := req.snapshot
 		sanitized.UpdatedAt = time.Now().Unix()
 		started := time.Now()
 		if err := v.TopShelf.Save(sanitized); err != nil {
-			if !hasErrHash || req.hash != lastErrHash {
+			if !hasErrHash || reqHash != lastErrHash {
 				log.Printf("topshelf: save failed: %v", err)
 				v.topShelfMu.Lock()
-				v.lastTopShelfErrHash = req.hash
+				v.lastTopShelfErrHash = reqHash
 				v.hasTopShelfErrHash = true
 				v.topShelfMu.Unlock()
 			}
 			continue
 		}
 		v.topShelfMu.Lock()
-		v.lastTopShelfHash = req.hash
+		v.lastTopShelfHash = reqHash
 		v.hasTopShelfHash = true
 		v.hasTopShelfErrHash = false
 		v.topShelfMu.Unlock()
@@ -213,9 +210,6 @@ func (v *View) buildTopShelfSnapshot(entry app.Entry) topshelf.Snapshot {
 			recItems = append(recItems, converted)
 		}
 	}
-	for _, media := range v.home.featured {
-		addRec(media)
-	}
 	if v.Catalog != nil {
 		page := v.Catalog.Snapshot().Page
 		for _, group := range page.Collections {
@@ -228,6 +222,9 @@ func (v *View) buildTopShelfSnapshot(entry app.Entry) topshelf.Snapshot {
 				addRec(media)
 			}
 		}
+	}
+	for _, media := range v.home.featured {
+		addRec(media)
 	}
 	if len(recItems) > 0 {
 		title := text.SectionRecommended
@@ -302,7 +299,7 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	if !foundEntry {
 		v.pendingTopShelfURL = ""
 		v.State.OpenEntries("")
-		v.notice = v.Assets.Text.TopShelf.EntryUnavailable
+		v.setNotice(v.Assets.Text.TopShelf.EntryUnavailable)
 		v.SyncEntry()
 		log.Printf("topshelf: entry unavailable entry=%s", link.EntryID)
 		return true
@@ -339,7 +336,7 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	v.closeAllCreators()
 	v.State.Navigate(app.Route{Page: app.Home})
 
-	page := v.context(v.State.Location, true, 1920, 1080)
+	page := v.context(v.State.Location, nil, true, 1920, 1080)
 	switch link.Action {
 	case topshelf.ActionPlay:
 		if seed.Ref.Kind == provider.Live && page.canPlay(seed.Ref) {
@@ -376,7 +373,10 @@ func (v *View) topShelfSeedItem(link topshelf.Link) provider.MediaItem {
 			ID:      link.ID,
 		},
 	}
-	item, ok := v.topShelfSnapshot.Find(link.EntryID, link.Kind, link.ID)
+	v.topShelfMu.Lock()
+	cachedSnap := v.topShelfSnapshot
+	v.topShelfMu.Unlock()
+	item, ok := cachedSnap.Find(link.EntryID, link.Kind, link.ID)
 	if !ok && v.TopShelf != nil {
 		if loaded, err := v.TopShelf.Load(); err == nil {
 			item, ok = loaded.Find(link.EntryID, link.Kind, link.ID)

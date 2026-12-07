@@ -86,7 +86,7 @@ func TestRemoveLibraryTrackingPreservesSourceMediaRef(t *testing.T) {
 	view.favorites.management = favoriteManagement{query: query, picked: map[string]bool{"rm-42": true}}
 
 	rows := view.Activity.Snapshot(query).Page.Rows
-	p := view.context(state.Location, true, 1920, 1080)
+	p := view.context(state.Location, nil, true, 1920, 1080)
 	p.removeLibraryItems(query, rows, []string{"rm-42"})
 	for view.favorites.management.pending {
 		drain()
@@ -192,7 +192,7 @@ func TestVideoCommentActionsAuthorizeWithWriteVideoCommentsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
-	p := view.context(state.Location, true, 1920, 1080)
+	p := view.context(state.Location, nil, true, 1920, 1080)
 
 	// Without EditVideo, calling withVideoAccountFor(WriteVideoComments) must NOT reject as unavailable;
 	// since signed out, it proceeds to open sign-in (or runs action if signed in).
