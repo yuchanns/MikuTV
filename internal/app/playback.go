@@ -870,6 +870,7 @@ func (p *Playback) Tick(now time.Time) {
 			}
 		}
 	}
+	endedChanged := false
 	if clock.Ended && !p.didEnd {
 		if live && !p.liveEndChecked {
 			p.liveEndChecked = true
@@ -878,12 +879,14 @@ func (p *Playback) Tick(now time.Time) {
 		}
 		p.didEnd, p.state.Playing = true, false
 		p.trickRate = 0
+		endedChanged = true
 		if live {
 			p.state.LiveEnded = true
 		} else {
 			p.save()
 		}
 	}
+	prevDimmed := p.state.AudioDimmed
 	if p.state.AudioOnly {
 		if p.engine.SetAllowScreensaver != nil {
 			p.engine.SetAllowScreensaver(p.allowAudioScreensaver())
@@ -899,6 +902,9 @@ func (p *Playback) Tick(now time.Time) {
 		}
 	} else {
 		p.state.AudioDimmed = false
+	}
+	if endedChanged || p.state.AudioDimmed != prevDimmed {
+		p.changed()
 	}
 	if p.state.Loading || p.state.Switching || p.state.PreviewPending || p.state.Failure != "" || p.didEnd {
 		return

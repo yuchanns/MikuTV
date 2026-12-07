@@ -302,7 +302,7 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	if !foundEntry {
 		v.pendingTopShelfURL = ""
 		v.State.OpenEntries("")
-		v.notice = v.Assets.Text.TopShelf.EntryUnavailable
+		v.setNotice(v.Assets.Text.TopShelf.EntryUnavailable)
 		v.SyncEntry()
 		log.Printf("topshelf: entry unavailable entry=%s", link.EntryID)
 		return true
@@ -339,7 +339,7 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	v.closeAllCreators()
 	v.State.Navigate(app.Route{Page: app.Home})
 
-	page := v.context(v.State.Location, true, 1920, 1080)
+	page := v.context(v.State.Location, nil, true, 1920, 1080)
 	switch link.Action {
 	case topshelf.ActionPlay:
 		if seed.Ref.Kind == provider.Live && page.canPlay(seed.Ref) {

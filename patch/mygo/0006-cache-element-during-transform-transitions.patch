@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:12:16 +0800
+Subject: [PATCH 6/7] cache-element-during-transform-transitions
+
+---
+ ui/blur.go       | 21 ++++++++++++++-------
+ ui/effect.go     | 12 +++++++++---
+ ui/paint.go      | 12 +++++++-----
+ ui/transition.go | 25 +++++++++++++++++++++++++
+ 4 files changed, 55 insertions(+), 15 deletions(-)
+
+diff --git a/ui/blur.go b/ui/blur.go
+index d00cf8fc..5fd62bd9 100644
+--- a/ui/blur.go
++++ b/ui/blur.go
+@@ -3,26 +3,33 @@ package ui
+ // s.Blur, painted by the motion engine: the element renders with its
+ // children into a layer (as Element.Blur's does), drawn blurred.
+ 
+-// paintBlur paints id at (x, y) blurred, and reports whether it did: one
+-// too large for a layer paints as it is.
++// paintBlur paints id at (x, y) blurred or cached during a transform
++// transition, and reports whether it did: one too large for a layer paints as it is.
+ func (p *Painter) paintBlur(id nodeID, x, y float32) bool {
+ 	e := p.e
+ 	m := e.motionOf(id)
++	blur := e.paintStyle(id).Blur
++	cacheMotion := blur <= 0 && e.cacheTransformActive(id)
+ 	st, _ := m.blur.(*effectState)
+ 	if st == nil {
++		if blur <= 0 && !cacheMotion {
++			return false
++		}
+ 		st = &effectState{}
+ 		m.blur = st
+ 	}
+-	st.blur = e.paintStyle(id).Blur
++	st.blur = blur
++	st.cache = cacheMotion
++	st.motion = cacheMotion
+ 	if !p.paintLayer(id, st, x, y) {
+-		if st.blur <= 0 {
+-			// Blurred no more: paintLayer had what painted into it paint
+-			// anew, and the layer goes.
++		if st.blur <= 0 && !st.cache {
++			// Blurred or cached no more: paintLayer had what painted into it
++			// paint anew, and the layer goes.
+ 			m.blur = nil
+ 		}
+ 		return false
+ 	}
+-	if e.n(id).flags&flagMoving != 0 {
++	if st.blur > 0 && e.n(id).flags&flagMoving != 0 {
+ 		// It renders again in each frame its tracks move.
+ 		st.drawn = false
+ 	}
+diff --git a/ui/effect.go b/ui/effect.go
+index 7e24eb67..38cb532b 100644
+--- a/ui/effect.go
++++ b/ui/effect.go
+@@ -307,9 +307,11 @@ type effectState struct {
+ 	img *scene.Image
+ 	bmp *Bitmap
+ 	// cache keeps the layer as long as what it holds paints the same;
++	// motion marks a temporary transform-transition cache layer;
+ 	// blur blurs it by so many DIPs.
+-	cache bool
+-	blur  float32
++	cache  bool
++	motion bool
++	blur   float32
+ 	// group says it fades as a group (s.Opacity, group.go), drawn
+ 	// at the element's opacity.
+ 	group bool
+@@ -498,7 +500,11 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer
+ 	// shows it at (layerScale), s pixels a DIP; an effect's and a blur's
+ 	// at the window's.
+ 	q, still := float32(1), false
+-	if st.fx == nil && st.blur <= 0 && p.xf.Set {
++	if st.motion && st.fx == nil && st.blur <= 0 {
++		// A moving page needs a consistent raster size between frames.
++		// The untransformed page returns to the display's native resolution.
++		q, still = min(1, 1/p.scale), false
++	} else if st.fx == nil && st.blur <= 0 && p.xf.Set {
+ 		side := max(n.w+2*m.X, n.h+2*m.Y) * p.scale
+ 		q, still = p.layerScale(id, Rect{x, y, n.w, n.h}, side)
+ 	}
+diff --git a/ui/paint.go b/ui/paint.go
+index 5e511844..db6171cf 100644
+--- a/ui/paint.go
++++ b/ui/paint.go
+@@ -669,15 +669,17 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32,
+ 			fade *= 2
+ 		}
+ 		group := fade < 1 && n.first != 0
+-		if xe != nil && xe.fading != nil && (!group || st.Blur > 0 && e.motion != nil || xe.fx != nil) {
++		cacheMotion := e.motion != nil && xe != nil && xe.fx == nil && e.cacheTransformActive(id)
++		if xe != nil && xe.fading != nil && (!group || (st.Blur > 0 || cacheMotion) && e.motion != nil || xe.fx != nil) {
+ 			// Opaque now, or in a layer of another kind, which fades it
+ 			// as one too.
+ 			p.dropGroup(id, xe)
+ 		}
+-		// Blurred (s.Blur), it renders into a layer, which takes its
+-		// pose, clip and opacity, as an Effect's does. Blurred no more,
+-		// the layer goes, and what painted into it paints anew.
+-		if (st.Blur > 0 || xe != nil && xe.motion != nil && xe.motion.blur != nil) && e.motion != nil && e.motion.blur(p, id, x, y) {
++		// Blurred (s.Blur) or cached during transform transitions, it renders
++		// into a layer, which takes its pose, clip and opacity, as an Effect's
++		// does. Blurred/cached no more, the layer goes, and what painted into
++		// it paints anew.
++		if (st.Blur > 0 || cacheMotion || xe != nil && xe.motion != nil && xe.motion.blur != nil) && e.motion != nil && e.motion.blur(p, id, x, y) {
+ 			return
+ 		}
+ 		if xe != nil && xe.fx != nil && paintEffect(p, id, xe.fx, x, y) {
+diff --git a/ui/transition.go b/ui/transition.go
+index 4619b45a..33ddda54 100644
+--- a/ui/transition.go
++++ b/ui/transition.go
+@@ -99,6 +99,10 @@ type Transition struct {
+ 	// scaling the element laid out once at its size, rather than laying
+ 	// its content out at each size on the way: its text keeps its lines.
+ 	ScaleContent bool
++	// CacheTransform paints the element into a retained layer while its
++	// motion scales or rotates. The layer uses up to one pixel per DIP
++	// with clips rasterized in the element's own coordinates.
++	CacheTransform bool
+ }
+ 
+ // TransitionValue is what Animate takes: a *Transition. It is
+@@ -117,6 +121,27 @@ func transitionOf(s *cstyle) *Transition {
+ 	return t
+ }
+ 
++func (e *engine) cacheTransformActive(id nodeID) bool {
++	if e.n(id).flags&flagMoving == 0 {
++		return false
++	}
++	tr := transitionOf(e.style(id))
++	if tr == nil || !tr.CacheTransform {
++		return false
++	}
++	m := e.ext[id].motion
++	if m == nil {
++		return false
++	}
++	if t := m.tracks[propPose]; t != nil && t.moving {
++		return true
++	}
++	if t := m.tracks[propTransforms]; t != nil && t.moving {
++		return true
++	}
++	return false
++}
++
+ // motionEngine is the code that animates, which the engine reaches only
+ // through this interface, made by a *Transition or a ContentTransition:
+ // apps with neither do not link it ("Apps pay only for what they use" in

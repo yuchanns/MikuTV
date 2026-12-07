@@ -1,12 +1,12 @@
 package tvui
 
 import (
-	"fmt"
 	"math"
 	"strings"
 	"time"
 	"unicode"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"github.com/yuchanns/MikuTV/internal/app"
@@ -20,7 +20,19 @@ const (
 
 type qrSignIn struct{}
 
-func (qrSignIn) Render(c *ui.Context, p *PageContext) {
+func (qrSignIn) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.authSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderQRSignIn()
+	})
+}
+
+func (p *PageContext) renderQRSignIn() {
 	snapshot, labels, colors := p.host.Auth.SignIn(), p.Assets.Text.Auth, p.Theme.Colors
 	entry, _ := p.State.Current()
 	title := entry.Auth.QRTitle
@@ -53,108 +65,103 @@ func (qrSignIn) Render(c *ui.Context, p *PageContext) {
 		p.host.qrHasAction = actionVisible
 	}
 	restart := func() { p.host.Auth.StartSignIn(p.host.dismissAfter(app.SignInQR)) }
-	panel := ui.Column(c.Key("auth-qr")).FillWidth().AlignItems(ui.Center)
+	panel := ui.Column().Key("auth-qr").Style(s.Width(s.Fill), s.Align(s.Center))
 	if !actionVisible {
 		p.bind(panel.Focusable(), app.QRAction, "qr")
 		if moveFocus {
-			panel.Focus(ui.FocusOptions{PreventScroll: true})
+			panel.AutoFocus(ui.FocusOptions{PreventScroll: true})
 		}
 	}
 	panel.Children(func() {
-		ui.Row(c).Height(24).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(24, 2).Radius(1).Background(paint(colors.Accent.Soft))
-			ui.Text(c, "SIGN IN").FontSize(14).FontWeight(500).LetterSpacing(3.4).TextColor(paint(colors.Accent.Soft))
-			ui.Box(c).Size(24, 2).Radius(1).Background(paint(colors.Accent.Soft))
+		ui.Row().Style(s.Height(24), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(24), s.Height(2), s.Radius(1), s.Background(paint(colors.Accent.Soft)))
+			ui.Text("SIGN IN").Style(s.FontSize(14), s.FontWeight(500), s.LetterSpacing(3.4), s.TextColor(paint(colors.Accent.Soft)))
+			ui.Box().Style(s.Width(24), s.Height(2), s.Radius(1), s.Background(paint(colors.Accent.Soft)))
 		})
-		ui.Text(c, title).FillWidth().Margin(18, 0, 0, 0).TextAlign(ui.Center).FontSize(50).FontWeight(600).LetterSpacing(1.2)
-		ui.Text(c, description).FillWidth().Margin(16, 0, 0, 0).TextAlign(ui.Center).FontSize(22).LineHeight(1.7).
-			TextColor(paint(colors.Text.Secondary))
-		ui.Box(c).Height(38)
-		ui.Column(c).FillWidth().MinHeight(310).Center().Children(func() {
+		ui.Text(title).Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.TextAlign(s.Center), s.FontSize(50), s.FontWeight(600), s.LetterSpacing(1.2))
+		ui.Text(description).Style(s.Width(s.Fill), s.Margin(16, 0, 0, 0), s.TextAlign(s.Center), s.FontSize(22), s.LineHeight(1.7), s.TextColor(paint(colors.Text.Secondary)))
+		ui.Box().Style(s.Height(38))
+		ui.Column().Style(s.Width(s.Fill), s.MinHeight(310), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			switch snapshot.Phase {
 			case app.SignInWaiting:
-				ui.Box(c).Size(qrSide+16, qrSide+16).Radius(20).Padding(8).Center().
-					Background(ui.Color{R: 255, G: 255, B: 255, A: 255}).
-					Shadow(0, 24, 64, 0, paint(colors.Overlay.Shadow)).Children(func() {
-					ui.Box(c).Size(qrSide, qrSide).Radius(12).Clip().Children(func() {
-						ui.Image(c, image).Size(qrSide, qrSide).Label(labels.QR)
+				ui.Box().Style(s.Width(qrSide+16), s.Height(qrSide+16), s.Radius(20), s.Padding(8), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 24, Blur: 64, Spread: 0, Color: paint(colors.Overlay.Shadow)})).Children(func() {
+					ui.Box().Style(s.Width(qrSide), s.Height(qrSide), s.Radius(12), s.Overflow(s.Clip)).Children(func() {
+						ui.Image(image).Style(s.Width(qrSide), s.Height(qrSide)).Label(labels.QR)
 					})
 				})
 				remaining := max(0, int(math.Ceil(time.Until(snapshot.Challenge.ExpiresAt).Seconds())))
-				ui.Box(c).Height(28)
-				ui.Row(c).Height(qrStatusHeight).Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).Size(8, 8).Radius(4).Background(paint(colors.Accent.Primary))
-					ui.Text(c, labels.Waiting).FontSize(20).TextColor(paint(colors.Text.Secondary))
-					ui.Text(c, fmt.Sprintf("%02d:%02d", remaining/60, remaining%60)).FontSize(18).
-						Margin(0, 0, 0, 6).TextColor(paint(colors.Text.Muted))
+				ui.Box().Style(s.Height(28))
+				ui.Row().Style(s.Height(qrStatusHeight), s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(paint(colors.Accent.Primary)))
+					ui.Text(labels.Waiting).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
+					ui.Textf("%02d:%02d", remaining/60, remaining%60).Style(s.FontSize(18), s.Margin(0, 0, 0, 6), s.TextColor(paint(colors.Text.Muted)))
 				})
 			case app.SignInScanned:
-				p.authProgress(c, "phone", labels.Scanned, labels.PhoneConfirm)
+				p.authProgress("phone", labels.Scanned, labels.PhoneConfirm)
 			case app.SignInSuccess:
-				p.authProgress(c, "check", labels.Success, labels.Continuing)
+				p.authProgress("check", labels.Success, labels.Continuing)
 			case app.SignInExpired:
-				button := p.expiredQRButton(c, image, restart)
+				button := p.expiredQRButton(image, restart)
 				if moveFocus {
-					button.Focus(ui.FocusOptions{PreventScroll: true})
+					button.AutoFocus(ui.FocusOptions{PreventScroll: true})
 				}
 				// Keep the refresh overlay at the same position as the code.
-				ui.Box(c).Height(28 + qrStatusHeight)
+				ui.Box().Style(s.Height(28 + qrStatusHeight))
 			case app.SignInFailed:
-				ui.Text(c, p.authError(snapshot.Error)).FontSize(24).TextColor(paint(colors.Text.Secondary))
+				ui.Text(p.authError(snapshot.Error)).Style(s.FontSize(24), s.TextColor(paint(colors.Text.Secondary)))
 			default:
-				ui.Text(c, labels.Loading).FontSize(23).TextColor(paint(colors.Text.Muted))
+				ui.Text(labels.Loading).Style(s.FontSize(23), s.TextColor(paint(colors.Text.Muted)))
 			}
 		})
 		if snapshot.Phase == app.SignInFailed {
-			ui.Box(c).Height(24)
-			button := p.styledButton(c, p.Assets.Text.Retry, "refresh", app.QRAction, "qr", restart, p.framelessButtonAppearance()).
-				AlignSelf(ui.Center)
+			ui.Box().Style(s.Height(24))
+			button := p.styledButton(p.Assets.Text.Retry, "refresh", app.QRAction, "qr", restart, p.framelessButtonAppearance()).
+				Style(s.AlignSelf(s.Center))
 			if moveFocus {
-				button.Focus(ui.FocusOptions{PreventScroll: true})
+				button.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			}
 		}
 	})
 }
 
-func (p *PageContext) expiredQRButton(c *ui.Context, image ui.ImageSource, restart func()) ui.Element {
+func (p *PageContext) expiredQRButton(image *ui.Bitmap, restart func()) ui.Element {
 	labels := p.Assets.Text.Auth
-	button := p.button(c, "", app.QRAction, "qr", restart).Label(labels.Refresh).
-		Size(qrSide, qrSide).Padding(0).Radius(15).Clip().AlignSelf(ui.Center)
+	button := p.button("", app.QRAction, "qr", restart).Label(labels.Refresh).
+		Style(s.Width(qrSide), s.Height(qrSide), s.Padding(0), s.Radius(15), s.Overflow(s.Clip), s.AlignSelf(s.Center))
 	button.Children(func() {
 		if image != nil {
-			ui.Image(c, image).Absolute().Left(0).Top(0).Size(qrSide, qrSide).Opacity(0.13).Cache().Blur(3)
+			ui.Image(image).Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Opacity(0.13), s.Width(qrSide), s.Height(qrSide)).Cache().Blur(3)
 		}
-		ui.Column(c).Fill().Center().Gap(18).ZIndex(1).Children(func() {
-			ui.Icon(c, p.Assets.Icon("refresh")).Size(42, 42)
-			ui.Text(c, labels.Expired).FontSize(21).FontWeight(500)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(18), s.ZIndex(1)).Children(func() {
+			ui.Icon(p.Assets.Icon("refresh")).Style(s.Width(42), s.Height(42))
+			ui.Text(labels.Expired).Style(s.FontSize(21), s.FontWeight(500))
 		})
 	})
 	return button
 }
 
-func (p *PageContext) authProgress(c *ui.Context, icon, title, note string) {
+func (p *PageContext) authProgress(icon, title, note string) {
 	colors := p.Theme.Colors
 	fill := uint8(0x18)
 	if icon == "phone" {
 		fill = 0x12
 	}
-	ui.Box(c).Size(155, 155).Radius(77.5).Center().Background(withAlpha(colors.Accent.Primary, fill)).
-		Border(1, withAlpha(colors.Accent.Primary, 0x25)).Children(func() {
-		ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
+	ui.Box().Style(s.Width(155), s.Height(155), s.Radius(77.5), s.Align(s.Center), s.Justify(s.Center), s.Background(withAlpha(colors.Accent.Primary, fill)), s.BorderWidth(1), s.BorderColor(withAlpha(colors.Accent.Primary, 0x25))).Children(func() {
+		ui.Icon(p.Assets.Icon(icon)).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
 		if icon == "phone" {
-			ui.Box(c).Absolute().Right(8).Bottom(5).Size(44, 44).Radius(22).Center().
-				Border(5, paint(colors.Surface.Raised)).Background(paint(colors.Accent.Primary)).Children(func() {
-				ui.Icon(c, p.Assets.Icon("check")).Size(23, 23).TextColor(paint(colors.Accent.Foreground))
-			})
+			ui.Box().Style(s.Position(s.Absolute), s.Right(8), s.Bottom(5), s.Radius(22), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(5), s.BorderColor(paint(colors.Surface.Raised)), s.Background(paint(colors.Accent.Primary)), s.Width(44), s.Height(44)).
+				Children(func() {
+					ui.Icon(p.Assets.Icon("check")).Style(s.Width(23), s.Height(23), s.TextColor(paint(colors.Accent.Foreground)))
+				})
 		}
 	})
-	ui.Box(c).Height(28)
-	ui.Text(c, title).FontSize(29).FontWeight(450).TextColor(paint(colors.Text.Primary))
-	ui.Box(c).Height(12)
-	ui.Text(c, note).FontSize(20).TextColor(paint(colors.Text.Secondary))
+	ui.Box().Style(s.Height(28))
+	ui.Text(title).Style(s.FontSize(29), s.FontWeight(450), s.TextColor(paint(colors.Text.Primary)))
+	ui.Box().Style(s.Height(12))
+	ui.Text(note).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
 }
 
-func (v *View) qrCode(payload string) ui.ImageSource {
+func (v *View) qrCode(payload string) *ui.Bitmap {
 	if v.qrPayload == payload {
 		return v.qrImage
 	}
@@ -169,7 +176,19 @@ func (v *View) qrCode(payload string) ui.ImageSource {
 
 type accountPicker struct{}
 
-func (accountPicker) Render(c *ui.Context, p *PageContext) {
+func (accountPicker) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.authSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderAccountPicker()
+	})
+}
+
+func (p *PageContext) renderAccountPicker() {
 	snapshot, labels, modalText := p.host.Auth.Accounts(), p.Assets.Text.Auth, p.Assets.Text.Modal
 	colors, d := p.Theme.Colors, p.uiColors()
 	entryName := ""
@@ -195,121 +214,137 @@ func (accountPicker) Render(c *ui.Context, p *PageContext) {
 	} else if snapshot.Error != "" {
 		status = p.authError(snapshot.Error)
 	}
-	count := len(snapshot.Accounts)
+	rowCount := len(snapshot.Accounts)
 	if status != "" {
-		count++
+		rowCount++
 	}
-	list := p.listState("saved-accounts")
-	list.Key = func(index int) any {
-		if index == len(snapshot.Accounts) {
-			return true
-		}
-		return snapshot.Accounts[index].ID
-	}
-	if p.active && (p.host.reveal || p.host.drawnRevision != p.State.Revision) {
-		for index, account := range snapshot.Accounts {
-			if p.State.Focus == app.AccountFocus(account.ID) {
-				list.ScrollIntoView(index)
-				break
-			}
-		}
-	}
-	listHeight := min(float32(max(count, 1))*96+8, 560)
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "PROFILE \u00b7 SWITCH", labels.Accounts, entryName, labels.AccountsNote)
-		ui.List(c.Key("saved-accounts"), list, count).FillWidth().Height(listHeight).
-			Padding(0, 0, 8, 0).Rows(func(item ui.ListRow) {
-			rc := item.Context
-			if item.Index == len(snapshot.Accounts) {
-				ui.Text(rc, status).Margin(10, 0, 0, 0).FontSize(20).TextColor(statusColor)
-				return
-			}
-			account := snapshot.Accounts[item.Index]
-			selected := account.ID == snapshot.CurrentID
-			id := app.AccountFocus(account.ID)
-			focused := p.paintFocus() == id
-			bg, fg, metaFg := d.subtleFill, paint(colors.Text.Primary), paint(colors.Text.Muted)
-			border := ui.Transparent
-			if selected {
-				bg = withAlpha(colors.Accent.Primary, 0x16)
-				border = withAlpha(colors.Accent.Soft, 0x2b)
-			}
-			if focused {
-				bg, fg, metaFg = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
-				border = ui.Transparent
-			}
-			row := ui.Button(rc.Key(string(id)), "").Label(account.Name).FillWidth().Height(84).
-				Margin(0, 0, 10, 0).Padding(0, 22).Radius(16).Border(1, border).Background(bg).TextColor(fg).
-				OnClick(func() {
-					p.dispatch(func() {
-						p.host.Auth.SelectAccount(account.ID, p.host.dismissAfter(app.AccountPicker))
-					})
-				})
-			p.addVideoFocusShadow(row, focused)
-			p.animateFocus(row, bg, fg)
-			p.bind(row, id, "accounts")
-			row.Children(func() {
-				ui.Row(rc).Fill().AlignItems(ui.Center).Gap(18).Children(func() {
-					var portrait ui.ImageSource
-					if selected && p.host.avatarImage != nil {
-						portrait = p.host.avatarImage
-					} else if account.AvatarURL != "" {
-						portrait = p.catalogCover(account.AvatarURL)
-					}
-					avStart, avEnd, avFg := d.avatarStart, d.avatarEnd, paint(colors.Text.Primary)
-					if selected {
-						avStart, avEnd, avFg = paint(colors.Accent.Soft), paint(colors.Accent.Strong), paint(colors.Accent.Foreground)
-					}
-					avatarBox := ui.Box(rc).Size(48, 48).Radius(24).Shrink(0).Clip().Center()
-					if portrait != nil {
-						avatarBox.Border(1, d.avatarBorder).Children(func() {
-							ui.Image(rc.Key("acct-avatar-"+account.ID), portrait).Fill().Fit(ui.Cover)
+	listHeight := min(float32(max(rowCount, 1))*96+8, 560)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.drawerHeader("PROFILE \u00b7 SWITCH", labels.Accounts, entryName, labels.AccountsNote)
+		ui.ScrollView().TrackScroll(p.scroll()).Key("saved-accounts").Style(s.Width(s.Fill), s.Height(listHeight), s.Padding(0, 0, 8, 0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill)).Children(func() {
+				for _, acc := range snapshot.Accounts {
+					account := acc
+					selected := account.ID == snapshot.CurrentID
+					id := app.AccountFocus(account.ID)
+					row := ui.Button("").Key(string(id)).Label(account.Name).Style(
+						s.Width(s.Fill), s.Height(84), s.Margin(0, 0, 10, 0), s.Padding(0, 22), s.Radius(16), s.BorderWidth(1),
+						ui.Animate(&focusColorShadowTransition),
+						p.videoFocusShadowStyle(id),
+						s.Dynamic(func() s.Attr {
+							th := p.currentTheme()
+							col, dd := th.Colors, deriveColors(th)
+							bg, fg := dd.subtleFill, paint(col.Text.Primary)
+							border := s.Transparent
+							if selected {
+								bg = withAlpha(col.Accent.Primary, 0x16)
+								border = withAlpha(col.Accent.Soft, 0x2b)
+							}
+							if p.isFocused(id) {
+								bg, fg = paint(col.Focus.Background), paint(col.Focus.Foreground)
+								border = s.Transparent
+							}
+							return s.Of(s.BorderColor(border), s.Background(bg), s.TextColor(fg))
+						}),
+					).OnClick(func() {
+						p.dispatch(func() {
+							p.host.Auth.SelectAccount(account.ID, p.host.dismissAfter(app.AccountPicker))
 						})
-					} else {
-						avatarBox.Gradient(avStart, avEnd, 135).Children(func() {
-							ui.Text(rc, accountInitial(account.Name)).FontSize(20).FontWeight(600).TextColor(avFg)
-						})
-					}
-					ui.Column(rc).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(rc, account.Name).MaxLines(1).FontSize(22).FontWeight(550)
-						sub := modalText.SwitchNote
-						if selected {
-							sub = modalText.ActiveNote
-						}
-						ui.Text(rc, sub).MaxLines(1).FontSize(15).TextColor(metaFg)
 					})
-					if selected && !focused {
-						ui.Text(rc, modalText.Current).Padding(5, 12).Radius(999).FontSize(13).
-							Background(withAlpha(colors.Accent.Primary, 0x28)).TextColor(paint(colors.Accent.Soft))
-					} else if selected {
-						ui.Icon(rc, p.Assets.Icon("check")).Size(22, 22)
-					}
-				})
+					p.bind(row, id, "accounts")
+					row.Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Gap(18)).Children(func() {
+							portraitMemo := ui.NewMemo(func() ui.ImageSource {
+								if selected && p.host.avatarSig != nil {
+									if av := p.host.avatarSig.Get(); av != nil {
+										return av
+									}
+								}
+								if account.AvatarURL != "" {
+									p.host.catalogSig.Get()
+									if img := p.catalogCover(account.AvatarURL); img != nil {
+										return img
+									}
+								}
+								return nil
+							})
+							avStart, avEnd, avFg := d.avatarStart, d.avatarEnd, paint(colors.Text.Primary)
+							if selected {
+								avStart, avEnd, avFg = paint(colors.Accent.Soft), paint(colors.Accent.Strong), paint(colors.Accent.Foreground)
+							}
+							ui.Show(func() bool { return portraitMemo.Get() != nil }, func() {
+								ui.Box().Style(
+									s.Width(48), s.Height(48), s.Radius(24), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
+									s.BorderWidth(1), s.BorderColor(d.avatarBorder),
+								).Children(func() {
+									ui.Image(portraitMemo).Fit(ui.Cover).Key("acct-avatar-"+account.ID).Style(s.Width(s.Fill), s.Height(s.Fill))
+								})
+							}, func() {
+								ui.Box().Style(
+									s.Width(48), s.Height(48), s.Radius(24), s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center),
+									ui.GradientFill(ui.LinearGradient{From: avStart, To: avEnd, Angle: 135}),
+								).Children(func() {
+									ui.Text(accountInitial(account.Name)).Style(s.FontSize(20), s.FontWeight(600), s.TextColor(avFg))
+								})
+							})
+							ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+								ui.Text(account.Name).Style(s.MaxLines(1), s.FontSize(22), s.FontWeight(550))
+								sub := modalText.SwitchNote
+								if selected {
+									sub = modalText.ActiveNote
+								}
+								ui.Text(sub).Style(s.MaxLines(1), s.FontSize(15), s.TextColor(func() s.Color {
+									th := p.currentTheme()
+									if p.isFocused(id) {
+										return deriveColors(th).focusSubtext
+									}
+									return paint(th.Colors.Text.Muted)
+								}))
+							})
+							if selected {
+								ui.Show(func() bool { return !p.isFocused(id) }, func() {
+									ui.Text(modalText.Current).Style(s.Padding(5, 12), s.Radius(999), s.FontSize(13), s.Background(withAlpha(colors.Accent.Primary, 0x28)), s.TextColor(paint(colors.Accent.Soft)))
+								}, func() {
+									ui.Icon(p.Assets.Icon("check")).Style(s.Width(22), s.Height(22))
+								})
+							}
+						})
+					})
+				}
+				if status != "" {
+					ui.Text(status).Style(s.Margin(10, 0, 0, 0), s.FontSize(20), s.TextColor(statusColor))
+				}
 			})
 		})
-		ui.Row(c).Margin(18, 0, 0, 0).Children(func() {
-			p.styledButton(c, labels.Add, "plus", app.AccountAdd, "accounts", p.host.openSignIn, p.drawerButtonAppearance())
+		ui.Row().Style(s.Margin(18, 0, 0, 0)).Children(func() {
+			p.styledButton(labels.Add, "plus", app.AccountAdd, "accounts", p.host.openSignIn, p.drawerButtonAppearance())
 		})
-		ui.Spacer(c).Grow(1)
-		p.drawerFooter(c, modalText.HintSelect, modalText.HintConfirm)
+		ui.Spacer().Style(s.Grow(1))
+		p.drawerFooter(modalText.HintSelect, modalText.HintConfirm)
 	})
 }
 
 type signOutDialog struct{}
 
-func (signOutDialog) Render(c *ui.Context, p *PageContext) {
-	labels := p.Assets.Text.Auth
-	p.region("sign-out", nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "ACCOUNT \u00b7 SIGN OUT", "user", labels.SignOutTitle, labels.SignOutNote)
-		ui.Row(c).Margin(40, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, labels.SignOut, "", app.ConfirmExit, "sign-out", func() {
-				id := signOutID(p.host.Auth.Accounts())
-				p.State.Back()
-				p.State.Focus = app.AccountAction
-				p.host.Auth.SignOut(id)
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, labels.SignOutCancel, "", app.CloseModal, "sign-out", func() { p.State.Back() }, p.framelessButtonAppearance())
+func (signOutDialog) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		labels := cp.Assets.Text.Auth
+		cp.region("sign-out", nil)
+		ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+			cp.framelessHeader("ACCOUNT \u00b7 SIGN OUT", "user", labels.SignOutTitle, labels.SignOutNote)
+			ui.Row().Style(s.Margin(40, 0, 0, 0), s.Gap(16)).Children(func() {
+				cp.styledButton(labels.SignOut, "", app.ConfirmExit, "sign-out", func() {
+					id := signOutID(v.Auth.Accounts())
+					p.State.Back()
+					p.State.Focus = app.AccountAction
+					v.Auth.SignOut(id)
+				}, cp.framelessButtonAppearance())
+				cp.styledButton(labels.SignOutCancel, "", app.CloseModal, "sign-out", func() { p.State.Back() }, cp.framelessButtonAppearance())
+			})
 		})
 	})
 }

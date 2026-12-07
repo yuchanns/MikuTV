@@ -43,7 +43,12 @@ func TestFavoriteCardsNavigateBetweenFolderAndVideos(t *testing.T) {
 	}
 	videos := []provider.AccountRow{{ID: "one", Title: "First saved video"}, {ID: "two", Title: "Second saved video"}}
 	completed := make(chan func(), 4)
-	post, unchanged := func(fn func()) { completed <- fn }, func() {}
+	var view *View
+	post, notify := func(fn func()) { completed <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	deliver := func() {
 		t.Helper()
 		select {
@@ -54,16 +59,16 @@ func TestFavoriteCardsNavigateBetweenFolderAndVideos(t *testing.T) {
 		}
 	}
 	session := &favoriteTestSession{favoriteTestReader: favoriteTestReader{"": folders, "second": videos}}
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, post, unchanged)
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, post, notify)
 	defer catalog.Close()
 	auth := app.NewAuth(uiTestKeychain{data: []byte(`{"selected":"owner","accounts":[{"account":{"id":"owner","name":"Owner"},"data":"e30="}]}`)},
-		post, unchanged, unchanged, unchanged)
+		post, notify, notify, notify)
 	defer auth.Close()
 	preferences := &memoryPreferences{}
-	activity := app.NewAccountActivity(preferences, post, unchanged)
+	activity := app.NewAccountActivity(preferences, post, notify)
 	defer activity.Close()
 	state.Navigate(libraryRoute(provider.AccountFavorites))
-	view := NewView(Options{State: state, Activity: activity, Auth: auth, Catalog: catalog, Pages: pages, Assets: assets,
+	view = NewView(Options{State: state, Activity: activity, Auth: auth, Catalog: catalog, Pages: pages, Assets: assets,
 		Preferences: preferences, Theme: theme.Default()})
 	view.SyncEntry()
 	for auth.Accounts().CurrentID != "owner" {
@@ -132,17 +137,22 @@ func TestAccountShortcutsAndFavoriteManagement(t *testing.T) {
 		edits:              make(chan provider.FavoriteFolderEdit, 2),
 	}
 	queued := make(chan func(), 30)
+	var view *View
 	post := func(f func()) { queued <- f }
-	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, func() {})
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, notify)
 	defer catalog.Close()
-	activity := app.NewAccountActivity(nil, post, func() {})
+	activity := app.NewAccountActivity(nil, post, notify)
 	defer activity.Close()
 	store := uiTestKeychain{data: []byte(`{"selected":"owner","accounts":[{"account":{"id":"owner","name":"Viewer"},"data":"e30="}]}`)}
-	var view *View
-	auth := app.NewAuth(store, post, func() {}, func() {
+	auth := app.NewAuth(store, post, notify, func() {
 		catalog.Reload()
 		view.SyncAccountActivity()
-	}, func() {})
+	}, notify)
 	defer auth.Close()
 	view = NewView(Options{State: state, Activity: activity, Auth: auth, Catalog: catalog, Pages: pages, Assets: assets,
 		Preferences: &memoryPreferences{}, Theme: theme.Default()})
@@ -166,7 +176,7 @@ func TestAccountShortcutsAndFavoriteManagement(t *testing.T) {
 		previous := state.Focus
 		tester.Key(0, key)
 		if state.Focus != want {
-			t.Fatalf("key %v moved %s to %s on %s, want %s (%+v)", key, previous, state.Focus, state.Page, want, view.focus.controls)
+			t.Fatalf("key %v moved %s to %s on %s, want %s (%+v)", key, previous, state.Focus, state.Page, want, view.focus.controls())
 		}
 	}
 	state.Navigate(app.Route{Page: app.Account})

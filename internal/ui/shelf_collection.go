@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 )
@@ -61,7 +62,7 @@ type shelfCollectionSpec struct {
 	itemPrefix  string
 	itemFocus   func(index int) app.FocusID
 	artworkURLs func(index int) []string
-	renderCard  func(c *ui.Context, index int, id app.FocusID, region string, cardWidth float32)
+	renderCard  func(index int, id app.FocusID, region string, cardWidth float32)
 	emptyIcon   string
 	emptyNote   string
 	canLoadMore bool
@@ -72,7 +73,12 @@ type shelfCollectionSpec struct {
 	retryMore   func()
 }
 
-func (p *PageContext) renderShelfCollection(c *ui.Context, spec shelfCollectionSpec) {
+type shelfWindowKey struct {
+	first, end int
+	extraRow   int
+}
+
+func (p *PageContext) renderShelfCollection(spec shelfCollectionSpec) {
 	headerRegion := spec.key + "/header"
 	gridRegion := spec.key + "/grid"
 	statusRegion := spec.key + "/status"
@@ -81,32 +87,44 @@ func (p *PageContext) renderShelfCollection(c *ui.Context, spec shelfCollectionS
 	p.shelfCollectionRegions(spec, headerRegion, gridRegion, statusRegion)
 
 	scroll := p.scroll()
-	scrollY := scroll.Y
-	if p.active && p.host.reveal && p.State.Focus == spec.backFocus && scrollY > 0 {
-		scroll.ScrollTo(0, 0, focusScroll)
-	}
-
 	grid := spec.grid
 	rows := (spec.count + grid.cols - 1) / grid.cols
-	focusedRow := -1
-	if spec.count > 0 && strings.HasPrefix(string(p.State.Focus), spec.itemPrefix) {
-		for i := 0; i < spec.count; i++ {
-			if p.State.Focus == spec.itemFocus(i) {
-				focusedRow = i / grid.cols
-				break
+
+	focusedRowOf := func(focus app.FocusID) int {
+		if spec.count > 0 && strings.HasPrefix(string(focus), spec.itemPrefix) {
+			for i := 0; i < spec.count; i++ {
+				if focus == spec.itemFocus(i) {
+					return i / grid.cols
+				}
 			}
 		}
+		return -1
 	}
 
-	if p.active && spec.canLoadMore && spec.loadErr == "" && spec.loadMore != nil && rows > 0 {
-		gridEnd := shelfCollectionGridTop + float32(rows)*grid.stride()
-		nearBottom := scrollY+p.Height >= gridEnd-grid.stride()*2 || (focusedRow >= 0 && focusedRow >= rows-2)
-		if nearBottom {
-			spec.loadMore()
+	// Scroll to top when focus moves to backFocus; load more & prefetch artwork as scroll/focus changes.
+	type shelfScrollWatch struct {
+		y     float32
+		focus app.FocusID
+	}
+	ui.Watch(func() shelfScrollWatch {
+		return shelfScrollWatch{
+			y:     scroll.Y(),
+			focus: p.host.focusSig.Get(),
 		}
-	}
-
-	p.prepareShelfCollectionArtwork(spec, scrollY, rows)
+	}, func(w shelfScrollWatch, _ shelfScrollWatch) {
+		if p.active && p.host.reveal && w.focus == spec.backFocus && w.y > 0 {
+			scroll.ScrollTo(0, 0, focusScroll)
+		}
+		if p.active && spec.canLoadMore && spec.loadErr == "" && spec.loadMore != nil && rows > 0 {
+			focusedRow := focusedRowOf(w.focus)
+			gridEnd := shelfCollectionGridTop + float32(rows)*grid.stride()
+			nearBottom := w.y+p.Height >= gridEnd-grid.stride()*2 || (focusedRow >= 0 && focusedRow >= rows-2)
+			if nearBottom {
+				spec.loadMore()
+			}
+		}
+		p.prepareShelfCollectionArtwork(spec, w.y, rows)
+	})
 
 	text, colors := p.Assets.Text, p.Theme.Colors
 	countFormat := spec.countFormat
@@ -115,11 +133,9 @@ func (p *PageContext) renderShelfCollection(c *ui.Context, spec shelfCollectionS
 	}
 	countLabel := fmt.Sprintf(countFormat, spec.count)
 
-	ui.Column(c.Key("shelf-collection/"+spec.key)).FillWidth().
-		Padding(shelfCollectionHeaderHeight, 0, screenBottomInset, 0).
-		Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.shelfCollectionHeading(c, spec.backFocus, headerRegion, spec.title, countLabel)
-		ui.Box(c).Height(shelfCollectionGridGapTop)
+	ui.Column().Key("shelf-collection/"+spec.key).Style(s.Width(s.Fill), s.Padding(shelfCollectionHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.shelfCollectionHeading(spec.backFocus, headerRegion, spec.title, countLabel)
+		ui.Box().Style(s.Height(shelfCollectionGridGapTop))
 
 		if spec.count == 0 {
 			icon := spec.emptyIcon
@@ -130,89 +146,97 @@ func (p *PageContext) renderShelfCollection(c *ui.Context, spec shelfCollectionS
 			if note == "" {
 				note = text.EmptyNote
 			}
-			ui.Column(c).FillWidth().Padding(90, shelfCollectionRight, 40, shelfCollectionLeft).
-				AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-				ui.Text(c, text.EmptyTitle).Margin(28, 0, 16, 0).FontSize(36).FontWeight(450).LineHeight(1.39)
-				ui.Text(c, note).FontSize(21).LineHeight(1.5).TextColor(paint(colors.Text.Muted))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(90, shelfCollectionRight, 40, shelfCollectionLeft), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon(icon)).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
+				ui.Text(text.EmptyTitle).Style(s.Margin(28, 0, 16, 0), s.FontSize(36), s.FontWeight(450), s.LineHeight(1.39))
+				ui.Text(note).Style(s.FontSize(21), s.LineHeight(1.5), s.TextColor(paint(colors.Text.Muted)))
 			})
 			return
 		}
 
-		p.shelfCollectionGridBody(c, spec, gridRegion, scrollY, rows, focusedRow)
+		p.shelfCollectionGridBody(spec, gridRegion, scroll, rows, focusedRowOf)
 
 		if spec.loading {
-			ui.Row(c).FillWidth().Padding(20, shelfCollectionRight, 12, shelfCollectionLeft).Center().Children(func() {
-				ui.Text(c, text.LoadingTitle).FontSize(20).TextColor(paint(colors.Text.Muted))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(20, shelfCollectionRight, 12, shelfCollectionLeft), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(text.LoadingTitle).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Muted)))
 			})
 		} else if spec.loadErr != "" && spec.retryMore != nil {
 			failLabel := spec.moreFailed
 			if failLabel == "" {
 				failLabel = text.FailedTitle
 			}
-			ui.Row(c).FillWidth().Padding(20, shelfCollectionRight, 12, shelfCollectionLeft).Gap(18).
-				AlignItems(ui.Center).Children(func() {
-				ui.Text(c, failLabel).FontSize(20).TextColor(paint(colors.Status.Error.Foreground))
-				p.button(c, text.Retry, spec.retryFocus, statusRegion, spec.retryMore)
+			ui.Row().Style(s.Width(s.Fill), s.Padding(20, shelfCollectionRight, 12, shelfCollectionLeft), s.Gap(18), s.Align(s.Center)).Children(func() {
+				ui.Text(failLabel).Style(s.FontSize(20), s.TextColor(paint(colors.Status.Error.Foreground)))
+				p.button(text.Retry, spec.retryFocus, statusRegion, spec.retryMore)
 			})
 		}
 	})
 }
 
-func (p *PageContext) shelfCollectionHeading(c *ui.Context, backFocus app.FocusID, region, title, countLabel string) {
+func (p *PageContext) shelfCollectionHeading(backFocus app.FocusID, region, title, countLabel string) {
 	colors, backLabel := p.Theme.Colors, p.Assets.Text.Back
-	focused := p.paintFocus() == backFocus
-	bg, fg := ui.Transparent, paint(colors.Text.Secondary)
-	if focused {
-		bg, fg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	ui.Column(c).FillWidth().Padding(37, shelfCollectionRight, 0, shelfCollectionLeft).Children(func() {
-		backBtn := ui.Button(c.Key(string(backFocus)), "").Label(backLabel).
-			Height(40).Padding(0, 10).Radius(8).Border(0, ui.Transparent).Background(bg).TextColor(fg).AlignSelf(ui.Start).
+	ui.Column().Style(s.Width(s.Fill), s.Padding(37, shelfCollectionRight, 0, shelfCollectionLeft)).Children(func() {
+		backBtn := ui.Button("").Key(string(backFocus)).Label(backLabel).
+			Style(
+				s.Height(40), s.Padding(0, 10), s.Radius(8), s.BorderWidth(0), s.BorderColor(s.Transparent), s.AlignSelf(s.Start),
+				ui.Animate(&focusColorTransition),
+				s.Dynamic(func() s.Attr {
+					th := p.currentTheme()
+					if p.isFocused(backFocus) {
+						return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+					}
+					return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Secondary)))
+				}),
+			).
 			OnClick(func() { p.dispatch(func() { p.State.Back() }) })
-		p.animateFocus(backBtn, bg, fg)
 		p.bind(backBtn, backFocus, region)
 		backBtn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon("back")).Size(20, 20)
-				ui.Text(c, backLabel).FontSize(19)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("back")).Style(s.Width(20), s.Height(20))
+				ui.Text(backLabel).Style(s.FontSize(19))
 			})
 		})
-		ui.Text(c, title).Margin(14, 0, 16, 0).FontSize(51).FontWeight(550).LetterSpacing(1).
-			SingleLine().Role(ui.RoleHeading).Level(1)
-		ui.Text(c, countLabel).FontSize(22).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
+		ui.Text(title).Style(s.Margin(14, 0, 16, 0), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1), s.SingleLine(true)).Role(ui.RoleHeading).Level(1)
+		ui.Text(countLabel).Style(s.FontSize(22), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Muted)))
 	})
 }
 
-func (p *PageContext) shelfCollectionGridBody(c *ui.Context, spec shelfCollectionSpec, region string, scrollY float32, rows, focusedRow int) {
+func (p *PageContext) shelfCollectionGridBody(spec shelfCollectionSpec, region string, scroll *ui.ScrollState, rows int, focusedRowOf func(app.FocusID) int) {
 	grid := spec.grid
-	first, end := visibleItemRange(scrollY-shelfCollectionGridTop, p.Height, grid.stride(), rows, 1)
 	cardWidth := grid.cardWidth(p.Width)
 	gridHeight := float32(rows)*grid.stride() - grid.gapY
 
-	ui.Box(c.Key("shelf-grid/"+spec.key)).FillWidth().Height(max(gridHeight, 0)).Children(func() {
-		drawRow := func(row int) {
-			start := row * grid.cols
-			limit := min(start+grid.cols, spec.count)
-			top := float32(row) * grid.stride()
-			ui.Row(c.Key("shelf-row/"+spec.key+"/"+strconv.Itoa(row))).Absolute().
-				Top(top).Left(shelfCollectionLeft).Right(shelfCollectionRight).
-				Height(grid.cardH).Gap(grid.gapX).Children(func() {
-				for i := start; i < limit; i++ {
-					spec.renderCard(c, i, spec.itemFocus(i), region, cardWidth)
-				}
-			})
-		}
-		for row := first; row < end; row++ {
-			drawRow(row)
-		}
-		if focusedRow >= 0 {
-			for row := max(0, focusedRow-1); row < min(rows, focusedRow+2); row++ {
-				if row < first || row >= end {
-					drawRow(row)
+	ui.Box().Key("shelf-grid/"+spec.key).Style(s.Width(s.Fill), s.Height(max(gridHeight, 0))).Children(func() {
+		ui.DynamicOn(func() shelfWindowKey {
+			first, end := visibleItemRange(scroll.Y()-shelfCollectionGridTop, p.Height, grid.stride(), rows, 1)
+			focusedRow := focusedRowOf(p.host.focusSig.Get())
+			extra := -1
+			if focusedRow >= 0 && (focusedRow < first || focusedRow >= end) {
+				extra = focusedRow
+			}
+			return shelfWindowKey{first: first, end: end, extraRow: extra}
+		}, func(w shelfWindowKey) {
+			drawRow := func(row int) {
+				start := row * grid.cols
+				limit := min(start+grid.cols, spec.count)
+				top := float32(row) * grid.stride()
+				ui.Row().Key("shelf-row/"+spec.key+"/"+strconv.Itoa(row)).Style(s.Position(s.Absolute), s.Top(top), s.Left(shelfCollectionLeft), s.Right(shelfCollectionRight), s.Height(grid.cardH), s.Gap(grid.gapX)).Children(func() {
+					for i := start; i < limit; i++ {
+						spec.renderCard(i, spec.itemFocus(i), region, cardWidth)
+					}
+				})
+			}
+			for row := w.first; row < w.end; row++ {
+				drawRow(row)
+			}
+			if w.extraRow >= 0 {
+				for row := max(0, w.extraRow-1); row < min(rows, w.extraRow+2); row++ {
+					if row < w.first || row >= w.end {
+						drawRow(row)
+					}
 				}
 			}
-		}
+		})
 	})
 }
 
@@ -234,6 +258,7 @@ func (p *PageContext) restoreShelfCollectionFocus(spec shelfCollectionSpec) {
 			p.State.Focus = spec.backFocus
 		}
 		p.host.reveal = true
+		p.host.syncFocusSignals(true)
 		return
 	}
 	if strings.HasPrefix(string(focus), spec.itemPrefix) {
@@ -249,6 +274,7 @@ func (p *PageContext) restoreShelfCollectionFocus(spec shelfCollectionSpec) {
 		p.State.Focus = spec.backFocus
 	}
 	p.host.reveal = true
+	p.host.syncFocusSignals(true)
 }
 
 func (p *PageContext) shelfCollectionRegions(spec shelfCollectionSpec, headerRegion, gridRegion, statusRegion string) {

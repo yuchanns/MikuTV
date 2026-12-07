@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 )
@@ -101,10 +102,10 @@ func buildLicenseDocument(info app.AboutInfo, baseLicense string, about aboutLab
 
 	normalizedBase := strings.TrimSpace(strings.ReplaceAll(baseLicense, "\r\n", "\n"))
 	type licenseGroup struct {
-		modules  []string
-		license  string
-		text     string
-		inBase   bool
+		modules []string
+		license string
+		text    string
+		inBase  bool
 	}
 	var groups []*licenseGroup
 	byText := make(map[string]*licenseGroup)
@@ -158,38 +159,50 @@ func buildLicenseDocument(info app.AboutInfo, baseLicense string, about aboutLab
 
 type licensesPage struct{}
 
-func (licensesPage) Render(c *ui.Context, p *PageContext) {
-	p.region("modal", nil)
-	colors, d := p.Theme.Colors, p.uiColors()
-	scroll := p.scroll()
-	info := p.resolvedAboutInfo()
-	about := p.Assets.Text.About
-	subtitle := fmt.Sprintf(about.LicenseSummary, info.DisplayVersion(), len(info.Plugins), len(info.Dependencies))
-	document := buildLicenseDocument(info, p.Assets.License, about)
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "LEGAL \u00b7 OPEN SOURCE", p.Title, info.License, subtitle)
-		e := ui.Scroll(c.Key(string(app.LicenseText))).FillWidth().Grow(1).TrackScroll(scroll).
-			Label(p.Title).Padding(20, 22).Radius(14).Background(d.subtleFill)
-		e.Children(func() {
-			ui.Text(c, document).FillWidth().Font("monospace").FontSize(17).LineHeight(1.8).
-				TextColor(paint(colors.Text.Secondary))
+func (licensesPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.entriesSig.Get()
+		v.pluginsSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		p.region("modal", nil)
+		colors, d := p.Theme.Colors, p.uiColors()
+		scroll := p.scroll()
+		info := p.resolvedAboutInfo()
+		about := p.Assets.Text.About
+		title := p.Title
+		if reg, ok := p.Pages.components[p.Location.Route]; ok && reg.Title != "" {
+			title = reg.Title
+		}
+		subtitle := fmt.Sprintf(about.LicenseSummary, info.DisplayVersion(), len(info.Plugins), len(info.Dependencies))
+		document := buildLicenseDocument(info, p.Assets.License, about)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.drawerHeader("LEGAL \u00b7 OPEN SOURCE", title, info.License, subtitle)
+			e := ui.ScrollView().Key(string(app.LicenseText)).Style(s.Width(s.Fill), s.Grow(1), s.Padding(20, 22), s.Radius(14), s.Background(d.subtleFill)).TrackScroll(scroll).
+				Label(title)
+			e.Children(func() {
+				ui.Text(document).Style(s.Width(s.Fill), s.Font("monospace"), s.FontSize(17), s.LineHeight(1.8), s.TextColor(paint(colors.Text.Secondary)))
+			})
+			p.bindDirection(e, app.LicenseText, "modal", func(direction app.Direction) bool {
+				step := float32(220)
+				switch direction {
+				case app.Up:
+					step = -step
+				case app.Down:
+				default:
+					return false
+				}
+				curY := scroll.Y()
+				next := max(0, min(scroll.MaxY(), curY+step))
+				if next == curY {
+					return false
+				}
+				scroll.ScrollTo(0, next)
+				return true
+			})
+			p.drawerFooter(p.Assets.Text.Modal.HintSelect)
 		})
-		p.bindDirection(e, app.LicenseText, "modal", func(direction app.Direction) bool {
-			step := float32(220)
-			switch direction {
-			case app.Up:
-				step = -step
-			case app.Down:
-			default:
-				return false
-			}
-			next := max(0, min(scroll.MaxY, scroll.Y+step))
-			if next == scroll.Y {
-				return false
-			}
-			scroll.Y = next
-			return true
-		})
-		p.drawerFooter(c, p.Assets.Text.Modal.HintSelect)
 	})
 }

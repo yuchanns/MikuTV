@@ -73,9 +73,10 @@ func TestVideoDetailVirtualizesGrowingCollections(t *testing.T) {
 	view.videoDetail.tab = videoDetailComments
 	view.videoDetail.revealSection = true
 	view.moveFocus(videoDetailComments.focusID(), app.Right, false)
+	view.Notify()
 	tester.Frame()
 	tester.Advance(2 * focusScroll.Duration)
-	start := view.activeScroll.Y
+	start := view.activeScroll.Y()
 	tester.Key(0, ui.KeyDown)
 	tester.Key(0, ui.KeyDown)
 	for range 8 {
@@ -83,10 +84,10 @@ func TestVideoDetailVirtualizesGrowingCollections(t *testing.T) {
 		tester.Advance(2 * focusScroll.Duration)
 	}
 	row := view.focus.item(videoCommentFocus("8"))
-	if state.Focus != videoCommentFocus("8") || view.activeScroll.Y <= start || row == nil ||
+	if state.Focus != videoCommentFocus("8") || view.activeScroll.Y() <= start || row == nil ||
 		row.target.Y < 0 || row.target.Y+row.target.H > 1080 {
 		t.Fatalf("walking the comments did not scroll the detail page to a whole row, scroll %v -> %v, focus=%q, row=%+v",
-			start, view.activeScroll.Y, state.Focus, row)
+			start, view.activeScroll.Y(), state.Focus, row)
 	}
 
 	for _, test := range []struct {
@@ -103,6 +104,7 @@ func TestVideoDetailVirtualizesGrowingCollections(t *testing.T) {
 	} {
 		view.videoDetail.tab = test.tab
 		view.moveFocus(test.focus, app.Down, true)
+		view.Notify()
 		tester.Frame()
 		tester.Advance(2 * focusScroll.Duration)
 		if state.Focus != test.focus || view.focus.item(test.focus) == nil {
@@ -113,7 +115,7 @@ func TestVideoDetailVirtualizesGrowingCollections(t *testing.T) {
 			t.Fatalf("%s focus moved to %q, want %q", test.group, state.Focus, test.nextFocus)
 		}
 		built := 0
-		for _, control := range view.focus.controls {
+		for _, control := range view.focus.controls() {
 			if control.group == test.group {
 				built++
 			}
@@ -131,14 +133,19 @@ func TestFocusedFavoriteShowsItsSavedState(t *testing.T) {
 	}
 	details := &provider.VideoDetails{}
 	view := &View{videoDetail: videoDetailState{item: provider.MediaItem{VideoDetails: details}}}
+	view.ensureSignals()
 	state := &app.State{Location: app.Location{Position: app.Position{Focus: videoDetailFavorite}}}
 	page := &PageContext{State: state, Assets: assets, Theme: theme.Default(), host: view}
-	tester := ui.NewTester(func(c *ui.Context) {
-		page.videoDetailButton(c, assets.Text.Detail.Favorite, "detail/star", videoDetailFavorite, 141)
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			view.videoDetailSig.Get()
+			page.videoDetailButton(assets.Text.Detail.Favorite, "detail/star", videoDetailFavorite, 141)
+		})
 	}, 260, 100)
 	tester.Frame()
 	before := bytes.Clone(tester.Image().Pix)
 	details.Engagement.Favorite = true
+	view.NotifyVideoDetail()
 	tester.Frame()
 	if bytes.Equal(tester.Image().Pix, before) {
 		t.Fatal("saving a favorite did not change its icon while focused")
@@ -181,15 +188,15 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 		calls:              make(chan videoDetailCall, 1),
 	}
 	callbacks := make(chan func(), 1)
-	var frame *ui.Context
+	var view *View
 	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { callbacks <- fn }, func() {
-		if frame != nil {
-			frame.Invalidate()
+		if view != nil {
+			view.Notify()
 		}
 	})
 	defer catalog.Close()
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
-	tester := ui.NewTester(func(c *ui.Context) { frame = c; view.Render(c) }, 1920, 1080)
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	tester.Frame()
 
@@ -204,9 +211,10 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	tester.Frame()
 	selected := feed.Items[6]
 	focus := catalogCardFocus(feed.ID, selected.Ref)
-	position := app.Position{Focus: focus, Y: min(view.activeScroll.MaxY, view.home.layout.sections[0].top)}
+	position := app.Position{Focus: focus, Y: min(view.activeScroll.MaxY(), view.home.layout.sections[0].top)}
 	state.RecordPosition(position)
-	view.activeScroll.Y = position.Y
+	view.activeScroll.ScrollTo(0, position.Y)
+	view.Notify()
 	tester.Frame()
 
 	open := func() videoDetailCall {
@@ -222,7 +230,7 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 		if call.ref != selected.Ref {
 			t.Fatalf("detail request targeted %+v", call.ref)
 		}
-		tester.Advance(2 * videoDetailTransition.Duration)
+		tester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 		if view.videoDetail.entrance.from.Page != "" {
 			t.Fatal("the source page remained after the transition settled")
 		}
@@ -231,8 +239,8 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	back := func() {
 		t.Helper()
 		tester.Key(0, ui.KeyEscape)
-		if state.Page != app.Home || state.Focus != focus || view.activeScroll.Y != position.Y {
-			t.Fatalf("return restored %+v, focus %q, scroll %v, want %v", state.Route, state.Focus, view.activeScroll.Y, position)
+		if state.Page != app.Home || state.Focus != focus || view.activeScroll.Y() != position.Y {
+			t.Fatalf("return restored %+v, focus %q, scroll %v, want %v", state.Route, state.Focus, view.activeScroll.Y(), position)
 		}
 	}
 	bounds := func(label string) ui.Rect {
@@ -257,7 +265,7 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	route := state.Route
 	original := pages.components[route]
 	withoutControls := original
-	withoutControls.Component = ComponentFunc(func(*ui.Context, *PageContext) {})
+	withoutControls.Component = ComponentFunc(func(*PageContext) {})
 	pages.components[route] = withoutControls
 	tester.Frame()
 	back()
@@ -280,8 +288,8 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	tester.Frame()
 	tester.Advance(2 * focusScroll.Duration)
 	play := bounds(assets.Text.Home.Play)
-	if state.Focus != videoDetailPlay || view.activeScroll.Y <= 0 || play.H != 62 || play.Y+play.H > 1080-48 {
-		t.Fatalf("late title moved the initial focus out of view: play %v, focus %q, scroll %v", play, state.Focus, view.activeScroll.Y)
+	if state.Focus != videoDetailPlay || view.activeScroll.Y() <= 0 || play.H != 62 || play.Y+play.H > 1080-48 {
+		t.Fatalf("late title moved the initial focus out of view: play %v, focus %q, scroll %v", play, state.Focus, view.activeScroll.Y())
 	}
 	tester.Key(0, ui.KeyRight)
 	if state.Focus != videoDetailLater {
@@ -342,7 +350,7 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyDown)
 	tester.Advance(2 * focusScroll.Duration)
-	if view.activeScroll.Y == 0 {
+	if view.activeScroll.Y() == 0 {
 		t.Fatal("Down did not scroll the long description")
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -365,7 +373,7 @@ func TestVideoDetailReturnsToTheCallingCard(t *testing.T) {
 	more := bounds(assets.Text.Detail.More)
 	if view.videoDetail.expanded || state.Focus != videoDetailMore || more.Y < 0 || more.Y+more.H > 1080 {
 		t.Fatalf("the collapsed synopsis left More off screen: focus %q, bounds %v, scroll %v/%v",
-			state.Focus, more, view.activeScroll.Y, view.activeScroll.MaxY)
+			state.Focus, more, view.activeScroll.Y(), view.activeScroll.MaxY())
 	}
 	back()
 }
@@ -469,6 +477,7 @@ func TestVideoDetailSectionsAndConfirmations(t *testing.T) {
 	}
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Advance(2 * focusScroll.Duration)
 	key := func(value ui.Key) {
@@ -528,7 +537,7 @@ func TestVideoDetailSectionsAndConfirmations(t *testing.T) {
 	if !tester.HasText("1 / 2") || !tester.HasText("Episode one") {
 		t.Fatal("episode count or title missing")
 	}
-	if view.activeScroll.Y <= 0 {
+	if view.activeScroll.Y() <= 0 {
 		t.Fatal("selecting Episodes did not bring its panel into view")
 	}
 	key(ui.KeyLeft)
@@ -559,7 +568,7 @@ func TestVideoDetailSectionsAndConfirmations(t *testing.T) {
 	if tab := view.focus.item(videoDetailComments.focusID()); view.videoDetail.tab != videoDetailComments ||
 		tab == nil || tab.target.Y < videoDetailCommentTabTop-1 || tab.target.Y >= videoDetailPanelTabTop {
 		t.Fatalf("moving right did not bring comments above the other panels, scroll %.1f/%.1f: %+v",
-			view.activeScroll.Y, view.activeScroll.MaxY, tab)
+			view.activeScroll.Y(), view.activeScroll.MaxY(), tab)
 	}
 	key(ui.KeyDown)
 	expectFocus(videoDiscussionHot)
@@ -648,7 +657,7 @@ func TestVideoDetailSectionsAndConfirmations(t *testing.T) {
 	state.RecordPosition(app.Position{Focus: coinFocus})
 	page.showVideoActionConfirmation(coinAction)
 	tester.Frame()
-	tester.Advance(menuTransition.Duration)
+	tester.Advance(menuTransition.transition.Animation.Duration)
 	expectFocus(videoConfirmAccept)
 	expectFocusFill(videoConfirmAccept, true)
 	key(ui.KeyRight)
@@ -681,8 +690,9 @@ func TestVideoDetailSectionsAndConfirmations(t *testing.T) {
 		t.Fatal("could not open the comment composer")
 	}
 	view.videoDetail.draft = videoCommentDraft{title: assets.Text.Detail.WriteComment, body: "An unsent draft"}
+	view.Notify()
 	tester.Frame()
-	tester.Advance(menuTransition.Duration)
+	tester.Advance(menuTransition.transition.Animation.Duration)
 	expectFocus(videoCommentEdit)
 	expectFocusFill(videoCommentEdit, true)
 	expectFocusFill(videoCommentSend, false)
@@ -1136,16 +1146,26 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, notify)
 	t.Cleanup(catalog.Close)
 	clock := player.Status{HasFrame: true, Duration: 300}
 	pb := app.NewPlayback(catalog, player.Engine{
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	t.Cleanup(pb.Close)
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.Playback = pb
 	view.SyncEntry()
 	if !state.Push(app.Route{Page: app.VideoDetail}) {
@@ -1183,6 +1203,7 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 	view.videoDetail.tab = videoDetailEpisodes
 	view.videoDetail.part = 0
 	state.Focus = videoSegmentFocus(1)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	waitLoaded()
@@ -1245,6 +1266,7 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 	}
 	view.videoDetail.tab = videoDetailEpisodes
 	state.Focus = videoSegmentFocus(1)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	waitLoaded()
@@ -1262,6 +1284,7 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 
 	// Clicking the currently viewed collection upload (Episode A) also plays directly.
 	state.Focus = videoSegmentFocus(0)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	waitLoaded()
@@ -1290,6 +1313,7 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 	view.videoDetail.tab = videoDetailEpisodes
 	view.videoDetail.part = 0
 	state.Focus = videoSegmentFocus(1)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	waitLoaded()
@@ -1324,6 +1348,7 @@ func TestVideoDetailSegmentClickPlaysDirectly(t *testing.T) {
 	view.videoDetail.tab = videoDetailEpisodes
 	view.videoDetail.part = 0
 	state.Focus = videoSegmentFocus(1)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()

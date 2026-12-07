@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -21,7 +22,14 @@ type videoCommentDraft struct {
 	title, body, input string
 	thread, reply      string
 	failure            string
-	preview            ui.ScrollState
+	preview            *ui.ScrollState
+}
+
+func (d *videoCommentDraft) previewScroll() *ui.ScrollState {
+	if d.preview == nil {
+		d.preview = ui.NewScrollState()
+	}
+	return d.preview
 }
 
 type videoCommentComposePage struct{}
@@ -35,12 +43,12 @@ func videoCommentVoteFocus(icon, id string) app.FocusID {
 }
 
 func (p *PageContext) videoCommentActionsFocused(comment string) bool {
-	focus := p.paintFocus()
-	return focus == videoCommentReplyFocus(comment) ||
-		focus == videoCommentVoteFocus("like", comment) || focus == videoCommentVoteFocus("dislike", comment)
+	return p.isFocused(videoCommentReplyFocus(comment)) ||
+		p.isFocused(videoCommentVoteFocus("like", comment)) ||
+		p.isFocused(videoCommentVoteFocus("dislike", comment))
 }
 
-func (p *PageContext) videoDiscussionComposer(c *ui.Context, d *videoDiscussionState, fill ui.Color) {
+func (p *PageContext) videoDiscussionComposer(d *videoDiscussionState, fill s.Color) {
 	if !p.canWriteVideoDiscussion() {
 		return
 	}
@@ -49,20 +57,31 @@ func (p *PageContext) videoDiscussionComposer(c *ui.Context, d *videoDiscussionS
 	if d.root != nil {
 		label = fmt.Sprintf(text.ReplyTo, p.videoCommentAuthor(*d.root))
 	}
-	ui.Box(c).FillWidth().Height(1).Background(paint(colors.Border.Subtle))
-	ui.Row(c).FillWidth().Height(88).Padding(18, 28, 22, 28).Gap(12).AlignItems(ui.Center).
-		Background(fill).Children(func() {
-		p.videoCommentAvatar(c, p.videoCommentAccount().Name, "", 34, p.host.avatarImage, true)
-		background, ink := derived.subtleFill, paint(colors.Text.Secondary)
-		focused := p.paintFocus() == videoDiscussionCompose
-		if focused {
-			background, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-		}
-		button := ui.Button(c.Key(string(videoDiscussionCompose)), "").Label(label).Grow(1).Height(48).
-			Padding(0, 14).Radius(11).Border(1, derived.subtleBorder).
-			OnClick(func() { p.dispatch(func() { p.openVideoComment(d.root, d.root) }) })
-		p.animateFocus(button, background, ink)
-		p.addVideoFocusShadow(button, focused)
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(paint(colors.Border.Subtle)))
+	ui.Row().Style(s.Width(s.Fill), s.Height(88), s.Padding(18, 28, 22, 28), s.Gap(12), s.Align(s.Center), s.Background(fill)).Children(func() {
+		p.videoCommentAvatar(p.videoCommentAccount().Name, "", 34, p.host.avatarImage, true)
+		button := ui.Button("").Key(string(videoDiscussionCompose)).Label(label).Style(
+			s.Grow(1), s.Height(48), s.Padding(0, 14), s.Radius(11), s.BorderWidth(1), s.BorderColor(derived.subtleBorder),
+			ui.Animate(&focusColorShadowTransition),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				dd := deriveColors(th)
+				focused := p.isFocused(videoDiscussionCompose)
+				bg, ink := dd.subtleFill, paint(th.Colors.Text.Secondary)
+				if focused {
+					bg, ink = paint(th.Colors.Focus.Background), paint(th.Colors.Focus.Foreground)
+				}
+				attrs := []s.Attr{s.Background(bg), s.TextColor(ink)}
+				if th.Dark {
+					sc := s.Transparent
+					if focused {
+						sc = withAlpha(th.Colors.Overlay.Shadow, 0x55)
+					}
+					attrs = append(attrs, s.Shadow(s.BoxShadow{Y: 8, Blur: 36, Color: sc}))
+				}
+				return s.Of(attrs...)
+			}),
+		).OnClick(func() { p.dispatch(func() { p.openVideoComment(d.root, d.root) }) })
 		p.bindDirection(button, videoDiscussionCompose, videoDiscussionRegion, func(direction app.Direction) bool {
 			if direction != app.Up || d.root != nil {
 				return false
@@ -79,18 +98,18 @@ func (p *PageContext) videoDiscussionComposer(c *ui.Context, d *videoDiscussionS
 			if p.Location.Page == app.Player {
 				gap = 16
 			}
-			ui.Row(c).FillWidth().Gap(gap).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon("detail/comment")).Size(20, 20)
-				ui.Text(c, label).FontSize(17)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(gap), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("detail/comment")).Style(s.Width(20), s.Height(20))
+				ui.Text(label).Style(s.FontSize(17))
 			})
 		})
 	})
 }
 
-func (p *PageContext) videoCommentActions(c *ui.Context, d *videoDiscussionState, comment provider.VideoComment) {
+func (p *PageContext) videoCommentActions(d *videoDiscussionState, comment provider.VideoComment) {
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
 	entry, _ := p.State.Current()
-	ui.Row(c).FillWidth().Height(40).Gap(12).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Gap(12), s.Align(s.Center)).Children(func() {
 		if entry.Capabilities.Has(provider.EditVideo) {
 			label := text.Like
 			if comment.Liked {
@@ -100,47 +119,57 @@ func (p *PageContext) videoCommentActions(c *ui.Context, d *videoDiscussionState
 			if comment.Likes != nil {
 				count = videoDetailNumbers.Sprintf("%d", *comment.Likes)
 			}
-			p.videoCommentVote(c, label, count, "like", comment.ID, comment.Liked, func() { p.toggleVideoCommentLike(comment) })
+			p.videoCommentVote(label, count, "like", comment.ID, comment.Liked, func() { p.toggleVideoCommentLike(comment) })
 		}
 		if p.canWriteVideoDiscussion() {
-			p.videoCommentVote(c, text.Dislike, "", "dislike", comment.ID, comment.Disliked, func() {
+			p.videoCommentVote(text.Dislike, "", "dislike", comment.ID, comment.Disliked, func() {
 				p.withVideoAccountFor(provider.WriteVideoComments, text.Dislike, func() {
 					p.editVideo(provider.VideoEdit{Ref: p.host.discussionDetail().item.Ref, Interaction: provider.VideoReplyDislike,
 						Enabled: !comment.Disliked, ReplyID: comment.ID})
 				})
 			})
-			p.styledButton(c, text.Reply, "", videoCommentReplyFocus(comment.ID), videoDiscussionRegion,
+			p.styledButton(text.Reply, "", videoCommentReplyFocus(comment.ID), videoDiscussionRegion,
 				func() { p.openVideoComment(d.root, &comment) }, buttonAppearance{
-					background: ui.Transparent, foreground: paint(colors.Text.Muted),
+					background: s.Transparent, foreground: paint(colors.Text.Muted),
 					height: 46, padding: 12, radius: 7, fontSize: 17, focusShadow: true,
-				}).Margin(0, 0, 0, 4).AlignSelf(ui.Center)
+				}).Style(s.Margin(0, 0, 0, 4), s.AlignSelf(s.Center))
 		}
 	})
 }
 
-func (p *PageContext) videoCommentVote(c *ui.Context, label, count, icon, comment string, selected bool, action func()) {
-	colors := p.Theme.Colors
-	ink := paint(colors.Text.Muted)
+func (p *PageContext) videoCommentVote(label, count, icon, comment string, selected bool, action func()) {
 	glyph := "detail-vote/" + icon
 	if selected {
 		glyph = icon + "-filled"
 	}
 	id := videoCommentVoteFocus(icon, comment)
-	e := ui.Button(c.Key(string(id)), "").Label(strings.TrimSpace(label+" "+count)).Height(46).MinWidth(46).
-		Padding(0, 12).Radius(7).Border(0, ui.Transparent).OnClick(func() { p.dispatch(action) })
-	background := ui.Transparent
-	focused := p.paintFocus() == id
-	if focused {
-		background, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	p.addVideoFocusShadow(e, focused)
-	p.animateFocus(e, background, ink)
+	e := ui.Button("").Key(string(id)).Label(strings.TrimSpace(label+" "+count)).Style(
+		s.Height(46), s.MinWidth(46), s.Padding(0, 12), s.Radius(7), s.BorderWidth(0), s.BorderColor(s.Transparent),
+		ui.Animate(&focusColorShadowTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			focused := p.isFocused(id)
+			bg, ink := s.Transparent, paint(th.Colors.Text.Muted)
+			if focused {
+				bg, ink = paint(th.Colors.Focus.Background), paint(th.Colors.Focus.Foreground)
+			}
+			attrs := []s.Attr{s.Background(bg), s.TextColor(ink)}
+			if th.Dark {
+				sc := s.Transparent
+				if focused {
+					sc = withAlpha(th.Colors.Overlay.Shadow, 0x55)
+				}
+				attrs = append(attrs, s.Shadow(s.BoxShadow{Y: 8, Blur: 36, Color: sc}))
+			}
+			return s.Of(attrs...)
+		}),
+	).OnClick(func() { p.dispatch(action) })
 	p.bind(e, id, videoDiscussionRegion)
 	e.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon(glyph)).Size(17, 17)
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon(glyph)).Style(s.Width(17), s.Height(17))
 			if count != "" {
-				ui.Text(c, count).FontSize(17)
+				ui.Text(count).Style(s.FontSize(17))
 			}
 		})
 	})
@@ -201,7 +230,7 @@ func (p *PageContext) openVideoComment(thread, reply *provider.VideoComment) {
 		if !p.State.Push(app.Route{Page: app.VideoCommentCompose}) {
 			return
 		}
-		draft := videoCommentDraft{title: text.WriteComment}
+		draft := videoCommentDraft{title: text.WriteComment, preview: ui.NewScrollState()}
 		if thread != nil && reply != nil {
 			draft.title = fmt.Sprintf(text.ReplyTo, p.videoCommentAuthor(*reply))
 			draft.thread, draft.reply = thread.ID, reply.ID
@@ -219,11 +248,12 @@ func (p *PageContext) editVideoCommentDraft() {
 	draft := &v.discussionDetail().draft
 	draft.editing, draft.input, draft.failure = true, draft.body, ""
 	v.moveFocus(videoCommentInput, app.Right, false)
+	v.Notify()
 }
 
 func (p *PageContext) finishVideoCommentEdit(key ui.TextKey) bool {
 	draft := &p.host.discussionDetail().draft
-	return p.finishTextComposeEdit(key, &draft.editing, &draft.body, &draft.preview, draft.canSend, videoCommentEdit, videoCommentSend)
+	return p.finishTextComposeEdit(key, &draft.editing, &draft.body, draft.previewScroll(), draft.canSend, videoCommentEdit, videoCommentSend)
 }
 
 func (p *PageContext) finishTextComposeEdit(
@@ -237,7 +267,9 @@ func (p *PageContext) finishTextComposeEdit(
 	switch key.Key {
 	case ui.KeyEnter:
 		*body = key.Text()
-		preview.Y = 0
+		if preview != nil {
+			preview.ScrollTo(0, 0)
+		}
 	case ui.KeyEscape:
 	default:
 		return false
@@ -248,6 +280,7 @@ func (p *PageContext) finishTextComposeEdit(
 		focus = sendFocus
 	}
 	p.host.moveFocus(focus, app.Right, true)
+	p.host.Notify()
 	return true
 }
 
@@ -259,7 +292,7 @@ type textComposeModalSpec struct {
 	region             string
 	eyebrow            string
 	title              string
-	renderAuthor       func(*ui.Context)
+	renderAuthor       func()
 	editing            bool
 	inputKey           string
 	input              *string
@@ -285,125 +318,176 @@ type textComposeModalSpec struct {
 	sending            bool
 }
 
-func (p *PageContext) renderTextComposeModal(c *ui.Context, spec textComposeModalSpec) {
-	colors := p.Theme.Colors
-	p.region(spec.region, nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, spec.eyebrow, "comment", spec.title, "")
-		ui.Row(c).Gap(15).AlignItems(ui.Center).Margin(0, 0, 24, 0).Children(func() {
-			spec.renderAuthor(c)
+func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specFn func() textComposeModalSpec) {
+	v := p.host
+	initial := specFn()
+	p.region(initial.region, nil)
+
+	isEditing := ui.NewMemo(func() bool {
+		domainSig.Get()
+		return specFn().editing
+	})
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Font(p.uiFont),
+	).Lang(p.langTag()).Children(func() {
+		ui.Dynamic(func() {
+			domainSig.Get()
+			v.themeSig.Get()
+			v.localeSig.Get()
+			cp := *p
+			cp.Theme = p.currentTheme()
+			spec := specFn()
+			cp.framelessHeader(spec.eyebrow, "comment", spec.title, "")
+			ui.Row().Style(s.Gap(15), s.Align(s.Center), s.Margin(0, 0, 24, 0)).Children(func() {
+				spec.renderAuthor()
+			})
 		})
-		if spec.editing {
-			field := ui.TextInput(c.Key(spec.inputKey), spec.input).FillWidth().Height(105).FontSize(29).
-				Label(spec.title).Placeholder(spec.inputPlaceholder).MaxLength(spec.maxLength).
-				ReturnKey(ui.ReturnDone).OnTextKey(spec.onTextKey)
+
+		ui.Show(isEditing, func() {
+			spec := specFn()
+			inputSig := ui.NewSignal(*spec.input)
+			field := ui.TextInput(inputSig).
+				Placeholder(spec.inputPlaceholder).MaxLength(spec.maxLength).
+				ReturnKey(ui.ReturnDone).
+				OnChange(func() {
+					*spec.input = inputSig.Peek()
+				}).
+				OnTextKey(spec.onTextKey).
+				Label(spec.title)
+			el := field.Key(spec.inputKey).Style(s.Width(s.Fill), s.Height(105), s.FontSize(29))
+			p.bindTextInput(el, spec.inputFocus, spec.region)
 			if p.active {
-				field.FocusBind(&p.State.Focus, spec.inputFocus)
-				field.Focus(ui.FocusOptions{PreventScroll: true})
+				el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			}
-		} else {
-			body := spec.body
-			ink := paint(colors.Text.Primary)
-			if !spec.hasDraft {
-				body = spec.previewPlaceholder
-				if spec.mutedPlaceholder {
-					ink = paint(colors.Text.Muted)
+		}, func() {
+			ui.Dynamic(func() {
+				domainSig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				colors := cp.Theme.Colors
+				spec := specFn()
+				body := spec.body
+				ink := paint(colors.Text.Primary)
+				if !spec.hasDraft {
+					body = spec.previewPlaceholder
+					if spec.mutedPlaceholder {
+						ink = paint(colors.Text.Muted)
+					}
+				}
+				preview := ui.ScrollView().Key(string(spec.previewFocus)).Style(s.Width(s.Fill), s.MinHeight(101), s.MaxHeight(174)).
+					TrackScroll(spec.previewScroll)
+				preview.Children(func() {
+					ui.Text(body).Style(s.Width(s.Fill), s.Padding(17, 0, 0, 0), s.FontSize(29), s.LineHeight(1.8), s.TextColor(ink))
+				})
+				if spec.hasDraft {
+					cp.bindDraftPreview(preview, spec.previewFocus, spec.region, spec.previewScroll, spec.editFocus, 92)
+				}
+			})
+		})
+
+		ui.Dynamic(func() {
+			domainSig.Get()
+			v.themeSig.Get()
+			v.localeSig.Get()
+			cp := *p
+			cp.Theme = p.currentTheme()
+			colors := cp.Theme.Colors
+			spec := specFn()
+			ui.Textf("%d / %d", ui.UTF16Len(spec.body), spec.maxLength).
+				Style(s.AlignSelf(s.End), s.Margin(10, 0, 0, 0), s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
+			if spec.failure != "" {
+				failText := ui.Text(spec.failure).Style(s.Margin(10, 0, 0, 0), s.FontSize(18), s.TextColor(paint(colors.Status.Warning.Foreground)))
+				if spec.failureKey != "" {
+					failText.Key(spec.failureKey)
 				}
 			}
-			preview := ui.Scroll(c.Key(string(spec.previewFocus))).FillWidth().MinHeight(101).MaxHeight(174).
-				TrackScroll(spec.previewScroll)
-			preview.Children(func() {
-				ui.Text(c, body).FillWidth().Padding(17, 0, 0, 0).FontSize(29).LineHeight(1.8).TextColor(ink)
+			actions := ui.Row().Style(s.Gap(16), s.Margin(36, 0, 0, 0), s.AlignSelf(s.Start))
+			if spec.actionsKey != "" {
+				actions.Key(spec.actionsKey)
+			}
+			actions.Children(func() {
+				editBtn := cp.styledButton(spec.editLabel, "", spec.editFocus, spec.region, spec.onEdit, cp.framelessButtonAppearance())
+				if spec.sending {
+					editBtn.AccessDisabled(true)
+				}
+				disabled := !spec.hasDraft || spec.sending
+				sendBtn := cp.styledButton(spec.sendLabel, "send", spec.sendFocus, spec.region, spec.onSend, cp.framelessButtonAppearance()).
+					Disabled(!spec.hasDraft).AccessDisabled(spec.sending).DimDisabled(false)
+				if disabled {
+					sendBtn.Style(s.Opacity(0.35))
+				}
 			})
-			if spec.hasDraft {
-				p.bindDraftPreview(preview, spec.previewFocus, spec.region, spec.previewScroll, spec.editFocus, 92)
-			}
-		}
-		ui.Text(c, fmt.Sprintf("%d / %d", ui.UTF16Len(spec.body), spec.maxLength)).
-			AlignSelf(ui.End).Margin(10, 0, 0, 0).FontSize(16).TextColor(paint(colors.Text.Muted))
-		if spec.failure != "" {
-			failCtx := c
-			if spec.failureKey != "" {
-				failCtx = c.Key(spec.failureKey)
-			}
-			ui.Text(failCtx, spec.failure).Margin(10, 0, 0, 0).FontSize(18).TextColor(paint(colors.Status.Warning.Foreground))
-		}
-		actionsCtx := c
-		if spec.actionsKey != "" {
-			actionsCtx = c.Key(spec.actionsKey)
-		}
-		ui.Row(actionsCtx).Gap(16).Margin(36, 0, 0, 0).AlignSelf(ui.Start).Children(func() {
-			editBtn := p.styledButton(c, spec.editLabel, "", spec.editFocus, spec.region, spec.onEdit, p.framelessButtonAppearance())
-			if spec.sending {
-				editBtn.AccessDisabled(true)
-			}
-			disabled := !spec.hasDraft || spec.sending
-			sendBtn := p.styledButton(c, spec.sendLabel, "send", spec.sendFocus, spec.region, spec.onSend, p.framelessButtonAppearance()).
-				Disabled(!spec.hasDraft).AccessDisabled(spec.sending).DimDisabled(false)
-			if disabled {
-				sendBtn.Opacity(0.35)
-			}
 		})
 	})
 }
 
-func (videoCommentComposePage) Render(c *ui.Context, p *PageContext) {
-	detail := p.host.discussionDetail()
-	draft := &detail.draft
-	text, colors := p.Assets.Text.Detail, p.Theme.Colors
-	account := p.videoCommentAccount()
-	p.renderTextComposeModal(c, textComposeModalSpec{
-		region:  "video-comment-compose",
-		eyebrow: "DISCUSSION \u00b7 COMPOSE",
-		title:   draft.title,
-		renderAuthor: func(c *ui.Context) {
-			p.videoCommentAvatar(c, account.Name, "", 40, p.host.avatarImage, true)
-			ui.Text(c, account.Name).FontSize(20).TextColor(paint(colors.Text.Secondary))
-		},
-		editing:            draft.editing,
-		inputKey:           "video-comment-input",
-		input:              &draft.input,
-		inputFocus:         videoCommentInput,
-		inputPlaceholder:   text.KeyboardPlaceholder,
-		maxLength:          provider.VideoCommentLimit,
-		onTextKey:          p.finishVideoCommentEdit,
-		body:               draft.body,
-		hasDraft:           draft.canSend(),
-		previewFocus:       videoCommentPreview,
-		previewScroll:      &draft.preview,
-		previewPlaceholder: text.CommentInput,
-		failure:            draft.failure,
-		editLabel:          text.EditComment,
-		editFocus:          videoCommentEdit,
-		onEdit:             p.editVideoCommentDraft,
-		sendLabel:          text.PostComment,
-		sendFocus:          videoCommentSend,
-		onSend:             p.postVideoComment,
-		sending:            detail.operation != nil,
+func (videoCommentComposePage) Render(p *PageContext) {
+	p.renderTextComposeModal(p.host.videoDetailSig, func() textComposeModalSpec {
+		detail := p.host.discussionDetail()
+		draft := &detail.draft
+		text, colors := p.Assets.Text.Detail, p.Theme.Colors
+		account := p.videoCommentAccount()
+		return textComposeModalSpec{
+			region:  "video-comment-compose",
+			eyebrow: "DISCUSSION \u00b7 COMPOSE",
+			title:   draft.title,
+			renderAuthor: func() {
+				p.videoCommentAvatar(account.Name, "", 40, p.host.avatarImage, true)
+				ui.Text(account.Name).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
+			},
+			editing:            draft.editing,
+			inputKey:           "video-comment-input",
+			input:              &draft.input,
+			inputFocus:         videoCommentInput,
+			inputPlaceholder:   text.KeyboardPlaceholder,
+			maxLength:          provider.VideoCommentLimit,
+			onTextKey:          p.finishVideoCommentEdit,
+			body:               draft.body,
+			hasDraft:           draft.canSend(),
+			previewFocus:       videoCommentPreview,
+			previewScroll:      draft.previewScroll(),
+			previewPlaceholder: text.CommentInput,
+			failure:            draft.failure,
+			editLabel:          text.EditComment,
+			editFocus:          videoCommentEdit,
+			onEdit:             p.editVideoCommentDraft,
+			sendLabel:          text.PostComment,
+			sendFocus:          videoCommentSend,
+			onSend:             p.postVideoComment,
+			sending:            detail.operation != nil,
+		}
 	})
 }
 
 func (p *PageContext) bindDraftPreview(preview ui.Element, id app.FocusID, region string, scroll *ui.ScrollState, edit app.FocusID, step float32) {
 	p.bindDirection(preview, id, region, func(direction app.Direction) bool {
-		next := scroll.Y
+		curY := scroll.Y()
+		next := curY
 		switch direction {
 		case app.Up:
 			next = max(0, next-step)
 		case app.Down:
-			next = min(scroll.MaxY, next+step)
+			next = min(scroll.MaxY(), next+step)
 		case app.Left:
 			p.host.moveFocus(edit, direction, true)
 			return true
 		}
-		if next == scroll.Y {
+		if next == curY {
 			return false
 		}
-		scroll.Y = next
+		scroll.ScrollTo(scroll.X(), next)
 		return true
 	})
-	if p.paintFocus() == id {
-		preview.Radius(10).Border(2, paint(p.Theme.Colors.Focus.Ring))
-	}
+	preview.Style(s.Dynamic(func() s.Attr {
+		if p.isFocused(id) {
+			return s.Of(s.Radius(10), s.BorderWidth(2), s.BorderColor(paint(p.currentTheme().Colors.Focus.Ring)))
+		}
+		return s.Of(s.BorderWidth(0), s.BorderColor(s.Transparent))
+	}))
 }
 
 func (p *PageContext) postVideoComment() {
@@ -425,6 +509,7 @@ func (p *PageContext) postVideoComment() {
 			if p.State.Revision == revision && !p.reopenVideoSignIn(err, nil) {
 				draft.failure = p.videoOperationError(err, p.Assets.Text.Detail.UpdateFailed)
 			}
+			v.Notify()
 			return
 		}
 		if p.State.Page == app.VideoCommentCompose {
@@ -437,7 +522,7 @@ func (p *PageContext) postVideoComment() {
 				info.Comments = &count
 			}
 			d.showLatest = true
-			d.listRows.ScrollTo(0, ui.Start)
+			d.scrollListTo(0, s.Start)
 			if result.Comment != nil {
 				d.latest = append([]provider.VideoComment{*result.Comment}, d.latest...)
 				if detail.tab == videoDetailComments {
@@ -452,12 +537,13 @@ func (p *PageContext) postVideoComment() {
 			}
 			if result.Comment != nil {
 				d.replies = append(d.replies, *result.Comment)
-				d.threadRows.ScrollIntoView(len(d.replies))
+				d.scrollThreadTo(len(d.replies), 0)
 				v.moveFocus(videoCommentFocus(result.Comment.ID), app.Down, false)
 			} else {
 				p.loadVideoDiscussion(d, 1)
 			}
 		}
 		detail.feedback = videoDetailFeedback{text: p.Assets.Text.Detail.CommentPosted}
+		v.Notify()
 	})
 }

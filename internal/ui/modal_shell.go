@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 )
@@ -20,14 +21,26 @@ const (
 	framelessBlurRadius float32 = 34
 )
 
-var drawerTransition = ui.ElementTransition{
-	Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Position: true,
-	Enter: &ui.Motion{X: 72}, Exit: &ui.Motion{X: 48},
+var drawerTransition = pageTransition{
+	transition: ui.Transition{
+		Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+		Opacity:   true,
+		Pose:      true,
+		Position:  true,
+	},
+	enter: []s.Attr{s.Opacity(0), s.X(72)},
+	exit:  []s.Attr{s.Opacity(0), s.X(48)},
 }
 
-var framelessTransition = ui.ElementTransition{
-	Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Position: true,
-	Enter: &ui.Motion{Y: 16}, Exit: &ui.Motion{Y: -10},
+var framelessTransition = pageTransition{
+	transition: ui.Transition{
+		Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+		Opacity:   true,
+		Pose:      true,
+		Position:  true,
+	},
+	enter: []s.Attr{s.Opacity(0), s.Y(16)},
+	exit:  []s.Attr{s.Opacity(0), s.Y(-10)},
 }
 
 func (v *View) modalStyle(route app.Route) modalPresentation {
@@ -52,234 +65,351 @@ func (v *View) modalBlur(route app.Route) float32 {
 	return drawerBlurRadius
 }
 
-func (v *View) renderModal(c *ui.Context, page *PageContext) {
-	page.left = focusDestination{}
-	reg := v.Pages.components[page.Location.Route]
-	page.Title, page.Node = reg.Title, reg.Policy.Route
-	style := v.modalStyle(page.Location.Route)
+func (v *View) renderModalLayer(m modalLayerDesc) {
+	c := ui.Current()
+	scope := newFocusScope()
+	v.focus.pushScope(scope)
+	ui.OnCleanup(func() { v.focus.popScope(scope) })
 
-	ui.Overlay(c, func() {
-		shadeKey := struct{ Shade app.Route }{page.Location.Route}
-		fTrans, dTrans := framelessTransition, drawerTransition
-		if v.reduceMotionEnabled(c) {
-			fTrans, dTrans = ui.ElementTransition{}, ui.ElementTransition{}
+	reg := v.Pages.components[m.route]
+	makePage := func(w, h float32) *PageContext {
+		loc := app.Location{Route: m.route}
+		for _, layer := range v.State.Layers() {
+			if layer.Route == m.route {
+				loc = layer
+				break
+			}
 		}
-		if style == modalFrameless {
+		page := v.context(loc, scope, true, w, h)
+		page.left = focusDestination{}
+		page.Title, page.Node = reg.Title, reg.Policy.Route
+		return page
+	}
+
+	sz := c.Size().Peek()
+	shellPage := makePage(sz.Width, sz.Height)
+	presMemo := ui.NewMemo(func() modalPresentation {
+		if reg.ResolveModalPresentation != nil {
+			v.activitySig.Get()
+			return reg.ResolveModalPresentation(v)
+		}
+		return reg.ModalPresentation
+	})
+
+	renderBody := func() {
+		curSz := c.Size().Peek()
+		reg.Component.Render(makePage(curSz.Width, curSz.Height))
+	}
+
+	ui.DynamicOn(presMemo.Get, func(presentation modalPresentation) {
+		prevSync := v.focus.syncing
+		v.focus.syncing = true
+		defer func() { v.focus.syncing = prevSync }()
+		ui.Overlay(func() {
+			shadeKey := struct{ Shade app.Route }{m.route}
+			if presentation == modalFrameless {
+				w := reg.ModalWidth
+				if w == 0 {
+					w = 840
+				}
+				shellPage.drawFramelessModal(shadeKey, m.route, w, framelessTransition, renderBody)
+				return
+			}
 			w := reg.ModalWidth
 			if w == 0 {
-				w = 840
+				w = 620
 			}
-			page.drawFramelessModal(c, shadeKey, page.Location.Route, w, fTrans, func() {
-				reg.Component.Render(c, page)
-			})
-			return
-		}
-		w := reg.ModalWidth
-		if w == 0 {
-			w = 620
-		}
-		page.drawDrawerModal(c, shadeKey, page.Location.Route, w, dTrans, func() {
-			reg.Component.Render(c, page)
+			shellPage.drawDrawerModal(shadeKey, m.route, w, drawerTransition, renderBody)
 		})
 	})
 }
 
-func (p *PageContext) drawDrawerModal(c *ui.Context, shadeKey, panelKey any, width float32, trans ui.ElementTransition, body func()) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	drawerW := min(width, p.Width-220)
-	padX := float32(52)
-	if drawerW >= 620 {
-		padX = 56
-	}
-	scrim := ui.Box(c.Key(shadeKey)).Absolute().Left(0).Top(0).Size(p.Width, p.Height).LinearGradient(ui.LinearGradient{
-		Angle: 90,
-		Stops: []ui.GradientStop{
-			{Color: d.drawerScrimLeft, At: 0},
-			{Color: d.drawerScrimMid, At: 0.54},
-			{Color: d.drawerScrimRight, At: 1},
-		},
-	})
-	if trans.Duration > 0 {
-		scrim.Transition(trans)
-	}
-	panel := ui.Box(c.Key(panelKey)).Absolute().Right(0).Top(0).Size(drawerW, p.Height).Modal().
-		Gradient(d.drawerStart, d.drawerEnd, 180)
-	if trans.Duration > 0 {
-		panel.Transition(trans)
-	}
-	if !p.Theme.Dark {
-		panel.Material(glass.Blur{Radius: 36})
-	} else {
-		panel.Shadow(-36, 0, 90, 0, paint(colors.Overlay.Shadow))
-	}
+func (p *PageContext) drawDrawerModal(shadeKey, panelKey any, width float32, trans pageTransition, body func()) {
+	c := ui.Current()
+	reduceMotion := p.host.reduceMotionEnabled()
+
+	ui.Box().Key(shadeKey).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Top(0),
+		trans.fadeAttr(reduceMotion),
+		s.Dynamic(func() s.Attr {
+			d := p.colors()
+			sz := c.Size().Get()
+			return s.Of(
+				ui.GradientFill(ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{Color: d.drawerScrimLeft, At: 0},
+						{Color: d.drawerScrimMid, At: 0.54},
+						{Color: d.drawerScrimRight, At: 1},
+					},
+				}),
+				s.Width(sz.Width),
+				s.Height(sz.Height),
+			)
+		}),
+	)
+
+	panel := ui.Box().Key(panelKey).
+		MaterialFunc(func() ui.Material {
+			if !p.currentTheme().Dark {
+				return glass.Blur{Radius: 36}
+			}
+			return nil
+		}).
+		Style(
+			s.Position(s.Absolute),
+			s.Right(0),
+			s.Top(0),
+			trans.attr(reduceMotion),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				d := p.colors()
+				sz := c.Size().Get()
+				drawerW := min(width, sz.Width-220)
+				attrs := []s.Attr{
+					ui.GradientFill(ui.LinearGradient{From: d.drawerStart, To: d.drawerEnd, Angle: 180}),
+					s.Width(drawerW),
+					s.Height(sz.Height),
+				}
+				if th.Dark {
+					attrs = append(attrs, s.Shadow(s.BoxShadow{X: -36, Y: 0, Blur: 90, Color: paint(th.Colors.Overlay.Shadow)}))
+				}
+				return s.Of(attrs...)
+			}),
+		).Modal()
+
 	panel.Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Bottom(0).Width(1).Background(d.drawerBorder)
-		ui.Box(c).Absolute().Left(1).Top(0).Bottom(0).Width(1).Background(d.drawerAccentRim)
-		ui.Column(c).Fill().Padding(66, padX, 46, padX).Children(body)
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Bottom(0), s.Width(1),
+			s.Background(func() s.Color { return p.colors().drawerBorder }),
+		)
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Left(1), s.Top(0), s.Bottom(0), s.Width(1),
+			s.Background(func() s.Color { return p.colors().drawerAccentRim }),
+		)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Height(s.Fill),
+			s.Dynamic(func() s.Attr {
+				sz := c.Size().Get()
+				drawerW := min(width, sz.Width-220)
+				padX := float32(52)
+				if drawerW >= 620 {
+					padX = 56
+				}
+				return s.Padding(66, padX, 46, padX)
+			}),
+		).Children(body)
 	})
 }
 
-func (p *PageContext) drawFramelessModal(c *ui.Context, shadeKey, panelKey any, width float32, trans ui.ElementTransition, body func()) {
-	d := p.uiColors()
-	contentW := min(width, p.Width-240)
-	scrim := ui.Box(c.Key(shadeKey)).Absolute().Left(0).Top(0).Size(p.Width, p.Height).Background(d.framelessScrim)
-	if trans.Duration > 0 {
-		scrim.Transition(trans)
-	}
-	ui.Box(c).Absolute().Left(0).Top(0).Size(p.Width, p.Height).LinearGradient(ui.LinearGradient{
-		Angle: 155,
-		Stops: []ui.GradientStop{
-			{Color: d.framelessGlow, At: 0},
-			{Color: ui.Transparent, At: 0.55},
-		},
-	})
-	col := ui.Column(c.Key(panelKey)).Absolute().Left(0).Top(0).Size(p.Width, p.Height).Center().Modal().Padding(80, 120)
-	if trans.Duration > 0 {
-		col.Transition(trans)
-	}
+func (p *PageContext) drawFramelessModal(shadeKey, panelKey any, width float32, trans pageTransition, body func()) {
+	c := ui.Current()
+	reduceMotion := p.host.reduceMotionEnabled()
+
+	ui.Box().Key(shadeKey).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Top(0),
+		trans.fadeAttr(reduceMotion),
+		s.Dynamic(func() s.Attr {
+			d := p.colors()
+			sz := c.Size().Get()
+			return s.Of(s.Background(d.framelessScrim), s.Width(sz.Width), s.Height(sz.Height))
+		}),
+	)
+
+	ui.Box().Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Top(0),
+		s.Dynamic(func() s.Attr {
+			d := p.colors()
+			sz := c.Size().Get()
+			return s.Of(
+				ui.GradientFill(ui.LinearGradient{
+					Angle: 155,
+					Stops: []ui.GradientStop{
+						{Color: d.framelessGlow, At: 0},
+						{Color: s.Transparent, At: 0.55},
+					},
+				}),
+				s.Width(sz.Width),
+				s.Height(sz.Height),
+			)
+		}),
+	)
+
+	col := ui.Column().Key(panelKey).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Top(0),
+		s.Align(s.Center),
+		s.Justify(s.Center),
+		s.Padding(80, 120),
+		trans.attr(reduceMotion),
+		s.Dynamic(func() s.Attr {
+			sz := c.Size().Get()
+			return s.Of(s.Width(sz.Width), s.Height(sz.Height))
+		}),
+	).Modal()
 	col.Children(func() {
-		ui.Column(c).Width(contentW).Children(body)
+		ui.Column().Style(s.Width(func() s.Length {
+			sz := c.Size().Get()
+			return s.Px(min(width, sz.Width-240))
+		})).Children(body)
 	})
 }
 
-func (p *PageContext) renderPlayerDrawer(c *ui.Context, key string, width float32, body func()) {
-	p.drawDrawerModal(c, key+"-scrim", key, width, ui.ElementTransition{}, body)
+func (p *PageContext) renderPlayerDrawer(key string, width float32, body func()) {
+	p.drawDrawerModal(key+"-scrim", key, width, pageTransition{}, body)
 }
 
-func (p *PageContext) renderPlayerFrameless(c *ui.Context, key string, width float32, body func()) {
-	p.drawFramelessModal(c, key+"-scrim", key, width, ui.ElementTransition{}, body)
+func (p *PageContext) renderPlayerFrameless(key string, width float32, body func()) {
+	p.drawFramelessModal(key+"-scrim", key, width, pageTransition{}, body)
 }
 
-func (p *PageContext) drawerHeader(c *ui.Context, eyebrow, title, meta, subtitle string) {
-	colors, d := p.Theme.Colors, p.uiColors()
+func (p *PageContext) drawerHeader(eyebrow, title, meta, subtitle string) {
 	if eyebrow != "" {
-		ui.Row(c).Height(20).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(22, 2).Radius(1).Background(paint(colors.Accent.Soft))
-			ui.Text(c, eyebrow).FontSize(13).FontWeight(500).LetterSpacing(3.4).
-				TextColor(paint(colors.Text.Secondary))
+		ui.Row().Style(s.Height(20), s.Gap(14), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(22), s.Height(2), s.Radius(1), s.Background(s.Palette.AccentHover))
+			ui.Text(eyebrow).Style(s.FontSize(13), s.FontWeight(500), s.LetterSpacing(3.4), s.TextColor(p.textSecondary))
 		})
 	}
-	ui.Row(c).FillWidth().Margin(16, 0, 0, 0).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).Grow(1).MinWidth(0).FontSize(40).FontWeight(600).LetterSpacing(0.8).
-			SingleLine().Role(ui.RoleHeading).Level(2)
+	ui.Row().Style(s.Width(s.Fill), s.Margin(16, 0, 0, 0), s.Gap(16), s.Align(s.Center)).Children(func() {
+		ui.Text(title).Style(s.Grow(1), s.MinWidth(0), s.FontSize(40), s.FontWeight(600), s.LetterSpacing(0.8), s.SingleLine(true)).Role(ui.RoleHeading).Level(2)
 		if meta != "" {
-			ui.Text(c, meta).Shrink(0).FontSize(16).FontWeight(450).LetterSpacing(0.5).
-				TextColor(paint(colors.Accent.Soft))
+			ui.Text(meta).Style(s.NoShrink(true), s.FontSize(16), s.FontWeight(450), s.LetterSpacing(0.5), s.TextColor(s.Palette.AccentHover))
 		}
 	})
 	if subtitle != "" {
-		ui.Text(c, subtitle).FillWidth().Margin(10, 0, 0, 0).FontSize(18).LineHeight(1.5).
-			MaxLines(2).TextColor(paint(colors.Text.Muted))
+		ui.Text(subtitle).Style(s.Width(s.Fill), s.Margin(10, 0, 0, 0), s.FontSize(18), s.LineHeight(1.5), s.MaxLines(2), s.TextColor(s.Palette.TextMuted))
 	}
-	ui.Box(c).FillWidth().Height(1).Margin(26, 0, 26, 0).LinearGradient(ui.LinearGradient{
-		Angle: 90,
-		Stops: []ui.GradientStop{
-			{Color: d.drawerHairlineStart, At: 0},
-			{Color: d.drawerHairlineEnd, At: 1},
-		},
-	})
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(26, 0, 26, 0), s.Dynamic(func() s.Attr {
+		d := p.colors()
+		return ui.GradientFill(ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: d.drawerHairlineStart, At: 0},
+				{Color: d.drawerHairlineEnd, At: 1},
+			},
+		})
+	}))
 }
 
-func (p *PageContext) drawerFooter(c *ui.Context, hints ...string) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	ui.Column(c).FillWidth().Margin(22, 0, 0, 0).Children(func() {
-		ui.Box(c).FillWidth().Height(1).Background(d.drawerHairlineEnd)
-		ui.Row(c).FillWidth().Margin(20, 0, 0, 0).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(22).AlignItems(ui.Center).Children(func() {
+func (p *PageContext) drawerFooter(hints ...string) {
+	ui.Column().Style(s.Width(s.Fill), s.Margin(22, 0, 0, 0)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(func() s.Color { return p.colors().drawerHairlineEnd }))
+		ui.Row().Style(s.Width(s.Fill), s.Margin(20, 0, 0, 0), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Gap(22), s.Align(s.Center)).Children(func() {
 				for _, hint := range hints {
 					if hint != "" {
-						ui.Text(c, hint).FontSize(15).LetterSpacing(0.5).TextColor(paint(colors.Text.Muted))
+						ui.Text(hint).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(s.Palette.TextMuted))
 					}
 				}
 			})
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, p.Assets.Text.Modal.HintClose).FontSize(15).LetterSpacing(0.5).
-				TextColor(paint(colors.Text.Muted))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text(func() string { return p.text().Modal.HintClose }).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 }
 
-func (p *PageContext) drawerOptionRow(c *ui.Context, id app.FocusID, region, label, sub string, selected bool, action func()) ui.Element {
-	colors, d := p.Theme.Colors, p.uiColors()
-	focused := p.paintFocus() == id
-	bg, fg, subFg := ui.Transparent, paint(colors.Text.Secondary), paint(colors.Text.Muted)
-	borderW, borderColor := float32(0), ui.Transparent
-	if selected {
-		bg, fg = withAlpha(colors.Accent.Primary, 0x16), paint(colors.Accent.Soft)
-	}
-	if focused {
-		bg, fg, subFg = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
-		if !p.Theme.Dark {
-			bg = withAlpha(colors.Focus.Background, 0xc4)
-			borderW, borderColor = 1, d.focusBorder
-		}
-	}
-	btn := ui.Button(c.Key(string(id)), "").Label(label).FillWidth().Height(64).
-		Margin(0, 0, 6, 0).Padding(0, 22).Radius(14).Border(borderW, borderColor).
-		Background(bg).TextColor(fg).
-		OnClick(func() { p.dispatch(action) })
-	p.addVideoFocusShadow(btn, focused)
-	p.animateFocus(btn, bg, fg)
+func (p *PageContext) drawerOptionRow(id app.FocusID, region, label, sub string, selected bool, action func()) ui.Element {
+	btn := ui.Button("").Key(string(id)).Label(label).Style(
+		s.Width(s.Fill), s.Height(64), s.Margin(0, 0, 6, 0), s.Padding(0, 22), s.Radius(14),
+		ui.Animate(&focusColorShadowTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			colors, d := th.Colors, p.colors()
+			focused := p.isFocused(id)
+			bg, fg := s.Transparent, paint(colors.Text.Secondary)
+			borderW, borderColor := float32(0), s.Transparent
+			if selected {
+				bg, fg = withAlpha(colors.Accent.Primary, 0x16), paint(colors.Accent.Soft)
+			}
+			if focused {
+				bg, fg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
+				if !th.Dark {
+					bg = withAlpha(colors.Focus.Background, 0xc4)
+					borderW, borderColor = 1, d.focusBorder
+				}
+			}
+			attrs := []s.Attr{
+				s.BorderWidth(borderW),
+				s.BorderColor(borderColor),
+				s.Background(bg),
+				s.TextColor(fg),
+			}
+			if th.Dark {
+				shadowColor := s.Transparent
+				if focused {
+					shadowColor = withAlpha(colors.Overlay.Shadow, 0x55)
+				}
+				attrs = append(attrs, s.Shadow(s.BoxShadow{Y: 8, Blur: 36, Color: shadowColor}))
+			}
+			return s.Of(attrs...)
+		}),
+	).OnClick(func() { p.dispatch(action) })
 	p.bind(btn, id, region)
 	btn.Children(func() {
-		ui.Row(c).Fill().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(23).FontWeight(500).SingleLine()
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(23), s.FontWeight(500), s.SingleLine(true))
 			if sub != "" {
-				ui.Text(c, sub).FontSize(16).SingleLine().TextColor(subFg)
+				ui.Text(sub).Style(s.FontSize(16), s.SingleLine(true), s.TextColor(func() s.Color {
+					if p.isFocused(id) {
+						return p.colors().focusSubtext
+					}
+					return paint(p.currentTheme().Colors.Text.Muted)
+				}))
 			}
-			ui.Spacer(c).Grow(1)
+			ui.Spacer().Style(s.Grow(1))
 			if selected {
-				ui.Icon(c, p.Assets.Icon("check")).Size(22, 22)
+				ui.Icon(p.Assets.Icon("check")).Style(s.Width(22), s.Height(22))
 			}
 		})
 	})
 	return btn
 }
 
-func (p *PageContext) framelessHeader(c *ui.Context, eyebrow, icon, title, body string) {
-	colors := p.Theme.Colors
+func (p *PageContext) framelessHeader(eyebrow, icon, title, body string) {
 	if eyebrow != "" || icon != "" {
-		ui.Row(c).Height(26).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(28, 2).Radius(1).Background(paint(colors.Accent.Soft))
+		ui.Row().Style(s.Height(26), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(2), s.Radius(1), s.Background(s.Palette.AccentHover))
 			if icon != "" {
-				ui.Icon(c, p.Assets.Icon(icon)).Size(19, 19).TextColor(paint(colors.Accent.Soft))
+				ui.Icon(p.Assets.Icon(icon)).Style(s.Width(19), s.Height(19), s.TextColor(s.Palette.AccentHover))
 			}
 			if eyebrow != "" {
-				ui.Text(c, eyebrow).FontSize(16).FontWeight(500).LetterSpacing(2.6).
-					TextColor(paint(colors.Accent.Soft)).MaxLines(1)
+				ui.Text(eyebrow).Style(s.FontSize(16), s.FontWeight(500), s.LetterSpacing(2.6), s.TextColor(s.Palette.AccentHover), s.MaxLines(1))
 			}
 		})
 	}
-	ui.Text(c, title).FillWidth().Margin(22, 0, 0, 0).FontSize(56).FontWeight(600).
-		LetterSpacing(1.2).LineHeight(1.24).MaxLines(2).Role(ui.RoleHeading).Level(2)
-	ui.Box(c).Size(56, 2).Radius(1).Margin(28, 0, 26, 0).LinearGradient(ui.LinearGradient{
-		Angle: 90,
-		Stops: []ui.GradientStop{
-			{Color: paint(colors.Accent.Soft), At: 0},
-			{Color: ui.Transparent, At: 1},
-		},
-	})
+	ui.Text(title).Style(s.Width(s.Fill), s.Margin(22, 0, 0, 0), s.FontSize(56), s.FontWeight(600), s.LetterSpacing(1.2), s.LineHeight(1.24), s.MaxLines(2)).Role(ui.RoleHeading).Level(2)
+	ui.Box().Style(s.Width(56), s.Height(2), s.Radius(1), s.Margin(28, 0, 26, 0), s.Dynamic(func() s.Attr {
+		return ui.GradientFill(ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: paint(p.currentTheme().Colors.Accent.Soft), At: 0},
+				{Color: s.Transparent, At: 1},
+			},
+		})
+	}))
 	if body != "" {
-		ui.Text(c, body).FillWidth().FontSize(23).LineHeight(1.8).
-			TextColor(paint(colors.Text.Secondary))
+		ui.Text(body).Style(s.Width(s.Fill), s.FontSize(23), s.LineHeight(1.8), s.TextColor(p.textSecondary))
 	}
 }
 
 func (p *PageContext) framelessButtonAppearance() buttonAppearance {
-	colors, d := p.Theme.Colors, p.uiColors()
 	return buttonAppearance{
 		height: 62, padding: 30, radius: 14, fontSize: 21, fontWeight: 550,
-		iconSize: 21, iconGap: 12, focusShadow: true,
-		background: d.framelessButtonFill, foreground: paint(colors.Text.Primary),
-		border: d.framelessButtonBorder,
+		iconSize: 21, iconGap: 12, focusShadow: true, frameless: true,
 	}
 }
 
 func (p *PageContext) drawerButtonAppearance() buttonAppearance {
-	d := p.uiColors()
 	return buttonAppearance{
 		height: 56, padding: 26, radius: 13, fontSize: 20, fontWeight: 550,
-		iconSize: 20, iconGap: 11, focusShadow: true,
-		background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
+		iconSize: 20, iconGap: 11, focusShadow: true, secondary: true,
 	}
 }

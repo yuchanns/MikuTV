@@ -51,82 +51,82 @@ type labels struct {
 }
 
 type pluginLabels struct {
-	InstalledTitle, InstalledNote                   string
-	DiscoverButton, AddRepoButton, CheckUpdates     string
-	BackInstalled, BackManage, BackDiscover         string
-	BackThemePicker                                 string
-	DiscoverTitle, DiscoverNote                     string
-	OfflineCachedNote, RateLimitedCachedNote        string
-	SearchPlaceholder                               string
+	InstalledTitle, InstalledNote                      string
+	DiscoverButton, AddRepoButton, CheckUpdates        string
+	BackInstalled, BackManage, BackDiscover            string
+	BackThemePicker                                    string
+	DiscoverTitle, DiscoverNote                        string
+	OfflineCachedNote, RateLimitedCachedNote           string
+	SearchPlaceholder                                  string
 	FilterAll, FilterSource, FilterTheme, FilterLocale string
 	KindSource, KindTheme, KindLocale, KindUnknown     string
 	BuiltinTag, BuiltinRepo, BuiltinUpdateNote         string
 	StatusCurrentEntry, StatusEnabled, StatusOff       string
 	StatusCurrentTheme, StatusCurrentLocale            string
 	StatusInstalled                                    string
-	StatusUninstalled, StatusNeedAppUpdate          string
-	StatusThemeUnavailable, StatusIncompatible      string
-	EnableLabel, EnableCurrentNote, EnableReadyNote string
-	VersionLabel, LatestVersionNote, SourceLabel    string
-	CompatLabel, CompatOK, CompatOKNote             string
-	CompatNeedAppNote, CompatThemeNote              string
-	CompatProtocolNote, CompatAuthNote              string
-	CompatInvalidNote                               string
-	InstallLabel, InstallNote                       string
-	LoadingTitle, EmptyTitle, EmptyNote             string
-	ErrorTitle, ErrorNote, RateLimitErrorNote       string
-	NoMatchTitle, NoMatchNote, ClearSearch          string
-	NoMoreTitle, NoMoreNote, ShowAll                string
-	ReloadAction, RefreshAction                     string
-	LoadMoreAction, LoadingMore                     string
-	UpdatesUpToDate, InstallDeferred                string
-	AddRepoDeferred, ToggleDeferred                 string
-	RepoDialogTitle, RepoFieldLabel                 string
-	RepoPlaceholder, RepoInspectAction              string
-	RepoInspecting, RepoInvalidErr                  string
-	RepoNotFoundErr, RepoVersionMismatchErr         string
-	RepoConflictErr, RepoResolveFailedErr           string
-	InstallConfirmTitle, InstallPermissionsIntro    string
+	StatusUninstalled, StatusNeedAppUpdate             string
+	StatusThemeUnavailable, StatusIncompatible         string
+	EnableLabel, EnableCurrentNote, EnableReadyNote    string
+	VersionLabel, LatestVersionNote, SourceLabel       string
+	CompatLabel, CompatOK, CompatOKNote                string
+	CompatNeedAppNote, CompatThemeNote                 string
+	CompatProtocolNote, CompatAuthNote                 string
+	CompatInvalidNote                                  string
+	InstallLabel, InstallNote                          string
+	LoadingTitle, EmptyTitle, EmptyNote                string
+	ErrorTitle, ErrorNote, RateLimitErrorNote          string
+	NoMatchTitle, NoMatchNote, ClearSearch             string
+	NoMoreTitle, NoMoreNote, ShowAll                   string
+	ReloadAction, RefreshAction                        string
+	LoadMoreAction, LoadingMore                        string
+	UpdatesUpToDate, InstallDeferred                   string
+	AddRepoDeferred, ToggleDeferred                    string
+	RepoDialogTitle, RepoFieldLabel                    string
+	RepoPlaceholder, RepoInspectAction                 string
+	RepoInspecting, RepoInvalidErr                     string
+	RepoNotFoundErr, RepoVersionMismatchErr            string
+	RepoConflictErr, RepoResolveFailedErr              string
+	InstallConfirmTitle, InstallPermissionsIntro       string
 	InstallNoPermissions, InstallUserServerPermissions string
-	InstallConfirmAction                            string
-	InstallPendingTitle, InstallPendingBody         string
-	InstallFailedTitle, InstallFailedDefault        string
-	InstallFailedNotInstalled, InstallRetryAction   string
-	InstallRetryLater, InstallSuccessTitle          string
-	InstallSuccessBody, InstallOpenEntries          string
-	InstallDone, InstallAlreadyInstalled            string
-	InstallErrDigest, InstallErrConflict            string
-	InstallErrIncompatible, InstallErrNetwork       string
-	CheckingUpdates, UpdatesBuiltinOnly             string
-	UpdatesFound, UpdatesCheckFailed                string
-	UpdateAvailableTag, UpdateAvailableNote         string
-	CheckSingleUpdateNote, UpdateDialogTitle        string
-	UpdateAddedPermission, UpdateNoNewPermissions   string
-	UpdateConfirmAllowAction, UpdateConfirmAction   string
-	UpdatePendingTitle, UpdatePendingBody           string
-	UpdateFailedTitle, UpdateFailedPreserved        string
-	UpdateErrKindChanged, UpdateSuccessToast        string
-	EnableDisabledNote, RemoveLabel, RemoveNote     string
-	DisableDialogTitle, DisableDialogBody           string
-	DisableCurrentNote, DisableConfirmAction        string
-	RemoveDialogTitle, RemoveDialogBody             string
-	RemoveConfirmAction                             string
-	EnabledToast, DisabledToast, RemovedToast       string
-	ToggleFailedToast, RemoveFailedToast            string
-	ThemeEnableActiveNote, ThemeEnableReadyNote     string
-	ThemeInstallNote, ThemeInstallConfirmBody       string
-	ThemeInstallSuccessBody, ThemeOpenAppearance    string
-	ThemeUpdateConfirmBody, ThemeRemoveNote         string
-	ThemeRemoveActiveBody, ThemeRemoveInactiveBody  string
-	ThemeDisableActiveBody                          string
-	LocaleEnableActiveNote, LocaleEnableReadyNote   string
-	LocaleInstallNote, LocaleInstallConfirmBody     string
-	LocaleInstallSuccessBody, LocaleUpdateConfirmBody string
-	LocaleRemoveNote, LocaleRemoveActiveBody        string
-	LocaleRemoveInactiveBody, LocaleDisableActiveBody string
-	BackLanguagePicker                              string
-	RecoveryBannerStarting, RecoveryBannerRunning   string
-	RecoveryBannerDone, RecoveryBannerPartial       string
+	InstallConfirmAction                               string
+	InstallPendingTitle, InstallPendingBody            string
+	InstallFailedTitle, InstallFailedDefault           string
+	InstallFailedNotInstalled, InstallRetryAction      string
+	InstallRetryLater, InstallSuccessTitle             string
+	InstallSuccessBody, InstallOpenEntries             string
+	InstallDone, InstallAlreadyInstalled               string
+	InstallErrDigest, InstallErrConflict               string
+	InstallErrIncompatible, InstallErrNetwork          string
+	CheckingUpdates, UpdatesBuiltinOnly                string
+	UpdatesFound, UpdatesCheckFailed                   string
+	UpdateAvailableTag, UpdateAvailableNote            string
+	CheckSingleUpdateNote, UpdateDialogTitle           string
+	UpdateAddedPermission, UpdateNoNewPermissions      string
+	UpdateConfirmAllowAction, UpdateConfirmAction      string
+	UpdatePendingTitle, UpdatePendingBody              string
+	UpdateFailedTitle, UpdateFailedPreserved           string
+	UpdateErrKindChanged, UpdateSuccessToast           string
+	EnableDisabledNote, RemoveLabel, RemoveNote        string
+	DisableDialogTitle, DisableDialogBody              string
+	DisableCurrentNote, DisableConfirmAction           string
+	RemoveDialogTitle, RemoveDialogBody                string
+	RemoveConfirmAction                                string
+	EnabledToast, DisabledToast, RemovedToast          string
+	ToggleFailedToast, RemoveFailedToast               string
+	ThemeEnableActiveNote, ThemeEnableReadyNote        string
+	ThemeInstallNote, ThemeInstallConfirmBody          string
+	ThemeInstallSuccessBody, ThemeOpenAppearance       string
+	ThemeUpdateConfirmBody, ThemeRemoveNote            string
+	ThemeRemoveActiveBody, ThemeRemoveInactiveBody     string
+	ThemeDisableActiveBody                             string
+	LocaleEnableActiveNote, LocaleEnableReadyNote      string
+	LocaleInstallNote, LocaleInstallConfirmBody        string
+	LocaleInstallSuccessBody, LocaleUpdateConfirmBody  string
+	LocaleRemoveNote, LocaleRemoveActiveBody           string
+	LocaleRemoveInactiveBody, LocaleDisableActiveBody  string
+	BackLanguagePicker                                 string
+	RecoveryBannerStarting, RecoveryBannerRunning      string
+	RecoveryBannerDone, RecoveryBannerPartial          string
 }
 
 type appearanceSettingsLabels struct {
@@ -177,38 +177,38 @@ type aboutLabels struct {
 }
 
 type privacySettingsLabels struct {
-	ClearSearch, ClearHistory                      string
-	ClearSearchTitle, ClearSearchBody              string
-	ClearHistoryTitle, ClearHistoryBody            string
-	ConfirmClear, Cleared                          string
-	ClearFailed, SyncSaveFailed                    string
-	DetailsTitle, DetailsBody, ManageAction        string
+	ClearSearch, ClearHistory               string
+	ClearSearchTitle, ClearSearchBody       string
+	ClearHistoryTitle, ClearHistoryBody     string
+	ConfirmClear, Cleared                   string
+	ClearFailed, SyncSaveFailed             string
+	DetailsTitle, DetailsBody, ManageAction string
 }
 
 type playbackSettingsLabels struct {
-	Title, Intro                                          string
-	Quality, QualityNote, QualityAuto                     string
-	Speed                                                 string
+	Title, Intro                                                string
+	Quality, QualityNote, QualityAuto                           string
+	Speed                                                       string
 	Subtitles, SubtitlesOff, SubtitlesChinese, SubtitlesEnglish string
-	Autoplay, AutoplayNote                                string
-	AudioScreensaver, AudioScreensaverNote                string
+	Autoplay, AutoplayNote                                      string
+	AudioScreensaver, AudioScreensaverNote                      string
 }
 
 type danmakuSettingsLabels struct {
-	Title, Intro                                                   string
-	DefaultShow, Density, Area, Opacity, FontSize                  string
-	Blocklist, BlocklistNote                                       string
-	AreaUpper, AreaFull, AreaTop                                   string
-	SizeNormal, SizeLarge                                          string
-	RulesBack, RulesTitle, RulesNote                               string
-	RulesSynced, RulesSyncing, RulesSyncFailed, RulesGuest         string
-	RulesLocalOnly, AddRule, FilterAll, FilterKeyword, FilterUser  string
-	EmptyRules, EmptyRulesNote                                     string
-	AddRuleTitle, KeywordPlaceholder, UserPlaceholder              string
-	EditRule, SaveRule, SavingRule                                 string
-	RuleRequired, RuleInvalidUser, RuleDuplicate                   string
-	RuleAdded, RuleDeleted, RuleRemove                             string
-	RuleSaveFailed, RuleRemoveFailed                               string
+	Title, Intro                                                  string
+	DefaultShow, Density, Area, Opacity, FontSize                 string
+	Blocklist, BlocklistNote                                      string
+	AreaUpper, AreaFull, AreaTop                                  string
+	SizeNormal, SizeLarge                                         string
+	RulesBack, RulesTitle, RulesNote                              string
+	RulesSynced, RulesSyncing, RulesSyncFailed, RulesGuest        string
+	RulesLocalOnly, AddRule, FilterAll, FilterKeyword, FilterUser string
+	EmptyRules, EmptyRulesNote                                    string
+	AddRuleTitle, KeywordPlaceholder, UserPlaceholder             string
+	EditRule, SaveRule, SavingRule                                string
+	RuleRequired, RuleInvalidUser, RuleDuplicate                  string
+	RuleAdded, RuleDeleted, RuleRemove                            string
+	RuleSaveFailed, RuleRemoveFailed                              string
 }
 
 type modalLabels struct {
@@ -218,40 +218,40 @@ type modalLabels struct {
 }
 
 type followingLabels struct {
-	Eyebrow, Title, Subtitle                        string
-	TabAll, TabLive                                 string
-	UpdatesTitle, LiveTitle, LiveNote, LiveBadge    string
-	GuestTitle, GuestNote                           string
-	EmptyCreatorsTitle, EmptyCreatorsNote           string
-	EmptyUpdates, EmptyLive                         string
-	Loading, LoadFailed, MoreFailed                 string
+	Eyebrow, Title, Subtitle                     string
+	TabAll, TabLive                              string
+	UpdatesTitle, LiveTitle, LiveNote, LiveBadge string
+	GuestTitle, GuestNote                        string
+	EmptyCreatorsTitle, EmptyCreatorsNote        string
+	EmptyUpdates, EmptyLive                      string
+	Loading, LoadFailed, MoreFailed              string
 }
 
 type seriesLabels struct {
-	Eyebrow, PicksTitle, PicksNote, TrackedTitle, TrackedNote   string
-	Index, IndexNote, Calendar, CalendarNote                    string
-	Reset, Results, WorksCount, RatingSuffix                    string
-	NoFilterResults, NoFilterNote                               string
-	Today, MonthSuffix, Scheduled, NoUpdates, NoUpdatesNote     string
-	Track, Tracked, TrackRemoved                                string
-	Loading, LoadFailed, MoreFailed                             string
-	Weekdays                                                    []string
+	Eyebrow, PicksTitle, PicksNote, TrackedTitle, TrackedNote string
+	Index, IndexNote, Calendar, CalendarNote                  string
+	Reset, Results, WorksCount, RatingSuffix                  string
+	NoFilterResults, NoFilterNote                             string
+	Today, MonthSuffix, Scheduled, NoUpdates, NoUpdatesNote   string
+	Track, Tracked, TrackRemoved                              string
+	Loading, LoadFailed, MoreFailed                           string
+	Weekdays                                                  []string
 }
 
 type liveLabels struct {
-	Eyebrow, LiveNow, Viewers, EnterRoom                 string
-	RecommendedTitle, RecommendedNote                    string
-	FollowingTitle, FollowingNote                        string
-	EmptyArea, EmptyAreaNote                             string
-	Loading, LoadFailed, MoreFailed                      string
+	Eyebrow, LiveNow, Viewers, EnterRoom string
+	RecommendedTitle, RecommendedNote    string
+	FollowingTitle, FollowingNote        string
+	EmptyArea, EmptyAreaNote             string
+	Loading, LoadFailed, MoreFailed      string
 }
 
 type creatorLabels struct {
-	Eyebrow, Videos, Posts, Collections, About         string
-	Followers, Works, CollectionWorks                  string
-	Location, Category, EmptyBio                       string
-	NoVideos, NoPosts, NoCollections                   string
-	Loading, LoadFailed, MoreFailed                    string
+	Eyebrow, Videos, Posts, Collections, About string
+	Followers, Works, CollectionWorks          string
+	Location, Category, EmptyBio               string
+	NoVideos, NoPosts, NoCollections           string
+	Loading, LoadFailed, MoreFailed            string
 }
 
 type searchLabels struct {
@@ -321,13 +321,13 @@ type detailLabels struct {
 }
 
 type homeLabels struct {
-	ForYou, Popular, Ranking, Regions, RankingNote                                         string
-	PopularEyebrow, RankingEyebrow, RegionsEyebrow, RankingHeat                            string
-	HeroCaption, EyebrowAfterHours, EyebrowMorning, EyebrowMidday, EyebrowAfternoon        string
-	EyebrowTonight                                                                         string
-	Continue, ContinueNote, Picks, PicksNote, Following, FollowingNote, SeeAll             string
-	Play, Details, Later, Featured, Feature, Refresh, RefreshFailed, MoreFailed string
-	Recommendations, RateLimited, Plays, TenThousand, HundredMillion            string
+	ForYou, Popular, Ranking, Regions, RankingNote                                  string
+	PopularEyebrow, RankingEyebrow, RegionsEyebrow, RankingHeat                     string
+	HeroCaption, EyebrowAfterHours, EyebrowMorning, EyebrowMidday, EyebrowAfternoon string
+	EyebrowTonight                                                                  string
+	Continue, ContinueNote, Picks, PicksNote, Following, FollowingNote, SeeAll      string
+	Play, Details, Later, Featured, Feature, Refresh, RefreshFailed, MoreFailed     string
+	Recommendations, RateLimited, Plays, TenThousand, HundredMillion                string
 }
 
 type accountActivityLabels struct {

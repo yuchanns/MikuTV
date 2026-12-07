@@ -2,13 +2,14 @@ package tvui
 
 import (
 	"context"
-	"fmt"
+
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -284,6 +285,7 @@ func (v *View) loadCreatorInitial(state *creatorState) {
 			if data := state.tabData(tab); data != nil {
 				data.failure = code
 			}
+			v.NotifyCreator()
 			return
 		}
 		if page.Profile != nil {
@@ -301,6 +303,8 @@ func (v *View) loadCreatorInitial(state *creatorState) {
 		state.afterLoad = nil
 		if resume != nil && v.State.Page == app.Creator && v.creator == state {
 			v.dispatch(resume)
+		} else {
+			v.NotifyCreator()
 		}
 	})
 }
@@ -421,6 +425,7 @@ func (v *View) loadCreatorTab(state *creatorState, tab provider.CreatorTab, appe
 		data.loading = false
 		if err != nil {
 			data.failure = provider.CodeOf(err)
+			v.NotifyCreator()
 			return
 		}
 		if page.Profile != nil {
@@ -428,6 +433,7 @@ func (v *View) loadCreatorTab(state *creatorState, tab provider.CreatorTab, appe
 			state.profileLoaded = true
 		}
 		applyCreatorTabPage(data, tab, page, appendPage, cursor)
+		v.NotifyCreator()
 	})
 }
 
@@ -441,6 +447,7 @@ func (v *View) selectCreatorTab(tab provider.CreatorTab, direction app.Direction
 	if data := state.tabData(tab); data != nil && !data.loaded && !data.loading {
 		v.loadCreatorTab(state, tab, false)
 	}
+	v.Notify()
 }
 
 func (p *PageContext) toggleCreatorFollow() {
@@ -503,6 +510,8 @@ func (p *PageContext) performCreatorFollow(state *creatorState, enabled bool) {
 				return
 			}
 			state.feedback = videoDetailFeedback{text: p.videoOperationError(err, text.UpdateFailed)}
+			p.host.NotifyCreator()
+			p.host.NotifyFeedback()
 			return
 		}
 		p.host.syncCreatorFollowing(state.profile.Creator, result.Following)
@@ -511,6 +520,8 @@ func (p *PageContext) performCreatorFollow(state *creatorState, enabled bool) {
 		} else {
 			state.feedback = videoDetailFeedback{text: text.Unfollowed}
 		}
+		p.host.NotifyCreator()
+		p.host.NotifyFeedback()
 	})
 }
 
@@ -564,7 +575,20 @@ func (v *View) syncCreatorFollowing(creator provider.Creator, following bool) {
 	}
 }
 
-func (creatorPage) Render(c *ui.Context, p *PageContext) {
+func (creatorPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.creatorSig.Get()
+		v.authSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderCreator()
+	})
+}
+
+func (p *PageContext) renderCreator() {
 	state := p.host.creator
 	if state == nil {
 		return
@@ -596,13 +620,13 @@ func (creatorPage) Render(c *ui.Context, p *PageContext) {
 	p.region(creatorTabsRegion, focusEdges{app.Up: {Focus: headerFocus}})
 	p.region(creatorContentRegion, focusEdges{app.Up: {Focus: creatorTabFocus(state.tab)}})
 
-	ui.Box(c.Key("creator-page")).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.creatorArtwork(c, state)
-		ui.Column(c).FillWidth().ZIndex(1).Children(func() {
-			p.creatorOverview(c, state, canFollow, canPrivate)
-			p.creatorTabs(c, state, tabs, headerFocus)
-			ui.Column(c).FillWidth().Margin(35, 0, 0, 0).Children(func() {
-				p.creatorSection(c, state)
+	ui.Box().Key("creator-page").Style(style.Width(style.Fill), style.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.creatorArtwork(state)
+		ui.Column().Style(style.Width(style.Fill), style.ZIndex(1)).Children(func() {
+			p.creatorOverview(state, canFollow, canPrivate)
+			p.creatorTabs(state, tabs, headerFocus)
+			ui.Column().Style(style.Width(style.Fill), style.Margin(35, 0, 0, 0)).Children(func() {
+				p.creatorSection(state)
 			})
 		})
 	})
@@ -620,7 +644,7 @@ func (p *PageContext) prepareCreatorArtwork(state *creatorState) {
 	case provider.CreatorTabVideos:
 		items := state.videos.items
 		if len(items) != 0 {
-			firstRow, endRow := creatorVisibleVideoRows(p.scroll().Y, p.Height, len(items))
+			firstRow, endRow := creatorVisibleVideoRows(p.scroll().Y(), p.Height, len(items))
 			start := firstRow * creatorVideoCols
 			end := min(len(items), endRow*creatorVideoCols)
 			for _, item := range items[start:end] {
@@ -652,32 +676,39 @@ func (p *PageContext) prepareCreatorArtwork(state *creatorState) {
 	}
 }
 
-func (p *PageContext) creatorArtwork(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorArtwork(state *creatorState) {
 	canvas := p.Theme.Colors.Surface.Canvas
-	var source ui.ImageSource
-	if state.profile.BackdropURL != "" {
-		source = p.catalogBitmap(catalogImageKey{location: state.profile.BackdropURL, backdrop: true})
-	}
-	if source == nil && state.profile.Creator.AvatarURL != "" {
-		source = p.catalogCover(state.profile.Creator.AvatarURL)
-	}
-	ui.Box(c.Key("creator-cover")).Absolute().Top(0).Left(0).Right(0).Height(creatorCoverHeight).Clip().Children(func() {
-		if source != nil {
-			ui.Image(c, source).Fill().Fit(ui.Cover).ObjectPosition(0.5, 0.4).Opacity(0.55)
+	artMemo := ui.NewMemo(func() ui.ImageSource {
+		p.host.catalogSig.Get()
+		if state.profile.BackdropURL != "" {
+			if img := p.catalogBitmap(catalogImageKey{location: state.profile.BackdropURL, backdrop: true}); img != nil {
+				return img
+			}
 		}
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		if state.profile.Creator.AvatarURL != "" {
+			if img := p.catalogCover(state.profile.Creator.AvatarURL); img != nil {
+				return img
+			}
+		}
+		return nil
+	})
+	ui.Box().Key("creator-cover").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(creatorCoverHeight), style.Overflow(style.Clip)).Children(func() {
+		ui.Show(func() bool { return artMemo.Get() != nil }, func() {
+			ui.Image(artMemo).Fit(ui.Cover).ObjectPosition(0.5, 0.4).Style(style.Width(style.Fill), style.Height(style.Fill), style.Opacity(0.55))
+		})
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 90, Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0xd9)},
 				{Color: withAlpha(canvas, 0), At: 1},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 180, Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0)},
 				{Color: withAlpha(canvas, 0), At: 0.05},
 				{Color: paint(canvas), At: 1},
 			},
-		})
+		}))
 	})
 }
 
@@ -694,45 +725,42 @@ func (p *PageContext) openCreatorPrivateMessage(creator provider.Creator) {
 	p.host.openCreatorPrivateMessages(creator)
 }
 
-func (p *PageContext) creatorOverview(c *ui.Context, state *creatorState, canFollow, canPrivate bool) {
+func (p *PageContext) creatorOverview(state *creatorState, canFollow, canPrivate bool) {
 	profile := state.profile
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text
-	ui.Row(c.Key("creator-overview")).FillWidth().MinHeight(creatorOverviewMin).
-		Padding(135, creatorInset, 65, creatorInset).Gap(35).AlignItems(ui.Center).Children(func() {
-		ui.Box(c.Key("creator-avatar")).Size(155, 155).Shrink(0).Radius(77.5).Clip().Center().
-			Border(2, withAlpha(colors.Accent.Soft, 0x66)).Background(paint(colors.Surface.Raised)).Children(func() {
-			if img := p.catalogCover(profile.Creator.AvatarURL); img != nil {
-				ui.Image(c, img).Fill().Fit(ui.Cover)
-			} else if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(profile.Creator.Name)); r != utf8.RuneError {
-				ui.Text(c, string(r)).FontSize(54).FontWeight(500).TextColor(paint(colors.Text.Primary))
-			} else {
-				ui.Icon(c, p.Assets.Icon("user")).Size(56, 56).TextColor(paint(colors.Text.Secondary))
-			}
+	ui.Row().Key("creator-overview").Style(style.Width(style.Fill), style.MinHeight(creatorOverviewMin), style.Padding(135, creatorInset, 65, creatorInset), style.Gap(35), style.Align(style.Center)).Children(func() {
+		ui.Box().Key("creator-avatar").Style(style.Width(155), style.Height(155), style.NoShrink(true), style.Radius(77.5), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.BorderWidth(2), style.BorderColor(withAlpha(colors.Accent.Soft, 0x66)), style.Background(paint(colors.Surface.Raised))).Children(func() {
+			avatar := p.coverImage(profile.Creator.AvatarURL)
+			ui.Show(func() bool { return avatar() != nil }, func() {
+				ui.Image(avatar).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+			}, func() {
+				if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(profile.Creator.Name)); r != utf8.RuneError {
+					ui.Text(string(r)).Style(style.FontSize(54), style.FontWeight(500), style.TextColor(paint(colors.Text.Primary)))
+				} else {
+					ui.Icon(p.Assets.Icon("user")).Style(style.Width(56), style.Height(56), style.TextColor(paint(colors.Text.Secondary)))
+				}
+			})
 		})
 
-		ui.Column(c.Key("creator-heading")).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, text.Creator.Eyebrow).FontSize(15).LetterSpacing(3).TextColor(paint(colors.Accent.Soft))
-			ui.Text(c, profile.Creator.Name).FillWidth().Margin(20, 0, 18, 0).
-				FontSize(56).FontWeight(500).LetterSpacing(1).LineHeight(1.2).MaxLines(2).
+		ui.Column().Key("creator-heading").Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Text(text.Creator.Eyebrow).Style(style.FontSize(15), style.LetterSpacing(3), style.TextColor(paint(colors.Accent.Soft)))
+			ui.Text(profile.Creator.Name).Style(style.Width(style.Fill), style.Margin(20, 0, 18, 0), style.FontSize(56), style.FontWeight(500), style.LetterSpacing(1), style.LineHeight(1.2), style.MaxLines(2)).
 				Role(ui.RoleHeading).Level(1)
 			if profile.Bio != "" {
-				ui.Text(c, profile.Bio).FillWidth().Margin(0, 0, 23, 0).
-					FontSize(22).LineHeight(1.5).MaxLines(2).TextColor(paint(colors.Text.Secondary))
+				ui.Text(profile.Bio).Style(style.Width(style.Fill), style.Margin(0, 0, 23, 0), style.FontSize(22), style.LineHeight(1.5), style.MaxLines(2), style.TextColor(paint(colors.Text.Secondary)))
 			}
 			if profile.Followers != nil || profile.Works != nil {
-				ui.Row(c.Key("creator-metrics")).Gap(32).AlignItems(ui.Baseline).Children(func() {
+				ui.Row().Key("creator-metrics").Style(style.Gap(32), style.Align(style.Baseline)).Children(func() {
 					if profile.Followers != nil {
-						ui.Row(c).Gap(9).AlignItems(ui.Baseline).Children(func() {
-							ui.Text(c, catalogViews(*profile.Followers, text.Home)).FontSize(23).FontWeight(450).
-								TextColor(paint(colors.Text.Primary))
-							ui.Text(c, text.Creator.Followers).FontSize(17).TextColor(paint(colors.Text.Muted))
+						ui.Row().Style(style.Gap(9), style.Align(style.Baseline)).Children(func() {
+							ui.Text(catalogViews(*profile.Followers, text.Home)).Style(style.FontSize(23), style.FontWeight(450), style.TextColor(paint(colors.Text.Primary)))
+							ui.Text(text.Creator.Followers).Style(style.FontSize(17), style.TextColor(paint(colors.Text.Muted)))
 						})
 					}
 					if profile.Works != nil {
-						ui.Row(c).Gap(9).AlignItems(ui.Baseline).Children(func() {
-							ui.Text(c, strconv.FormatInt(*profile.Works, 10)).FontSize(23).FontWeight(450).
-								TextColor(paint(colors.Text.Primary))
-							ui.Text(c, text.Creator.Works).FontSize(17).TextColor(paint(colors.Text.Muted))
+						ui.Row().Style(style.Gap(9), style.Align(style.Baseline)).Children(func() {
+							ui.Text(strconv.FormatInt(*profile.Works, 10)).Style(style.FontSize(23), style.FontWeight(450), style.TextColor(paint(colors.Text.Primary)))
+							ui.Text(text.Creator.Works).Style(style.FontSize(17), style.TextColor(paint(colors.Text.Muted)))
 						})
 					}
 				})
@@ -740,7 +768,7 @@ func (p *PageContext) creatorOverview(c *ui.Context, state *creatorState, canFol
 		})
 
 		if canFollow || canPrivate {
-			ui.Row(c.Key("creator-actions")).Gap(14).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row().Key("creator-actions").Style(style.Gap(14), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 				actionStyle := buttonAppearance{
 					height: 57, padding: 27, radius: 12, fontSize: 21, fontWeight: 550, iconSize: 24, iconGap: 13,
 					focusShadow: true, background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
@@ -750,14 +778,14 @@ func (p *PageContext) creatorOverview(c *ui.Context, state *creatorState, canFol
 					if profile.Creator.Following {
 						label, icon = text.Detail.Followed, "detail/check"
 					}
-					p.styledButton(c, label, icon, creatorFollowFocus, creatorHeaderRegion, func() {
+					p.styledButton(label, icon, creatorFollowFocus, creatorHeaderRegion, func() {
 						p.dispatch(p.toggleCreatorFollow)
-					}, actionStyle).Center()
+					}, actionStyle).Style(style.Align(style.Center), style.Justify(style.Center))
 				}
 				if canPrivate {
-					p.styledButton(c, text.Activity.PrivateTab, "detail/comment", creatorPrivateFocus, creatorHeaderRegion, func() {
+					p.styledButton(text.Activity.PrivateTab, "detail/comment", creatorPrivateFocus, creatorHeaderRegion, func() {
 						p.dispatch(func() { p.openCreatorPrivateMessage(profile.Creator) })
-					}, actionStyle).Center()
+					}, actionStyle).Style(style.Align(style.Center), style.Justify(style.Center))
 				}
 			})
 		}
@@ -768,28 +796,42 @@ func (p *PageContext) creatorTabLabel(tab provider.CreatorTab) string {
 	return p.sourceCreatorTabLabel(tab)
 }
 
-func (p *PageContext) creatorTabs(c *ui.Context, state *creatorState, tabs []provider.CreatorTab, headerFocus app.FocusID) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	ui.Column(c.Key("creator-tabs-wrap")).FillWidth().Padding(0, creatorInset, 0, creatorInset).Children(func() {
-		ui.Row(c.Key("creator-tabs")).FillWidth().Gap(18).Padding(0, 0, 15, 0).Children(func() {
-			for pos, tab := range tabs {
+func (p *PageContext) creatorTabs(state *creatorState, tabs []provider.CreatorTab, headerFocus app.FocusID) {
+	d := p.uiColors()
+	ui.Column().Key("creator-tabs-wrap").Style(style.Width(style.Fill), style.Padding(0, creatorInset, 0, creatorInset)).Children(func() {
+		ui.Row().Key("creator-tabs").Style(style.Width(style.Fill), style.Gap(18), style.Padding(0, 0, 15, 0)).Children(func() {
+			for i, t := range tabs {
+				pos, tab := i, t
 				label := p.creatorTabLabel(tab)
 				id := creatorTabFocus(tab)
 				selected := state.tab == tab
-				focused := p.paintFocus() == id
-				background, ink := ui.Transparent, paint(colors.Text.Muted)
-				if selected {
-					background, ink = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-				}
-				if focused {
-					background, ink = withAlpha(colors.Text.Primary, 0x13), paint(colors.Text.Primary)
-				}
-				btn := ui.Button(c.Key(string(id)), "").Label(label).Size(98, 62).Padding(0, 0).
-					Radius(30).Border(0, ui.Transparent).Center().Role(ui.RoleTab).Selected(selected).
+				ink := p.animateFocusColor(func() style.Color {
+					th := p.currentTheme()
+					if selected || p.isFocused(id) {
+						return paint(th.Colors.Text.Primary)
+					}
+					return paint(th.Colors.Text.Muted)
+				})
+				btn := ui.Button("").Key(string(id)).Label(label).Style(
+					style.Width(98), style.Height(62), style.Padding(0, 0), style.Radius(30),
+					style.BorderWidth(0), style.BorderColor(style.Transparent),
+					style.Align(style.Center), style.Justify(style.Center),
+					ui.Animate(&focusColorTransition),
+					style.Background(func() style.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return withAlpha(th.Colors.Text.Primary, 0x13)
+						}
+						if selected {
+							return withAlpha(th.Colors.Text.Primary, 0x12)
+						}
+						return style.Transparent
+					}),
+					style.TextColor(ink.Get),
+				).Role(ui.RoleTab).AccessSelected(selected).
 					OnClick(func() {
 						p.dispatch(func() { p.host.selectCreatorTab(tab, app.Down) })
 					})
-				ink = p.animateFocus(btn, background, ink)
 				p.bindDirection(btn, id, creatorTabsRegion, func(direction app.Direction) bool {
 					switch direction {
 					case app.Left, app.Right:
@@ -814,8 +856,8 @@ func (p *PageContext) creatorTabs(c *ui.Context, state *creatorState, tabs []pro
 						}
 						if state.tab == provider.CreatorTabAbout {
 							scroll := p.scroll()
-							if scroll.MaxY-scroll.Y > 20 {
-								scroll.ScrollTo(scroll.X, min(scroll.MaxY, scroll.Y+p.Height/2), focusScroll)
+							if scroll.MaxY()-scroll.Y() > 20 {
+								scroll.ScrollTo(scroll.X(), min(scroll.MaxY(), scroll.Y()+p.Height/2), focusScroll)
 								return true
 							}
 						}
@@ -825,17 +867,22 @@ func (p *PageContext) creatorTabs(c *ui.Context, state *creatorState, tabs []pro
 					}
 				})
 				btn.Children(func() {
-					stroke := float32(24 * videoDetailTextStroke)
-					if selected || focused {
-						stroke = 24 * 0.023
-					}
-					ui.Text(c, label).FontSize(24).FontWeight(400).LetterSpacing(1).Translate(0, -1).
-						TextColor(ink).TextStroke(stroke, ink)
-					p.tabUnderline(c, selected, focused, 3)
+					ui.Text(label).Style(
+						style.FontSize(24), style.FontWeight(400), style.LetterSpacing(1), style.Y(-1),
+						style.Dynamic(func() style.Attr {
+							stroke := float32(24 * videoDetailTextStroke)
+							if selected || p.isFocused(id) {
+								stroke = 24 * 0.023
+							}
+							c := ink.Get()
+							return style.Of(style.TextColor(c), ui.TextStroke(stroke, c))
+						}),
+					)
+					p.tabUnderline(selected, id, 3)
 				})
 			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(d.subtleBorder)
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(d.subtleBorder))
 	})
 }
 
@@ -871,18 +918,18 @@ func creatorFirstContentFocus(state *creatorState) app.FocusID {
 	return ""
 }
 
-func (p *PageContext) creatorSection(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorSection(state *creatorState) {
 	text := p.Assets.Text
 	if state.profileLoading && !state.profileLoaded {
-		ui.Column(c).FillWidth().Padding(0, creatorInset, 0, creatorInset).Children(func() {
-			p.videoDetailText(c, text.Creator.Loading)
+		ui.Column().Style(style.Width(style.Fill), style.Padding(0, creatorInset, 0, creatorInset)).Children(func() {
+			p.videoDetailText(text.Creator.Loading)
 		})
 		return
 	}
 	if state.profileFailure != "" && !state.profileLoaded {
-		ui.Column(c).FillWidth().Padding(0, creatorInset, 0, creatorInset).Gap(20).Children(func() {
-			p.videoDetailText(c, p.creatorFailureMessage(state.profileFailure))
-			p.button(c, text.Retry, creatorRetryFocus, creatorContentRegion, func() {
+		ui.Column().Style(style.Width(style.Fill), style.Padding(0, creatorInset, 0, creatorInset), style.Gap(20)).Children(func() {
+			p.videoDetailText(p.creatorFailureMessage(state.profileFailure))
+			p.button(text.Retry, creatorRetryFocus, creatorContentRegion, func() {
 				p.host.loadCreatorInitial(state)
 			})
 		})
@@ -890,13 +937,13 @@ func (p *PageContext) creatorSection(c *ui.Context, state *creatorState) {
 	}
 	switch state.tab {
 	case provider.CreatorTabVideos:
-		p.creatorVideosSection(c, state)
+		p.creatorVideosSection(state)
 	case provider.CreatorTabPosts:
-		p.creatorPostsSection(c, state)
+		p.creatorPostsSection(state)
 	case provider.CreatorTabCollections:
-		p.creatorCollectionsSection(c, state)
+		p.creatorCollectionsSection(state)
 	case provider.CreatorTabAbout:
-		p.creatorAboutSection(c, state)
+		p.creatorAboutSection(state)
 	}
 }
 
@@ -927,22 +974,22 @@ func (p *PageContext) creatorItemWithOwner(state *creatorState, item provider.Me
 	return item
 }
 
-func (p *PageContext) creatorVideosSection(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorVideosSection(state *creatorState) {
 	data, text, colors := &state.videos, p.Assets.Text, p.Theme.Colors
-	ui.Column(c.Key("creator-videos")).FillWidth().Padding(0, creatorInset, 70, creatorInset).Children(func() {
+	ui.Column().Key("creator-videos").Style(style.Width(style.Fill), style.Padding(0, creatorInset, 70, creatorInset)).Children(func() {
 		if len(data.items) == 0 {
 			if data.loading {
-				p.videoDetailText(c, text.LoadingTitle)
+				p.videoDetailText(text.LoadingTitle)
 				return
 			}
 			if data.failure != "" {
-				p.videoDetailText(c, p.creatorFailureMessage(data.failure))
-				p.button(c, text.Retry, creatorRetryFocus, creatorContentRegion, func() {
+				p.videoDetailText(p.creatorFailureMessage(data.failure))
+				p.button(text.Retry, creatorRetryFocus, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabVideos, false)
-				}).Margin(20, 0, 0, 0)
+				}).Style(style.Margin(20, 0, 0, 0))
 				return
 			}
-			p.videoDetailText(c, p.sourceCreatorEmptyVideos())
+			p.videoDetailText(p.sourceCreatorEmptyVideos())
 			return
 		}
 
@@ -956,96 +1003,107 @@ func (p *PageContext) creatorVideosSection(c *ui.Context, state *creatorState) {
 		}
 		totalRows := (slots + creatorVideoCols - 1) / creatorVideoCols
 		lastRow := (count - 1) / creatorVideoCols
-		firstRow, endRow := creatorVisibleVideoRows(p.scroll().Y, p.Height, slots)
-		focusedRow := -1
-		for i, item := range data.items {
-			if p.State.Focus == creatorVideoFocus(item.Ref) {
-				focusedRow = i / creatorVideoCols
-				break
-			}
-		}
-		if p.active && data.canLoadMore() && (endRow >= lastRow || (focusedRow >= 0 && focusedRow >= lastRow-1)) {
-			p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
-		}
-
+		scroll := p.scroll()
 		paging := data.canLoadMore() || (data.appending && data.loading)
 		appendFailed := data.appending && data.failure != ""
 		gridHeight := max(0, float32(totalRows)*stride-creatorVideoGapY)
 		size := catalogCardSize{width: cardWidth, height: creatorVideoHeight, cover: creatorVideoCover, title: 21}
 
-		ui.Box(c.Key("creator-video-grid")).Width(contentWidth).Height(gridHeight).Children(func() {
-			drawRow := func(row int) {
-				start := row * creatorVideoCols
-				end := min(start+creatorVideoCols, slots)
-				atTop := row == 0
-				atTail := row == lastRow
-				ui.Row(c.Key("creator-video-row/"+strconv.Itoa(row))).Absolute().Left(0).Top(float32(row)*stride).
-					Width(contentWidth).Height(creatorVideoHeight).Gap(creatorVideoGapX).Children(func() {
-					for index := start; index < end; index++ {
-						if index >= count {
-							p.catalogSkeleton(c, size)
-							continue
+		ui.Box().Key("creator-video-grid").Style(style.Width(contentWidth), style.Height(gridHeight)).Children(func() {
+			ui.DynamicOn(func() shelfWindowKey {
+				y := scroll.Y()
+				focus := p.host.focusSig.Get()
+				firstRow, endRow := creatorVisibleVideoRows(y, p.Height, slots)
+				extraRow := -1
+				for i, item := range data.items {
+					if focus == creatorVideoFocus(item.Ref) {
+						r := i / creatorVideoCols
+						if r < firstRow || r >= endRow {
+							extraRow = r
 						}
-						item := p.creatorItemWithOwner(state, data.items[index])
-						var dir func(app.Direction) bool
-						if atTop || (atTail && (paging || appendFailed)) {
-							dir = func(key app.Direction) bool {
-								if key == app.Up && atTop {
-									p.host.moveFocus(creatorTabFocus(provider.CreatorTabVideos), app.Up, true)
-									return true
-								}
-								if key == app.Down && atTail {
-									if paging {
-										p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
-										return true
-									}
-									if appendFailed {
-										p.host.moveFocus(creatorMoreRetry, app.Down, true)
-										return true
-									}
-								}
-								return false
-							}
+						if p.active && data.canLoadMore() && (endRow >= lastRow || r >= lastRow-1) {
+							p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
 						}
-						p.catalogCardInList(c, creatorVideoFocus(item.Ref), creatorContentRegion, item, data.items, index, size, dir)
+						break
 					}
-				})
-			}
-			for row := firstRow; row < endRow; row++ {
-				drawRow(row)
-			}
-			if focusedRow >= 0 && (focusedRow < firstRow || focusedRow >= endRow) && focusedRow < totalRows {
-				drawRow(focusedRow)
-			}
+				}
+				if p.active && data.canLoadMore() && endRow >= lastRow {
+					p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
+				}
+				return shelfWindowKey{first: firstRow, end: endRow, extraRow: extraRow}
+			}, func(w shelfWindowKey) {
+				drawRow := func(row int) {
+					start := row * creatorVideoCols
+					end := min(start+creatorVideoCols, slots)
+					atTop := row == 0
+					atTail := row == lastRow
+					ui.Row().Key("creator-video-row/"+strconv.Itoa(row)).Style(style.Position(style.Absolute), style.Left(0), style.Top(float32(row)*stride), style.Width(contentWidth), style.Height(creatorVideoHeight), style.Gap(creatorVideoGapX)).Children(func() {
+						for index := start; index < end; index++ {
+							if index >= count {
+								p.catalogSkeleton(size)
+								continue
+							}
+							item := p.creatorItemWithOwner(state, data.items[index])
+							var dir func(app.Direction) bool
+							if atTop || (atTail && (paging || appendFailed)) {
+								dir = func(key app.Direction) bool {
+									if key == app.Up && atTop {
+										p.host.moveFocus(creatorTabFocus(provider.CreatorTabVideos), app.Up, true)
+										return true
+									}
+									if key == app.Down && atTail {
+										if paging {
+											p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
+											return true
+										}
+										if appendFailed {
+											p.host.moveFocus(creatorMoreRetry, app.Down, true)
+											return true
+										}
+									}
+									return false
+								}
+							}
+							p.catalogCardInList(creatorVideoFocus(item.Ref), creatorContentRegion, item, data.items, index, size, dir)
+						}
+					})
+				}
+				for row := w.first; row < w.end; row++ {
+					drawRow(row)
+				}
+				if w.extraRow >= 0 && w.extraRow < totalRows && (w.extraRow < w.first || w.extraRow >= w.end) {
+					drawRow(w.extraRow)
+				}
+			})
 		})
 
 		if appendFailed {
-			ui.Row(c.Key("creator-videos-more-failed")).FillWidth().Margin(24, 0, 0, 0).Gap(18).AlignItems(ui.Center).Children(func() {
-				p.button(c, text.Retry, creatorMoreRetry, creatorContentRegion, func() {
+			ui.Row().Key("creator-videos-more-failed").Style(style.Width(style.Fill), style.Margin(24, 0, 0, 0), style.Gap(18), style.Align(style.Center)).Children(func() {
+				p.button(text.Retry, creatorMoreRetry, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabVideos, true)
 				})
-				ui.Text(c, text.Creator.MoreFailed).FontSize(19).TextColor(paint(colors.Status.Error.Foreground))
+				ui.Text(text.Creator.MoreFailed).Style(style.FontSize(19), style.TextColor(paint(colors.Status.Error.Foreground)))
 			})
 		}
 	})
 }
 
-func (p *PageContext) creatorPostsSection(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorPostsSection(state *creatorState) {
 	data, text, colors := &state.posts, p.Assets.Text, p.Theme.Colors
-	ui.Column(c.Key("creator-posts")).FillWidth().Padding(0, creatorInset, 70, creatorInset).Children(func() {
+	ui.Column().Key("creator-posts").Style(style.Width(style.Fill), style.Padding(0, creatorInset, 70, creatorInset)).Children(func() {
 		if len(data.posts) == 0 {
 			if data.loading {
-				p.videoDetailText(c, text.LoadingTitle)
+				p.videoDetailText(text.LoadingTitle)
 				return
 			}
 			if data.failure != "" {
-				p.videoDetailText(c, p.creatorFailureMessage(data.failure))
-				p.button(c, text.Retry, creatorRetryFocus, creatorContentRegion, func() {
+				p.videoDetailText(p.creatorFailureMessage(data.failure))
+				p.button(text.Retry, creatorRetryFocus, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabPosts, false)
-				}).Margin(20, 0, 0, 0)
+				}).Style(style.Margin(20, 0, 0, 0))
 				return
 			}
-			p.videoDetailText(c, text.Creator.NoPosts)
+			p.videoDetailText(text.Creator.NoPosts)
 			return
 		}
 
@@ -1067,14 +1125,13 @@ func (p *PageContext) creatorPostsSection(c *ui.Context, state *creatorState) {
 
 		paging := data.canLoadMore() || (data.appending && data.loading)
 		appendFailed := data.appending && data.failure != ""
-		ui.Column(c.Key("creator-post-rows")).Width(contentWidth).Gap(creatorPostGap).Children(func() {
+		ui.Column().Key("creator-post-rows").Style(style.Width(contentWidth), style.Gap(creatorPostGap)).Children(func() {
 			for row := 0; row < totalRows; row++ {
 				start := row * creatorPostCols
 				end := min(start+creatorPostCols, count)
 				atTop := row == 0
 				atTail := row == lastRow
-				ui.Row(c.Key("creator-post-row/"+strconv.Itoa(row))).Width(contentWidth).Gap(creatorPostGap).
-					AlignItems(ui.Stretch).Children(func() {
+				ui.Row().Key("creator-post-row/"+strconv.Itoa(row)).Style(style.Width(contentWidth), style.Gap(creatorPostGap), style.Align(style.Stretch)).Children(func() {
 					for index := start; index < end; index++ {
 						var dir func(app.Direction) bool
 						if atTop || (atTail && (paging || appendFailed)) {
@@ -1096,20 +1153,20 @@ func (p *PageContext) creatorPostsSection(c *ui.Context, state *creatorState) {
 								return false
 							}
 						}
-						p.creatorPostCard(c, state, data.posts[index], cardWidth, dir)
+						p.creatorPostCard(state, data.posts[index], cardWidth, dir)
 					}
 				})
 			}
 		})
 
 		if data.appending && data.loading {
-			ui.Text(c, text.LoadingTitle).Margin(24, 0, 0, 0).FontSize(20).TextColor(paint(colors.Text.Muted))
+			ui.Text(text.LoadingTitle).Style(style.Margin(24, 0, 0, 0), style.FontSize(20), style.TextColor(paint(colors.Text.Muted)))
 		} else if appendFailed {
-			ui.Row(c.Key("creator-posts-more-failed")).FillWidth().Margin(24, 0, 0, 0).Gap(18).AlignItems(ui.Center).Children(func() {
-				p.button(c, text.Retry, creatorMoreRetry, creatorContentRegion, func() {
+			ui.Row().Key("creator-posts-more-failed").Style(style.Width(style.Fill), style.Margin(24, 0, 0, 0), style.Gap(18), style.Align(style.Center)).Children(func() {
+				p.button(text.Retry, creatorMoreRetry, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabPosts, true)
 				})
-				ui.Text(c, text.Creator.MoreFailed).FontSize(19).TextColor(paint(colors.Status.Error.Foreground))
+				ui.Text(text.Creator.MoreFailed).Style(style.FontSize(19), style.TextColor(paint(colors.Status.Error.Foreground)))
 			})
 		}
 	})
@@ -1125,25 +1182,24 @@ func (p *PageContext) creatorPostTime(post provider.CreatorPost) string {
 	return ""
 }
 
-func (p *PageContext) creatorPostCard(c *ui.Context, state *creatorState, post provider.CreatorPost, width float32, direction func(app.Direction) bool) {
+func (p *PageContext) creatorPostCard(state *creatorState, post provider.CreatorPost, width float32, direction func(app.Direction) bool) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	id := creatorPostFocus(post.ID)
 	innerWidth := width - 56
 	renderHeaderAndBody := func() {
-		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(43, 43).Shrink(0).Radius(21.5).Clip().Center().Background(paint(colors.Surface.Raised)).Children(func() {
-				if img := p.catalogCover(state.profile.Creator.AvatarURL); img != nil {
-					ui.Image(c, img).Fill().Fit(ui.Cover)
-				} else {
-					ui.Icon(c, p.Assets.Icon("user")).Size(20, 20).TextColor(paint(colors.Text.Secondary))
-				}
+		ui.Row().Style(style.Width(style.Fill), style.Gap(14), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Width(43), style.Height(43), style.NoShrink(true), style.Radius(21.5), style.Overflow(style.Clip), style.Align(style.Center), style.Justify(style.Center), style.Background(paint(colors.Surface.Raised))).Children(func() {
+				avatar := p.coverImage(state.profile.Creator.AvatarURL)
+				ui.Show(func() bool { return avatar() != nil }, func() {
+					ui.Image(avatar).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+				}, func() {
+					ui.Icon(p.Assets.Icon("user")).Style(style.Width(20), style.Height(20), style.TextColor(paint(colors.Text.Secondary)))
+				})
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, state.profile.Creator.Name).FontSize(19).FontWeight(400).SingleLine().
-					TextColor(paint(colors.Text.Primary))
+			ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Text(state.profile.Creator.Name).Style(style.FontSize(19), style.FontWeight(400), style.SingleLine(true), style.TextColor(paint(colors.Text.Primary)))
 				if when := p.creatorPostTime(post); when != "" {
-					ui.Text(c, when).Margin(7, 0, 0, 0).FontSize(14).SingleLine().
-						TextColor(paint(colors.Text.Muted))
+					ui.Text(when).Style(style.Margin(7, 0, 0, 0), style.FontSize(14), style.SingleLine(true), style.TextColor(paint(colors.Text.Muted)))
 				}
 			})
 		})
@@ -1152,70 +1208,69 @@ func (p *PageContext) creatorPostCard(c *ui.Context, state *creatorState, post p
 			if post.Item == nil && post.ImageURL == "" {
 				maxLines = 5
 			}
-			ui.Text(c, post.Body).FillWidth().Margin(24, 0, 24, 0).FontSize(23).LineHeight(1.8).
-				MaxLines(maxLines).TextColor(paint(colors.Text.Secondary))
+			ui.Text(post.Body).Style(style.Width(style.Fill), style.Margin(24, 0, 24, 0), style.FontSize(23), style.LineHeight(1.8), style.MaxLines(maxLines), style.TextColor(paint(colors.Text.Secondary)))
 		} else {
-			ui.Box(c).Height(20)
+			ui.Box().Style(style.Height(20))
 		}
 	}
 
 	if post.Item != nil {
 		item := p.creatorItemWithOwner(state, *post.Item)
 		size := catalogCardSize{width: innerWidth, height: creatorPostCover + 73, cover: creatorPostCover, title: 21}
-		ui.Column(c.Key("creator-post-box/"+post.ID)).Width(width).Padding(28).Radius(17).
-			Background(d.subtleFill).Border(1, d.subtleBorder).Children(func() {
+		ui.Column().Key("creator-post-box/"+post.ID).Style(style.Width(width), style.Padding(28), style.Radius(17), style.Background(d.subtleFill), style.BorderWidth(1), style.BorderColor(d.subtleBorder)).Children(func() {
 			renderHeaderAndBody()
-			p.catalogCard(c, id, creatorContentRegion, item, size, direction)
+			p.catalogCard(id, creatorContentRegion, item, size, direction)
 		})
 		return
 	}
 
-	focused := p.paintFocus() == id
-	bg := d.subtleFill
-	border := d.subtleBorder
-	borderWidth := float32(1)
-	if focused {
-		bg = d.subtleHoverFill
-		border = paint(colors.Focus.Ring)
-		borderWidth = 3
-	}
 	label := post.Body
 	if label == "" {
 		label = state.profile.Creator.Name
 	}
-	btn := ui.Button(c.Key(string(id)), "").Label(label).Width(width).Padding(28).Radius(17).
-		Background(bg).Border(borderWidth, border)
+	btn := ui.Button("").Key(string(id)).Label(label).Style(
+		style.Width(width), style.Padding(28), style.Radius(17),
+		style.Dynamic(func() style.Attr {
+			th := p.currentTheme()
+			dd := deriveColors(th)
+			if p.isFocused(id) {
+				return style.Of(style.Background(dd.subtleHoverFill), style.BorderWidth(3), style.BorderColor(paint(th.Colors.Focus.Ring)))
+			}
+			return style.Of(style.Background(dd.subtleFill), style.BorderWidth(1), style.BorderColor(dd.subtleBorder))
+		}),
+	)
 	p.bindDirection(btn, id, creatorContentRegion, direction)
 	btn.Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
 			renderHeaderAndBody()
 			if post.ImageURL != "" {
-				ui.Box(c).FillWidth().Height(creatorPostCover).Radius(13).Clip().Background(d.coverFill).Children(func() {
-					if img := p.catalogCover(post.ImageURL); img != nil {
-						ui.Image(c, img).Fill().Fit(ui.Cover)
-					}
+				ui.Box().Style(style.Width(style.Fill), style.Height(creatorPostCover), style.Radius(13), style.Overflow(style.Clip), style.Background(d.coverFill)).Children(func() {
+					img := p.coverImage(post.ImageURL)
+					ui.Show(func() bool { return img() != nil }, func() {
+						ui.Image(img).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+					})
 				})
 			}
 		})
 	})
 }
 
-func (p *PageContext) creatorCollectionsSection(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorCollectionsSection(state *creatorState) {
 	data, text, colors := &state.collections, p.Assets.Text, p.Theme.Colors
-	ui.Column(c.Key("creator-collections")).FillWidth().Padding(0, creatorInset, 70, creatorInset).Gap(44).Children(func() {
+	ui.Column().Key("creator-collections").Style(style.Width(style.Fill), style.Padding(0, creatorInset, 70, creatorInset), style.Gap(44)).Children(func() {
 		if len(data.collections) == 0 {
 			if data.loading {
-				p.videoDetailText(c, text.LoadingTitle)
+				p.videoDetailText(text.LoadingTitle)
 				return
 			}
 			if data.failure != "" {
-				p.videoDetailText(c, p.creatorFailureMessage(data.failure))
-				p.button(c, text.Retry, creatorRetryFocus, creatorContentRegion, func() {
+				p.videoDetailText(p.creatorFailureMessage(data.failure))
+				p.button(text.Retry, creatorRetryFocus, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabCollections, false)
-				}).Margin(20, 0, 0, 0)
+				}).Style(style.Margin(20, 0, 0, 0))
 				return
 			}
-			p.videoDetailText(c, p.sourceCreatorEmptyCollections())
+			p.videoDetailText(p.sourceCreatorEmptyCollections())
 			return
 		}
 
@@ -1236,96 +1291,102 @@ func (p *PageContext) creatorCollectionsSection(c *ui.Context, state *creatorSta
 			}
 			scroll := state.collectionScrolls[col.ID]
 			if scroll == nil {
-				scroll = &ui.ScrollState{}
+				scroll = ui.NewScrollState()
 				state.collectionScrolls[col.ID] = scroll
 			}
 			atTop := colIndex == 0
 			atTail := colIndex == lastIdx
-			ui.Column(c.Key("creator-col/"+col.ID)).FillWidth().Children(func() {
-				ui.Text(c, col.Title).FontSize(29).FontWeight(450).SingleLine().Role(ui.RoleHeading).Level(2)
-				ui.Text(c, fmt.Sprintf(text.Creator.CollectionWorks, colCount)).Margin(15, 0, 28, 0).
-					FontSize(18).TextColor(paint(colors.Text.Muted))
-				p.creatorCollectionStrip(c, state, col, scroll, atTop, atTail, paging, appendFailed)
+			ui.Column().Key("creator-col/" + col.ID).Style(style.Width(style.Fill)).Children(func() {
+				ui.Text(col.Title).Style(style.FontSize(29), style.FontWeight(450), style.SingleLine(true)).Role(ui.RoleHeading).Level(2)
+				ui.Textf(text.Creator.CollectionWorks, colCount).Style(style.Margin(15, 0, 28, 0), style.FontSize(18), style.TextColor(paint(colors.Text.Muted)))
+				p.creatorCollectionStrip(state, col, scroll, atTop, atTail, paging, appendFailed)
 			})
 		}
 
 		if data.appending && data.loading {
-			ui.Text(c, text.LoadingTitle).FontSize(20).TextColor(paint(colors.Text.Muted))
+			ui.Text(text.LoadingTitle).Style(style.FontSize(20), style.TextColor(paint(colors.Text.Muted)))
 		} else if appendFailed {
-			ui.Row(c.Key("creator-cols-more-failed")).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
-				p.button(c, text.Retry, creatorMoreRetry, creatorContentRegion, func() {
+			ui.Row().Key("creator-cols-more-failed").Style(style.Width(style.Fill), style.Gap(18), style.Align(style.Center)).Children(func() {
+				p.button(text.Retry, creatorMoreRetry, creatorContentRegion, func() {
 					p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)
 				})
-				ui.Text(c, text.Creator.MoreFailed).FontSize(19).TextColor(paint(colors.Status.Error.Foreground))
+				ui.Text(text.Creator.MoreFailed).Style(style.FontSize(19), style.TextColor(paint(colors.Status.Error.Foreground)))
 			})
 		}
 	})
 }
 
-func (p *PageContext) creatorCollectionStrip(c *ui.Context, state *creatorState, col provider.CreatorCollection, scroll *ui.ScrollState, atTop, atTail, paging, appendFailed bool) {
+func (p *PageContext) creatorCollectionStrip(state *creatorState, col provider.CreatorCollection, scroll *ui.ScrollState, atTop, atTail, paging, appendFailed bool) {
 	items := col.Items
 	cardWidth := homeShelfCardSize.width
 	gap := float32(27)
 	stride := cardWidth + gap
 	viewport := max(400, p.Width-2*creatorInset)
-	first, end := visibleItemRange(scroll.X, viewport, stride, len(items), 2)
-	focused := -1
-	for i, item := range items {
-		if p.State.Focus == creatorCollectionCardFocus(col.ID, item.Ref) {
-			focused = i
-			break
-		}
-	}
-	if p.active && atTail && focused >= 0 && state.collections.canLoadMore() {
-		p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)
-	}
 	stripWidth := float32(len(items))*stride - gap + 20
-	ui.ScrollHorizontal(c.Key("creator-col-strip/"+col.ID)).FillWidth().Height(homeCardHeight+8).
+	ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Width(style.Fill), style.Height(homeCardHeight+8)).Key("creator-col-strip/" + col.ID).
 		TrackScroll(scroll).Children(func() {
-		ui.Box(c).Width(stripWidth).Height(homeCardHeight + 8).Children(func() {
-			draw := func(i int) {
-				item := p.creatorItemWithOwner(state, items[i])
-				id := creatorCollectionCardFocus(col.ID, item.Ref)
-				var dir func(app.Direction) bool
-				if atTop || (atTail && (paging || appendFailed)) {
-					dir = func(key app.Direction) bool {
-						if key == app.Up && atTop {
-							p.host.moveFocus(creatorTabFocus(provider.CreatorTabCollections), app.Up, true)
-							return true
+		ui.Box().Style(style.Width(stripWidth), style.Height(homeCardHeight+8)).Children(func() {
+			ui.DynamicOn(func() stripWindowKey {
+				first, end := visibleItemRange(scroll.X(), viewport, stride, len(items), 2)
+				focus := p.host.focusSig.Get()
+				extra := -1
+				for i, item := range items {
+					if focus == creatorCollectionCardFocus(col.ID, item.Ref) {
+						if i < first || i >= end {
+							extra = i
 						}
-						if key == app.Down && atTail {
-							if paging {
-								p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)
-								return true
-							}
-							if appendFailed {
-								p.host.moveFocus(creatorMoreRetry, app.Down, true)
-								return true
-							}
+						if p.active && atTail && state.collections.canLoadMore() {
+							p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)
 						}
-						return false
+						break
 					}
 				}
-				ui.Box(c.Key("creator-col-card/"+string(id))).Absolute().Top(4).Left(4+float32(i)*stride).
-					Size(cardWidth, homeCardHeight).Children(func() {
-					p.catalogCard(c, id, creatorContentRegion, item, homeShelfCardSize, dir)
-				})
-			}
-			for i := first; i < end; i++ {
-				draw(i)
-			}
-			if focused >= 0 {
-				for i := max(0, focused-1); i < min(len(items), focused+2); i++ {
-					if i < first || i >= end {
-						draw(i)
+				return stripWindowKey{first: first, end: end, extraIdx: extra}
+			}, func(w stripWindowKey) {
+				draw := func(i int) {
+					item := p.creatorItemWithOwner(state, items[i])
+					id := creatorCollectionCardFocus(col.ID, item.Ref)
+					var dir func(app.Direction) bool
+					if atTop || (atTail && (paging || appendFailed)) {
+						dir = func(key app.Direction) bool {
+							if key == app.Up && atTop {
+								p.host.moveFocus(creatorTabFocus(provider.CreatorTabCollections), app.Up, true)
+								return true
+							}
+							if key == app.Down && atTail {
+								if paging {
+									p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)
+									return true
+								}
+								if appendFailed {
+									p.host.moveFocus(creatorMoreRetry, app.Down, true)
+									return true
+								}
+							}
+							return false
+						}
+					}
+					ui.Box().Key("creator-col-card/"+string(id)).
+						Style(style.Position(style.Absolute), style.Top(4), style.Left(4+float32(i)*stride), style.Width(cardWidth), style.Height(homeCardHeight)).Children(func() {
+						p.catalogCard(id, creatorContentRegion, item, homeShelfCardSize, dir)
+					})
+				}
+				for i := w.first; i < w.end; i++ {
+					draw(i)
+				}
+				if w.extraIdx >= 0 {
+					for i := max(0, w.extraIdx-1); i < min(len(items), w.extraIdx+2); i++ {
+						if i < w.first || i >= w.end {
+							draw(i)
+						}
 					}
 				}
-			}
+			})
 		})
 	})
 }
 
-func (p *PageContext) creatorAboutSection(c *ui.Context, state *creatorState) {
+func (p *PageContext) creatorAboutSection(state *creatorState) {
 	profile := state.profile
 	text, colors, d := p.Assets.Text.Creator, p.Theme.Colors, p.uiColors()
 	bio := profile.Bio
@@ -1344,21 +1405,19 @@ func (p *PageContext) creatorAboutSection(c *ui.Context, state *creatorState) {
 		rows = append(rows, provider.CreatorAttribute{Label: text.Works, Value: strconv.FormatInt(*profile.Works, 10)})
 	}
 	width := min(float32(1100), max(400, p.Width-2*creatorInset))
-	ui.Column(c.Key("creator-about")).FillWidth().Padding(0, creatorInset, 70, creatorInset).Children(func() {
-		ui.Column(c).Width(width).Children(func() {
-			ui.Text(c, profile.Creator.Name).FontSize(35).FontWeight(450).Margin(0, 0, 22, 0).
+	ui.Column().Key("creator-about").Style(style.Width(style.Fill), style.Padding(0, creatorInset, 70, creatorInset)).Children(func() {
+		ui.Column().Style(style.Width(width)).Children(func() {
+			ui.Text(profile.Creator.Name).Style(style.FontSize(35), style.FontWeight(450), style.Margin(0, 0, 22, 0)).
 				Role(ui.RoleHeading).Level(2)
-			ui.Text(c, bio).FillWidth().FontSize(26).LineHeight(1.8).Margin(0, 0, 32, 0).
-				TextColor(paint(colors.Text.Secondary))
+			ui.Text(bio).Style(style.Width(style.Fill), style.FontSize(26), style.LineHeight(1.8), style.Margin(0, 0, 32, 0), style.TextColor(paint(colors.Text.Secondary)))
 			for idx, row := range rows {
-				ui.Column(c.Key("creator-about-row/"+strconv.Itoa(idx))).FillWidth().Children(func() {
-					ui.Row(c).FillWidth().Padding(24, 10, 24, 10).Gap(24).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, row.Label).Shrink(0).FontSize(23).TextColor(paint(colors.Text.Muted))
-						ui.Spacer(c).Grow(1)
-						ui.Text(c, row.Value).Shrink(1).TextAlign(ui.End).FontSize(22).FontWeight(400).
-							TextColor(paint(colors.Text.Primary))
+				ui.Column().Key("creator-about-row/" + strconv.Itoa(idx)).Style(style.Width(style.Fill)).Children(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Padding(24, 10, 24, 10), style.Gap(24), style.Align(style.Center)).Children(func() {
+						ui.Text(row.Label).Style(style.NoShrink(true), style.FontSize(23), style.TextColor(paint(colors.Text.Muted)))
+						ui.Spacer().Style(style.Grow(1))
+						ui.Text(row.Value).Style(style.Shrink(1), style.TextAlign(style.End), style.FontSize(22), style.FontWeight(400), style.TextColor(paint(colors.Text.Primary)))
 					})
-					ui.Box(c).FillWidth().Height(1).Background(d.subtleBorder)
+					ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(d.subtleBorder))
 				})
 			}
 		})

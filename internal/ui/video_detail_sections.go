@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -50,15 +51,15 @@ func (p *PageContext) visibleVideoDetailTabs(detail *videoDetailState) []videoDe
 	return tabs
 }
 
-func (p *PageContext) videoDetailTabs(c *ui.Context, detail *videoDetailState, hasMore bool) {
-	text, colors := p.Assets.Text.Detail, p.Theme.Colors
+func (p *PageContext) videoDetailTabs(detail *videoDetailState, hasMore bool) {
+	text := p.Assets.Text.Detail
 	allLabels := [...]string{text.Overview, p.sourceDetailCollectionLabel(), text.Comments, text.Related}
 	allWidths := [...]float32{98, 98, 98, 148}
 	tabs := p.visibleVideoDetailTabs(detail)
 	if !slices.Contains(tabs, detail.tab) {
 		detail.tab = videoDetailOverview
 	}
-	ui.Row(c.Key("video-detail-tabs")).FillWidth().Gap(18).Children(func() {
+	ui.Row().Key("video-detail-tabs").Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
 		switching := p.active && detail.revealSection
 		if switching {
 			detail.revealSection = false
@@ -67,26 +68,39 @@ func (p *PageContext) videoDetailTabs(c *ui.Context, detail *videoDetailState, h
 			if detail.tab == videoDetailComments {
 				top = videoDetailCommentTabTop
 			}
-			ui.Box(c).Absolute().Left(0).Top(-top).Size(1, 1).
-				ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollStart, Animation: &focusScroll})
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(-top), s.Width(1), s.Height(1)).
+				ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, Animation: &focusScroll})
 		}
-		for pos, tab := range tabs {
+		for i, t := range tabs {
+			pos, tab := i, t
 			label := allLabels[tab]
 			id := tab.focusID()
-			background, ink := ui.Transparent, paint(colors.Text.Muted)
 			selected := detail.tab == tab
-			focused := p.State.Focus == id
-			if selected {
-				background, ink = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-			}
-			if focused {
-				background, ink = withAlpha(colors.Text.Primary, 0x13), paint(colors.Text.Primary)
-			}
-			e := ui.Button(c.Key(string(id)), "").Label(label).Size(allWidths[tab], 62).Padding(0, 0).
-				Radius(30).Border(0, ui.Transparent).Center().Role(ui.RoleTab).Selected(selected).OnClick(func() {
+			ink := p.animateFocusColor(func() s.Color {
+				th := p.currentTheme()
+				if selected || p.isFocused(id) {
+					return paint(th.Colors.Text.Primary)
+				}
+				return paint(th.Colors.Text.Muted)
+			})
+			e := ui.Button("").Key(string(id)).Label(label).Style(
+				s.Width(allWidths[tab]), s.Height(62), s.Padding(0, 0), s.Radius(30),
+				s.BorderWidth(0), s.BorderColor(s.Transparent), s.Align(s.Center), s.Justify(s.Center),
+				ui.Animate(&focusColorTransition),
+				s.Background(func() s.Color {
+					th := p.currentTheme()
+					if p.isFocused(id) {
+						return withAlpha(th.Colors.Text.Primary, 0x13)
+					}
+					if selected {
+						return withAlpha(th.Colors.Text.Primary, 0x12)
+					}
+					return s.Transparent
+				}),
+				s.TextColor(ink.Get),
+			).Role(ui.RoleTab).AccessSelected(selected).OnClick(func() {
 				p.dispatch(func() { p.selectVideoDetailTab(tab, app.Down) })
 			})
-			ink = p.animateFocus(e, background, ink)
 			p.bindDirection(e, id, videoDetailControls, func(direction app.Direction) bool {
 				switch direction {
 				case app.Left, app.Right:
@@ -103,12 +117,12 @@ func (p *PageContext) videoDetailTabs(c *ui.Context, detail *videoDetailState, h
 					return false
 				}
 				if detail.tab != videoDetailOverview {
-					id := videoDetailSectionFocus(detail.tab, detail.item.VideoDetails)
+					target := videoDetailSectionFocus(detail.tab, detail.item.VideoDetails)
 					if detail.tab == videoDetailComments {
-						id = detail.videoDiscussion().firstFocus(p.canReadVideoDiscussion(), detail.item.VideoDetails)
+						target = detail.videoDiscussion().firstFocus(p.canReadVideoDiscussion(), detail.item.VideoDetails)
 					}
-					if id != "" && p.host.focus.item(id) != nil {
-						p.host.moveFocus(id, direction, true)
+					if target != "" && p.host.focus.item(target) != nil {
+						p.host.moveFocus(target, direction, true)
 						return true
 					}
 					return false
@@ -118,24 +132,28 @@ func (p *PageContext) videoDetailTabs(c *ui.Context, detail *videoDetailState, h
 					return true
 				}
 				scroll := p.scroll()
-				if scroll.MaxY-scroll.Y <= p.Height/2 {
+				if scroll.MaxY()-scroll.Y() <= p.Height/2 {
 					return false
 				}
-				scroll.ScrollTo(scroll.X, scroll.Y+p.Height/2, focusScroll)
+				scroll.ScrollTo(scroll.X(), scroll.Y()+p.Height/2, focusScroll)
 				return true
 			})
-			if switching && focused {
-				e.Focus(ui.FocusOptions{PreventScroll: true})
+			if switching && p.State.Focus == id {
+				e.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			}
 			e.Children(func() {
-				// Match the browser's stroke coverage at TV pixel density.
-				stroke := float32(24 * videoDetailTextStroke)
-				if selected || focused {
-					stroke = 24 * 0.023
-				}
-				ui.Text(c, label).FontSize(24).FontWeight(400).LetterSpacing(1).Translate(0, -1).
-					TextColor(ink).TextStroke(stroke, ink)
-				p.tabUnderline(c, selected, focused, 3)
+				ui.Text(label).Style(
+					s.FontSize(24), s.FontWeight(400), s.LetterSpacing(1), s.Y(-1),
+					s.Dynamic(func() s.Attr {
+						stroke := float32(24 * videoDetailTextStroke)
+						if selected || p.isFocused(id) {
+							stroke = 24 * 0.023
+						}
+						c := ink.Get()
+						return s.Of(s.TextColor(c), ui.TextStroke(stroke, c))
+					}),
+				)
+				p.tabUnderline(selected, id, 3)
 			})
 		}
 	})
@@ -151,6 +169,7 @@ func (p *PageContext) selectVideoDetailTab(tab videoDetailTab, direction app.Dir
 	if tab == videoDetailComments {
 		p.ensureVideoDiscussionHot(detail)
 	}
+	p.host.Notify()
 }
 
 func videoDetailSectionFocus(tab videoDetailTab, info *provider.VideoDetails) app.FocusID {
@@ -170,62 +189,62 @@ func videoDetailSectionFocus(tab videoDetailTab, info *provider.VideoDetails) ap
 	return ""
 }
 
-func (p *PageContext) videoDetailSection(c *ui.Context, detail *videoDetailState, synopsis videoDetailSynopsis) {
+func (p *PageContext) videoDetailSection(detail *videoDetailState, synopsis videoDetailSynopsis) {
 	text := p.Assets.Text
 	if detail.loading {
-		p.videoDetailText(c, p.sourceDetailLoading())
+		p.videoDetailText(p.sourceDetailLoading())
 		return
 	}
 	if detail.failure != "" {
-		p.videoDetailText(c, p.videoDetailFailure(detail.failure))
+		p.videoDetailText(p.videoDetailFailure(detail.failure))
 		switch detail.failure {
 		case provider.Denied, provider.NeedsSignIn, provider.Expired, provider.Unsupported:
 		default:
-			p.button(c, text.Retry, videoDetailRetry, videoDetailControls, p.host.loadVideoDetail).Margin(20, 0, 0, 0)
+			p.button(text.Retry, videoDetailRetry, videoDetailControls, p.host.loadVideoDetail).Style(s.Margin(20, 0, 0, 0))
 		}
 		return
 	}
 	switch detail.tab {
 	case videoDetailOverview:
-		p.videoDetailAbout(c, detail, synopsis)
+		p.videoDetailAbout(detail, synopsis)
 	case videoDetailEpisodes:
-		p.videoDetailSegments(c, detail)
+		p.videoDetailSegments(detail)
 	case videoDetailComments:
-		p.videoDetailDiscussion(c, detail)
+		p.videoDetailDiscussion(detail)
 	case videoDetailRelated:
-		p.videoDetailRecommendations(c, detail.item.VideoDetails)
+		p.videoDetailRecommendations(detail.item.VideoDetails)
 	}
 }
 
-func (p *PageContext) videoDetailText(c *ui.Context, value string) ui.Element {
-	return ui.Text(c, value).FillWidth().FontSize(24).LineHeight(1.8).TextColor(paint(p.Theme.Colors.Text.Secondary))
+func (p *PageContext) videoDetailText(value string) ui.Element {
+	return ui.Text(value).Style(s.Width(s.Fill), s.FontSize(24), s.LineHeight(1.8), s.TextColor(paint(p.Theme.Colors.Text.Secondary)))
 }
 
-func (p *PageContext) videoDetailAbout(c *ui.Context, detail *videoDetailState, synopsis videoDetailSynopsis) {
+func (p *PageContext) videoDetailAbout(detail *videoDetailState, synopsis videoDetailSynopsis) {
 	item, text := detail.item, p.Assets.Text.Detail
 	colors := p.Theme.Colors
 	entry, _ := p.State.Current()
 	width := videoSynopsisWidth(p.Width)
-	ui.Row(c).FillWidth().Gap(80).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(width).Shrink(0).Gap(30).Children(func() {
-			p.videoSynopsis(c, synopsis, width, detail.expanded)
+	ui.Row().Style(s.Width(s.Fill), s.Gap(80), s.Align(s.Start)).Children(func() {
+		ui.Column().Style(s.Width(width), s.NoShrink(true), s.Gap(30)).Children(func() {
+			p.videoSynopsis(synopsis, width, detail.expanded)
 			if entry.Capabilities.Has(provider.EditVideo) {
-				ui.Row(c).Gap(16).Children(func() {
-					p.videoDetailButton(c, text.Like, "like", videoDetailLike, 141)
+				ui.Row().Style(s.Gap(16)).Children(func() {
+					p.videoDetailButton(text.Like, "like", videoDetailLike, 141)
 					if detail.item.VideoDetails != nil {
 						for _, action := range detail.item.VideoDetails.Actions {
 							if action.Slot == provider.ActionSlotOverview {
-								p.videoDetailActionButton(c, action, 141)
+								p.videoDetailActionButton(action, 141)
 							}
 						}
 					}
 					if p.canEditFavorites(entry) {
-						p.videoDetailButton(c, text.Favorite, "detail/star", videoDetailFavorite, 141)
+						p.videoDetailButton(text.Favorite, "detail/star", videoDetailFavorite, 141)
 					}
 				})
 			}
 		})
-		ui.Column(c).Width(width / 2).Children(func() {
+		ui.Column().Style(s.Width(width / 2)).Children(func() {
 			label := p.sourceDetailItemLabel()
 			segment := provider.VideoSegment{Title: item.Title, DurationSeconds: item.DurationSeconds}
 			if index := detail.episodeIndex(); index >= 0 {
@@ -237,11 +256,10 @@ func (p *PageContext) videoDetailAbout(c *ui.Context, detail *videoDetailState, 
 					label = text.CourseUnit
 				}
 			}
-			ui.Text(c, label).FontSize(13).LetterSpacing(3).LineHeight(1.8).TextColor(paint(colors.Text.Muted))
-			p.videoDetailText(c, segment.Title).MaxLines(1)
+			ui.Text(label).Style(s.FontSize(13), s.LetterSpacing(3), s.LineHeight(1.8), s.TextColor(paint(colors.Text.Muted)))
+			p.videoDetailText(segment.Title).Style(s.MaxLines(1))
 			if segment.DurationSeconds != nil {
-				ui.Text(c, catalogDuration(*segment.DurationSeconds)).FontSize(17).LineHeight(2.4).
-					TextColor(paint(colors.Text.Muted))
+				ui.Text(catalogDuration(*segment.DurationSeconds)).Style(s.FontSize(17), s.LineHeight(2.4), s.TextColor(paint(colors.Text.Muted)))
 			}
 		})
 	})
@@ -298,56 +316,74 @@ func (d *videoDetailState) episodeIndex() int {
 
 func (v *View) videoDetailSectionOffset(scroll *ui.ScrollState) float32 {
 	if tab := v.focus.item(videoDetailOverview.focusID()); tab != nil && tab.target.H != 0 {
-		return max(0, tab.target.Y+scroll.Y-videoDetailTabsTop)
+		return max(0, tab.target.Y+scroll.Y()-videoDetailTabsTop)
 	}
 	return 0
 }
 
-func (p *PageContext) videoDetailSegments(c *ui.Context, detail *videoDetailState) {
+func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 	text := p.Assets.Text.Detail
 	episodes := videoEpisodes(detail.item.VideoDetails)
 	if len(episodes) == 0 {
-		p.videoDetailText(c, text.NoSegments)
+		p.videoDetailText(text.NoSegments)
 		return
 	}
 	colors := p.Theme.Colors
 	current := detail.episodeIndex()
 	p.region(videoDetailSegmentsRegion, focusEdges{app.Up: {Focus: videoDetailEpisodes.focusID()}})
-	ui.Row(c).FillWidth().AlignItems(ui.Baseline).Margin(25, 0).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Margin(25, 0)).Children(func() {
 		heading := text.Collection
 		if detail.item.Ref.Kind == provider.Course {
 			heading = text.CourseUnit
 		}
-		ui.Text(c, heading).FontSize(24).TextColor(paint(colors.Text.Secondary))
-		ui.Spacer(c).Grow(1)
+		ui.Text(heading).Style(s.FontSize(24), s.TextColor(paint(colors.Text.Secondary)))
+		ui.Spacer().Style(s.Grow(1))
 		total := len(episodes)
 		playable := playableEpisodeCount(episodes)
 		if playable < total {
-			ui.Text(c, fmt.Sprintf("%d / %d", playable, total)).FontSize(17).TextColor(paint(colors.Text.Muted))
+			ui.Textf("%d / %d", playable, total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 		} else {
-			ui.Text(c, fmt.Sprintf("%d / %d", min(max(1, current+1), total), total)).FontSize(17).TextColor(paint(colors.Text.Muted))
+			ui.Textf("%d / %d", min(max(1, current+1), total), total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 		}
 	})
 	const columns = 4
 	width := (p.Width - 2*videoDetailInset - 48) / columns
-	if detail.segmentRows == nil {
-		detail.segmentRows = &ui.ListState{}
+	if detail.segmentScroll == nil {
+		detail.segmentScroll = ui.NewScrollState()
 	}
-	if id, ok := strings.CutPrefix(string(p.State.Focus), "video-detail/segment/"); ok && p.active && p.host.reveal {
-		if index, err := strconv.Atoi(id); err == nil && index >= 0 && index < len(episodes) {
-			detail.segmentRows.ScrollIntoView(index / columns)
-		}
+	rowCount := (len(episodes) + columns - 1) / columns
+	rowIndices := make([]int, rowCount)
+	for i := range rowIndices {
+		rowIndices[i] = i
 	}
-	rows := (len(episodes) + columns - 1) / columns
-	ui.List(c.Key("video-detail-segments"), detail.segmentRows, rows).FillWidth().MaxHeight(p.Height*0.55).
-		Padding(0, 0, focusBottomMargin, 0).Rows(func(row ui.ListRow) {
-		c := row.Context
-		first := row.Index * columns
-		ui.Row(c).FillWidth().Gap(16).Margin(0, 0, 16, 0).AlignItems(ui.Stretch).Children(func() {
+	list := ui.List(rowIndices, func(i int) int { return i }, func(rowIdx int, _ ui.ListRow) {
+		first := rowIdx * columns
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Margin(0, 0, 16, 0), s.Align(s.Stretch)).Children(func() {
 			for index := first; index < min(first+columns, len(episodes)); index++ {
-				p.videoEpisode(c, detail, episodes[index], index, current == index, width)
+				p.videoEpisode(detail, episodes[index], index, current == index, width)
 			}
 		})
+	}).Keep(func() []int {
+		if id, ok := strings.CutPrefix(string(p.host.focusSig.Get()), "video-detail/segment/"); ok {
+			if index, err := strconv.Atoi(id); err == nil && index >= 0 && index < len(episodes) {
+				return []int{index / columns}
+			}
+		}
+		return nil
+	}).Style(s.Width(s.Fill), s.MaxHeight(p.Height*0.55), s.Padding(0, 0, focusBottomMargin, 0))
+	list.Key("video-detail-segments").TrackScroll(detail.segmentScroll)
+
+	ui.Watch(func() app.FocusID {
+		return p.host.focusSig.Get()
+	}, func(focus, _ app.FocusID) {
+		if !p.active || !p.host.reveal {
+			return
+		}
+		if id, ok := strings.CutPrefix(string(focus), "video-detail/segment/"); ok {
+			if index, err := strconv.Atoi(id); err == nil && index >= 0 && index < len(episodes) {
+				list.ScrollTo(index/columns, 0)
+			}
+		}
 	})
 }
 
@@ -355,48 +391,81 @@ func videoSegmentFocus(index int) app.FocusID {
 	return app.FocusID(fmt.Sprintf("video-detail/segment/%d", index))
 }
 
-func (p *PageContext) videoEpisode(c *ui.Context, detail *videoDetailState, segment provider.VideoSegment, index int, selected bool, width float32) {
-	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Detail
+func (p *PageContext) videoEpisode(detail *videoDetailState, segment provider.VideoSegment, index int, selected bool, width float32) {
+	d, text := p.uiColors(), p.Assets.Text.Detail
 	id := videoSegmentFocus(index)
-	focused := p.State.Focus == id
 	unavailable := segment.Unavailable
 	locked := !unavailable && segment.Locked
-	background, foreground := d.subtleFill, paint(colors.Text.Secondary)
-	number, icon, subInk := paint(colors.Text.Muted), paint(colors.Text.Muted), paint(colors.Text.Muted)
 	glyph := "detail/play"
 	status := segment.Status
 	if unavailable {
 		selected = false
 		glyph = "lock"
-		background = withAlpha(colors.Surface.Raised, 0x55)
-		foreground = paint(colors.Text.Muted)
-		number = withAlpha(colors.Text.Muted, 0x99)
-		icon = withAlpha(colors.Text.Muted, 0x99)
-		subInk = withAlpha(colors.Text.Muted, 0x99)
 		if status == "" {
 			status = text.EpisodeUpcoming
 		}
 	} else if locked {
 		selected = false
 		glyph = "lock"
-		background = withAlpha(colors.Surface.Raised, 0x66)
-		foreground = paint(colors.Text.Muted)
-		number = withAlpha(colors.Text.Muted, 0xaa)
-		icon = withAlpha(colors.Text.Muted, 0xaa)
-		subInk = withAlpha(colors.Text.Muted, 0xaa)
 		if status == "" {
 			status = text.EpisodeLocked
 		}
 	} else if selected {
-		glyph, icon = "check", paint(colors.Accent.Soft)
+		glyph = "check"
 	}
-	if focused {
-		background, foreground = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-		number, icon, subInk = d.focusSubtext, d.focusSubtext, d.focusSubtext
+
+	resolveColors := func(focused bool) (bg, fg, num, ic, sub s.Color) {
+		th := p.currentTheme()
+		colors, dd := th.Colors, deriveColors(th)
+		bg, fg = dd.subtleFill, paint(colors.Text.Secondary)
+		num, ic, sub = paint(colors.Text.Muted), paint(colors.Text.Muted), paint(colors.Text.Muted)
+		if unavailable {
+			bg = withAlpha(colors.Surface.Raised, 0x55)
+			fg = paint(colors.Text.Muted)
+			num = withAlpha(colors.Text.Muted, 0x99)
+			ic = withAlpha(colors.Text.Muted, 0x99)
+			sub = withAlpha(colors.Text.Muted, 0x99)
+		} else if locked {
+			bg = withAlpha(colors.Surface.Raised, 0x66)
+			fg = paint(colors.Text.Muted)
+			num = withAlpha(colors.Text.Muted, 0xaa)
+			ic = withAlpha(colors.Text.Muted, 0xaa)
+			sub = withAlpha(colors.Text.Muted, 0xaa)
+		} else if selected {
+			ic = paint(colors.Accent.Soft)
+		}
+		if focused {
+			bg, fg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
+			num, ic, sub = dd.focusSubtext, dd.focusSubtext, dd.focusSubtext
+		}
+		return bg, fg, num, ic, sub
 	}
+
+	fgAnim := p.animateFocusColor(func() s.Color {
+		_, fg, _, _, _ := resolveColors(p.isFocused(id))
+		return fg
+	})
 	ordinal := fmt.Sprintf("%02d", index+1)
-	e := ui.Button(c.Key(string(id)), "").Label(ordinal+" "+segment.Title).
-		Width(width).MinHeight(82).Padding(18, 22).Center().Radius(13).Border(1, d.subtleBorder).AccessSelected(selected).
+	e := ui.Button("").Key(string(id)).Label(ordinal+" "+segment.Title).
+		Style(
+			s.Width(width), s.MinHeight(82), s.Padding(18, 22), s.Align(s.Center), s.Justify(s.Center),
+			s.Radius(13), s.BorderWidth(1), s.BorderColor(d.subtleBorder),
+			ui.Animate(&focusColorShadowTransition),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				focused := p.isFocused(id)
+				bg, fg, _, _, _ := resolveColors(focused)
+				attrs := []s.Attr{s.Background(bg), s.TextColor(fg)}
+				if th.Dark {
+					sc := s.Transparent
+					if focused {
+						sc = withAlpha(th.Colors.Overlay.Shadow, 0x55)
+					}
+					attrs = append(attrs, s.Shadow(s.BoxShadow{Y: 8, Blur: 36, Color: sc}))
+				}
+				return s.Of(attrs...)
+			}),
+		).AccessSelected(selected).
 		OnClick(func() {
 			if unavailable {
 				p.dispatch(func() {
@@ -440,20 +509,26 @@ func (p *PageContext) videoEpisode(c *ui.Context, detail *videoDetailState, segm
 				}
 			})
 		})
-	foreground = p.animateFocus(e, background, foreground)
-	p.addVideoFocusShadow(e, focused)
 	p.bind(e, id, videoDetailSegmentsRegion)
 	e.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(17).Children(func() {
-			ui.Text(c, ordinal).FontSize(25).FontWeight(450).Shrink(0).TextColor(number)
-			ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-				ui.Text(c, segment.Title).FillWidth().FontSize(21).FontWeight(400).MaxLines(1).
-					TextColor(foreground)
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(17)).Children(func() {
+			ui.Text(ordinal).Style(s.FontSize(25), s.FontWeight(450), s.NoShrink(true), s.TextColor(func() s.Color {
+				_, _, num, _, _ := resolveColors(p.isFocused(id))
+				return num
+			}))
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(4)).Children(func() {
+				ui.Text(segment.Title).Style(s.Width(s.Fill), s.FontSize(21), s.FontWeight(400), s.MaxLines(1), s.TextColor(fgAnim.Get))
 				if status != "" {
-					ui.Text(c, status).FillWidth().FontSize(14).MaxLines(1).TextColor(subInk)
+					ui.Text(status).Style(s.Width(s.Fill), s.FontSize(14), s.MaxLines(1), s.TextColor(func() s.Color {
+						_, _, _, _, sub := resolveColors(p.isFocused(id))
+						return sub
+					}))
 				}
 			})
-			ui.Icon(c, p.Assets.Icon(glyph)).Size(21, 21).Shrink(0).TextColor(icon)
+			ui.Icon(p.Assets.Icon(glyph)).Style(s.Width(21), s.Height(21), s.NoShrink(true), s.TextColor(func() s.Color {
+				_, _, _, ic, _ := resolveColors(p.isFocused(id))
+				return ic
+			}))
 		})
 	})
 }
@@ -475,16 +550,16 @@ func (p *PageContext) videoDetailRelatedArtwork(covers []string, items []provide
 	return covers
 }
 
-func (p *PageContext) videoDetailRecommendations(c *ui.Context, info *provider.VideoDetails) {
+func (p *PageContext) videoDetailRecommendations(info *provider.VideoDetails) {
 	text := p.Assets.Text.Detail
 	if info == nil || len(info.Related) == 0 {
-		p.videoDetailText(c, text.NoRelated)
+		p.videoDetailText(text.NoRelated)
 		return
 	}
 	p.region(videoDetailRelatedRegion, focusEdges{app.Up: {Focus: videoDetailRelated.focusID()}})
 	detail := &p.host.videoDetail
 	if detail.relatedScroll == nil {
-		detail.relatedScroll = &ui.ScrollState{}
+		detail.relatedScroll = ui.NewScrollState()
 	}
-	p.catalogStrip(c, videoDetailRelatedShelf, info.Related, detail.relatedScroll)
+	p.catalogStrip(videoDetailRelatedShelf, info.Related, detail.relatedScroll)
 }

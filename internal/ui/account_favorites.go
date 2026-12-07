@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -19,7 +20,7 @@ const (
 	favoriteStatus = "favorite-status"
 )
 
-func (p *PageContext) renderLibrary(c *ui.Context, query provider.AccountQuery) {
+func (p *PageContext) renderLibrary(query provider.AccountQuery) {
 	if p.active && p.State.Focus == "" {
 		p.State.Focus = app.ContentAction
 	}
@@ -125,41 +126,41 @@ func (p *PageContext) renderLibrary(c *ui.Context, query provider.AccountQuery) 
 	case managing:
 		headingHeight, metaTop = 282, 201
 	}
-	ui.Column(c.Key("library")).FillWidth().Padding(0, 0, 64, 0).Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.renderLibraryTabs(c, query.Section)
-		ui.Column(c.Key("library-body/" + string(query.Section) + "/" + query.Folder)).FillWidth().Children(func() {
+	ui.Column().Key("library").Style(s.Width(s.Fill), s.Padding(0, 0, 64, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.renderLibraryTabs(query.Section)
+		ui.Column().Key("library-body/" + string(query.Section) + "/" + query.Folder).Style(s.Width(s.Fill)).Children(func() {
 			if guest {
 				guestTitle, guestNote := p.libraryGuestText()
-				p.libraryEmpty(c, "library", guestTitle, guestNote,
+				p.libraryEmpty("library", guestTitle, guestNote,
 					p.signInActionLabel(), "user", emptyFocus, func() { p.State.Push(app.Route{Page: app.Account}) })
 				return
 			}
-			ui.Box(c.Key("library-heading")).FillWidth().Height(headingHeight).Children(func() {
-				ui.Row(c).Absolute().Top(actionTop).Right(83).Gap(16).Children(func() {
+			ui.Box().Key("library-heading").Style(s.Width(s.Fill), s.Height(headingHeight)).Children(func() {
+				ui.Row().Style(s.Position(s.Absolute), s.Top(actionTop), s.Right(83), s.Gap(16)).Children(func() {
 					if available {
-						p.libraryHeaderActions(c, query, rows, managing)
+						p.libraryHeaderActions(query, rows, managing)
 					}
 				})
-				p.libraryHeading(c, activity.Folder(), query.Folder != "", total)
+				p.libraryHeading(activity.Folder(), query.Folder != "", total)
 				switch {
 				case managing:
-					p.favoriteManagementBar(c, snapshot, metaTop)
+					p.favoriteManagementBar(snapshot, metaTop)
 				case !directory && len(rows) != 0:
-					p.libraryCollectionMeta(c, query, total, metaTop)
+					p.libraryCollectionMeta(query, total, metaTop)
 				}
 			})
 			if !available {
-				p.libraryEmpty(c, "library", text.Activity.LibraryUnavailable, "", text.Activity.DiscoverContent, "", emptyFocus, p.openLibraryHome)
+				p.libraryEmpty("library", text.Activity.LibraryUnavailable, "", text.Activity.DiscoverContent, "", emptyFocus, p.openLibraryHome)
 				return
 			}
 			if len(rows) == 0 && !directory {
 				switch snapshot.Phase {
 				case app.CatalogIdle, app.CatalogLoading:
-					p.libraryEmpty(c, "spinner", text.LoadingTitle, "", "", "", "", nil)
+					p.libraryEmpty("spinner", text.LoadingTitle, "", "", "", "", nil)
 				case app.CatalogFailed:
-					p.libraryEmpty(c, "", text.FailedTitle, p.requestError(snapshot.Error), text.Retry, "", emptyFocus, func() { activity.Retry(query) })
+					p.libraryEmpty("", text.FailedTitle, p.requestError(snapshot.Error), text.Retry, "", emptyFocus, func() { activity.Retry(query) })
 				case app.CatalogCanceled:
-					p.libraryEmpty(c, "", text.CanceledTitle, "", text.Retry, "", emptyFocus, func() { activity.Retry(query) })
+					p.libraryEmpty("", text.CanceledTitle, "", text.Retry, "", emptyFocus, func() { activity.Retry(query) })
 				default:
 					t := text.Activity
 					emptyTitle, emptyNote := p.libraryEmptyText(query.Section)
@@ -167,12 +168,12 @@ func (p *PageContext) renderLibrary(c *ui.Context, query provider.AccountQuery) 
 					if query.Section == provider.AccountTracking {
 						icon = "series"
 					}
-					p.libraryEmpty(c, icon, emptyTitle, emptyNote, t.DiscoverContent, "", emptyFocus, p.openLibraryHome)
+					p.libraryEmpty(icon, emptyTitle, emptyNote, t.DiscoverContent, "", emptyFocus, p.openLibraryHome)
 				}
 				return
 			}
-			p.libraryGrid(c, query, snapshot, 102+headingHeight, managing)
-			p.favoritePageStatus(c, query, snapshot)
+			p.libraryGrid(query, snapshot, 102+headingHeight, managing)
+			p.favoritePageStatus(query, snapshot)
 		})
 	})
 }
@@ -182,7 +183,7 @@ const libraryPlayAll app.FocusID = "library/play-all"
 
 func (p *PageContext) openLibraryHome() { p.State.Navigate(app.Route{Page: app.Home}) }
 
-func (p *PageContext) libraryEmpty(c *ui.Context, icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
+func (p *PageContext) libraryEmpty(icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	if icon == "" {
 		icon = "library"
@@ -194,135 +195,153 @@ func (p *PageContext) libraryEmpty(c *ui.Context, icon, title, note, action, act
 	if actionIcon != "" {
 		top = 105
 	}
-	ui.Column(c).FillWidth().Padding(top, 0, 40, 0).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(top, 0, 40, 0), s.Align(s.Center)).Children(func() {
 		if icon == "spinner" {
-			p.loadingSpinner(c, 52)
+			p.loadingSpinner(52)
 		} else {
-			ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
+			ui.Icon(p.Assets.Icon(icon)).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
 		}
-		ui.Text(c, title).Margin(32, 0, 18, 0).FontSize(36).FontWeight(450).LineHeight(1.39)
+		ui.Text(title).Style(s.Margin(32, 0, 18, 0), s.FontSize(36), s.FontWeight(450), s.LineHeight(1.39))
 		if note != "" {
-			ui.Text(c, note).Margin(0, 0, 34, 0).FontSize(21).LineHeight(1.38).TextColor(paint(colors.Text.Muted))
+			ui.Text(note).Style(s.Margin(0, 0, 34, 0), s.FontSize(21), s.LineHeight(1.38), s.TextColor(paint(colors.Text.Muted)))
 		}
 		if action != "" && run != nil {
-			p.styledButton(c, action, actionIcon, focus, favoriteStatus, run, style).AlignSelf(ui.Center)
+			p.styledButton(action, actionIcon, focus, favoriteStatus, run, style).Style(s.AlignSelf(s.Center))
 		}
 	})
 }
 
-func (p *PageContext) renderLibraryTabs(c *ui.Context, active provider.AccountSection) {
-	colors, d := p.Theme.Colors, p.uiColors()
+func (p *PageContext) renderLibraryTabs(active provider.AccountSection) {
+	colors := p.Theme.Colors
 	entry, _ := p.State.Current()
-	ui.Box(c.Key("favorite-tabs")).FillWidth().Height(102).Children(func() {
-		ui.Row(c).Absolute().Top(45).Left(78).Height(61).Gap(18).Children(func() {
+	ui.Box().Key("favorite-tabs").Style(s.Width(s.Fill), s.Height(102)).Children(func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Top(45), s.Left(78), s.Height(61), s.Gap(18)).Children(func() {
 			for _, section := range libraryTabs {
 				if !entry.Capabilities.Has(section.Capability()) {
 					continue
 				}
-				title := p.librarySectionLabel(section)
-				id := app.FocusID("library/tab/" + section)
-				selected := section == active
-				background, foreground, width := ui.Transparent, paint(colors.Text.Muted), float32(148)
-				borderW, borderColor := float32(0), ui.Transparent
-				if section == provider.AccountFavorites && utf8.RuneCountInString(title) <= 3 {
+				sec := section
+				title := p.librarySectionLabel(sec)
+				id := app.FocusID("library/tab/" + sec)
+				selected := sec == active
+				width := float32(148)
+				if sec == provider.AccountFavorites && utf8.RuneCountInString(title) <= 3 {
 					width = 123
 				}
-				if selected {
-					background, foreground = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-				}
-				focused := p.paintFocus() == id
-				if focused {
-					background, foreground = d.tabFocusFill, paint(colors.Text.Primary)
-					if !p.Theme.Dark {
-						borderW, borderColor = 1, d.focusBorder
-					}
-				}
-				button := ui.Button(c.Key(string(id)), "").Label(title).Role(ui.RoleTab).AccessSelected(selected).
-					Size(width, 61).Padding(0, 0).Center().Radius(30).Border(borderW, borderColor).
-					Background(background).TextColor(foreground).
+				button := ui.Button("").Key(string(id)).Label(title).Role(ui.RoleTab).AccessSelected(selected).
+					Style(
+						s.Width(width), s.Height(61), s.Padding(0, 0), s.Align(s.Center), s.Justify(s.Center), s.Radius(30),
+						ui.Animate(&focusColorTransition),
+						s.Dynamic(func() s.Attr {
+							th := p.currentTheme()
+							col, dd := th.Colors, deriveColors(th)
+							background, foreground := s.Transparent, paint(col.Text.Muted)
+							borderW, borderColor := float32(0), s.Transparent
+							if selected {
+								background, foreground = withAlpha(col.Text.Primary, 0x12), paint(col.Text.Primary)
+							}
+							if p.isFocused(id) {
+								background, foreground = dd.tabFocusFill, paint(col.Text.Primary)
+								if !th.Dark {
+									borderW, borderColor = 1, dd.focusBorder
+								}
+							}
+							return s.Of(s.BorderWidth(borderW), s.BorderColor(borderColor), s.Background(background), s.TextColor(foreground))
+						}),
+					).
 					OnClick(func() {
 						p.dispatch(func() {
-							if p.State.Navigate(libraryRoute(section)) {
+							if p.State.Navigate(libraryRoute(sec)) {
 								p.host.favorites.management = favoriteManagement{}
 								p.State.Focus = id
 							}
 						})
 					})
-				p.animateFocus(button, background, foreground)
 				p.bind(button, id, favoriteTabs)
 				button.Children(func() {
-					ui.Text(c, title).FontSize(24).LetterSpacing(1)
-					if selected || focused {
-						ui.Box(c).Absolute().Bottom(2).Left((width-15)/2).Size(15, 3).
-							Radius(2).Background(paint(colors.Accent.Primary))
-					}
+					ui.Text(title).Style(s.FontSize(24), s.LetterSpacing(1))
+					ui.Show(func() bool { return selected || p.isFocused(id) }, func() {
+						ui.Box().Style(s.Position(s.Absolute), s.Bottom(2), s.Left((width-15)/2), s.Radius(2), s.Background(paint(colors.Accent.Primary)), s.Width(15), s.Height(3))
+					})
 				})
 			}
 		})
 	})
 }
 
-func (p *PageContext) libraryHeading(c *ui.Context, folder provider.AccountRow, inFolder bool, total int) {
+func (p *PageContext) libraryHeading(folder provider.AccountRow, inFolder bool, total int) {
 	text, colors := p.Assets.Text.Activity, p.Theme.Colors
 	secondary := paint(colors.Text.Muted)
 	if !inFolder {
-		ui.Text(c, text.FavoritesTitle).Absolute().Top(39).Left(103).FontSize(51).FontWeight(550).LetterSpacing(1)
-		ui.Text(c, text.FavoritesNote).Absolute().Top(132).Left(103).FontSize(22).TextColor(secondary)
+		ui.Text(text.FavoritesTitle).Style(s.Position(s.Absolute), s.Top(39), s.Left(103), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1))
+		ui.Text(text.FavoritesNote).Style(s.Position(s.Absolute), s.Top(132), s.Left(103), s.FontSize(22), s.TextColor(secondary))
 		return
 	}
-	ui.Box(c).Absolute().Top(42).Left(103).Children(func() {
-		p.libraryTextLink(c, p.libraryFoldersBackLabel(), "back", "favorites/back", favoriteHeader, func() {
+	ui.Box().Style(s.Position(s.Absolute), s.Top(42), s.Left(103)).Children(func() {
+		p.libraryTextLink(p.libraryFoldersBackLabel(), "back", "favorites/back", favoriteHeader, func() {
 			p.State.Back()
 		})
 	})
-	ui.Text(c, folder.Title).Absolute().Top(88).Left(103).FontSize(51).FontWeight(550).LetterSpacing(1)
+	ui.Text(folder.Title).Style(s.Position(s.Absolute), s.Top(88), s.Left(103), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1))
 	count := fmt.Sprintf(text.FolderCount, total)
 	note := count
 	if visibility, _ := p.favoriteVisibility(folder); visibility != "" {
 		note += " \u00b7 " + visibility
 	}
-	ui.Text(c, note).Absolute().Top(180).Left(103).FontSize(22).TextColor(secondary)
+	ui.Text(note).Style(s.Position(s.Absolute), s.Top(180), s.Left(103), s.FontSize(22), s.TextColor(secondary))
 }
 
-func (p *PageContext) libraryCollectionMeta(c *ui.Context, query provider.AccountQuery, total int, top float32) {
+func (p *PageContext) libraryCollectionMeta(query provider.AccountQuery, total int, top float32) {
 	text, colors := p.Assets.Text.Activity, p.Theme.Colors
 	label := p.librarySectionLabel(query.Section)
 	if query.Folder != "" {
 		label = text.FolderContents
 		top += 8
 	}
-	ui.Row(c).Absolute().Top(top).Left(103).Right(83).Height(48).Gap(20).AlignItems(ui.Baseline).Children(func() {
-		ui.Text(c, label).FontSize(26).FontWeight(400)
-		ui.Text(c, fmt.Sprintf(text.FolderCount, total)).FontSize(18).TextColor(paint(colors.Text.Muted))
+	ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(103), s.Right(83), s.Height(48), s.Gap(20), s.Align(s.Baseline)).Children(func() {
+		ui.Text(label).Style(s.FontSize(26), s.FontWeight(400))
+		ui.Textf(text.FolderCount, total).Style(s.FontSize(18), s.TextColor(paint(colors.Text.Muted)))
 	})
 	rows := p.host.Activity.Snapshot(query).Page.Rows
 	if query.Section == provider.AccountWatchLater {
-		ui.Box(c).Absolute().Top(top + 2).Right(83).Children(func() {
-			p.libraryTextLink(c, text.PlayAll, "play", libraryPlayAll, libraryMeta, func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Top(top+2), s.Right(83)).Children(func() {
+			p.libraryTextLink(text.PlayAll, "play", libraryPlayAll, libraryMeta, func() {
 				p.playWatchLater(rows)
 			})
 		})
 	}
 }
 
-func (p *PageContext) libraryTextLink(c *ui.Context, label, icon string, id app.FocusID, region string, action func()) {
-	colors := p.Theme.Colors
-	focused := p.paintFocus() == id
-	bg, ink := ui.Transparent, paint(colors.Text.Secondary)
-	borderW, borderCol := float32(0), ui.Transparent
-	if focused {
-		bg, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-		borderW, borderCol = 2, paint(colors.Focus.Ring)
+func (p *PageContext) libraryTextLink(label, icon string, id app.FocusID, region string, action func()) {
+	inkFn := func() s.Color {
+		th := p.currentTheme()
+		if p.isFocused(id) {
+			return paint(th.Colors.Focus.Foreground)
+		}
+		return paint(th.Colors.Text.Secondary)
 	}
-	button := ui.Button(c.Key(string(id)), "").Label(label).Height(38).Padding(0, 14).Radius(19).
-		Border(borderW, borderCol).Background(bg).TextColor(ink).
-		OnClick(func() { p.dispatch(action) })
-	p.animateFocus(button, bg, ink)
+	button := ui.Button("").Key(string(id)).Label(label).Style(
+		s.Height(38), s.Padding(0, 14), s.Radius(19),
+		ui.Animate(&focusColorTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			if p.isFocused(id) {
+				return s.Of(
+					s.BorderWidth(2), s.BorderColor(paint(th.Colors.Focus.Ring)),
+					s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)),
+				)
+			}
+			return s.Of(
+				s.BorderWidth(0), s.BorderColor(s.Transparent),
+				s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Secondary)),
+			)
+		}),
+	).OnClick(func() { p.dispatch(action) })
 	p.bind(button, id, region)
 	button.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon(icon)).Size(20, 20).TextColor(ink)
-			ui.Text(c, label).FontSize(19).TextColor(ink)
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon(icon)).Style(s.Width(20), s.Height(20), s.TextColor(inkFn))
+			ui.Text(label).Style(s.FontSize(19), s.TextColor(inkFn))
 		})
 	})
 }
@@ -351,7 +370,7 @@ func libraryCardFocus(query provider.AccountQuery, item provider.AccountRow) app
 	return app.FocusID("account/" + string(query.Section) + "/" + item.ID)
 }
 
-func (p *PageContext) libraryGrid(c *ui.Context, query provider.AccountQuery, snapshot app.AccountSnapshot, top float32, managing bool) {
+func (p *PageContext) libraryGrid(query provider.AccountQuery, snapshot app.AccountSnapshot, top float32, managing bool) {
 	items := snapshot.Page.Rows
 	directory := query.Section == provider.AccountFavorites && query.Folder == ""
 	columns, gap, cover, stride := 4, float32(30), float32(208), float32(319)
@@ -360,39 +379,63 @@ func (p *PageContext) libraryGrid(c *ui.Context, query provider.AccountQuery, sn
 	}
 	rows := (len(items) + columns - 1) / columns
 	width := max(1, (p.Width-186-float32(columns-1)*gap)/float32(columns))
-	y := p.scroll().Y - top
-	if p.active && snapshot.Phase == app.CatalogReady && snapshot.Page.NextCursor != "" &&
-		(y+p.Height+stride >= float32(rows)*stride || managing && p.host.favorites.management.all) {
-		p.host.Activity.More(query)
+	scroll := p.scroll()
+
+	type libraryWindow struct {
+		first, end, focused int
+		needMore            bool
 	}
-	first := min(rows, max(0, int(y/stride)-1))
-	end := min(rows, max(first, int((y+p.Height)/stride)+2))
-	focused := -1
-	for index, item := range items {
-		if p.State.Focus == libraryCardFocus(query, item) {
-			focused = index / columns
-			break
+	windowMemo := ui.NewMemo(func() libraryWindow {
+		y := scroll.Y() - top
+		first := min(rows, max(0, int(y/stride)-1))
+		end := min(rows, max(first, int((y+p.Height)/stride)+2))
+		focused := -1
+		curFocus := p.host.focusSig.Get()
+		for index, item := range items {
+			if curFocus == libraryCardFocus(query, item) {
+				focused = index / columns
+				break
+			}
 		}
-	}
-	window := items[min(len(items), first*columns):min(len(items), end*columns)]
-	p.prepareAccountArtwork(window)
-	if p.active && query.Section == provider.AccountHistory {
-		p.host.Activity.PrepareHistoryViews(window)
-	}
-	ui.Box(c.Key("favorite-grid")).FillWidth().Height(float32(rows) * stride).Children(func() {
-		draw := func(row int) {
-			ui.Row(c.Key(row)).Absolute().Top(float32(row) * stride).Left(103).Right(83).Height(stride).Gap(gap).Children(func() {
-				for _, item := range items[row*columns : min((row+1)*columns, len(items))] {
-					p.libraryCard(c, query, items, item, directory, width, cover, managing)
-				}
-			})
+		needMore := p.active && snapshot.Phase == app.CatalogReady && snapshot.Page.NextCursor != "" &&
+			(y+p.Height+stride >= float32(rows)*stride || managing && p.host.favorites.management.all)
+		return libraryWindow{first: first, end: end, focused: focused, needMore: needMore}
+	})
+	ui.Watch(windowMemo.Get, func(w, _ libraryWindow) {
+		if w.needMore {
+			p.host.Activity.More(query)
 		}
-		for row := first; row < end; row++ {
-			draw(row)
+		window := items[min(len(items), w.first*columns):min(len(items), w.end*columns)]
+		p.prepareAccountArtwork(window)
+		if p.active && query.Section == provider.AccountHistory {
+			p.host.Activity.PrepareHistoryViews(window)
 		}
-		if focused >= 0 && (focused < first || focused >= end) {
-			draw(focused)
-		}
+	})
+
+	ui.Box().Key("favorite-grid").Style(s.Width(s.Fill), s.Height(float32(rows)*stride)).Children(func() {
+		ui.DynamicOn(func() [3]int {
+			w := windowMemo.Get()
+			extra := -1
+			if w.focused >= 0 && (w.focused < w.first || w.focused >= w.end) {
+				extra = w.focused
+			}
+			return [3]int{w.first, w.end, extra}
+		}, func(w [3]int) {
+			first, end, focused := w[0], w[1], w[2]
+			draw := func(row int) {
+				ui.Row().Key(row).Style(s.Position(s.Absolute), s.Top(float32(row)*stride), s.Left(103), s.Right(83), s.Height(stride), s.Gap(gap)).Children(func() {
+					for _, item := range items[row*columns : min((row+1)*columns, len(items))] {
+						p.libraryCard(query, items, item, directory, width, cover, managing)
+					}
+				})
+			}
+			for row := first; row < end; row++ {
+				draw(row)
+			}
+			if focused >= 0 && (focused < first || focused >= end) {
+				draw(focused)
+			}
+		})
 	})
 }
 
@@ -415,11 +458,7 @@ func (p *PageContext) prepareAccountArtwork(items []provider.AccountRow) {
 	p.pruneCatalogBitmaps()
 }
 
-func (p *PageContext) accountRowImage(location string) *ui.Bitmap {
-	return p.catalogCover(location)
-}
-
-func (p *PageContext) libraryCard(c *ui.Context, query provider.AccountQuery, allRows []provider.AccountRow, item provider.AccountRow, directory bool, width, cover float32, managing bool) {
+func (p *PageContext) libraryCard(query provider.AccountQuery, allRows []provider.AccountRow, item provider.AccountRow, directory bool, width, cover float32, managing bool) {
 	colors := p.Theme.Colors
 	var quality string
 	if query.Section == provider.AccountHistory && item.Ref != nil {
@@ -430,9 +469,7 @@ func (p *PageContext) libraryCard(c *ui.Context, query provider.AccountQuery, al
 		}
 	}
 	id := libraryCardFocus(query, item)
-	focus := p.paintFocus() == id
-	button := ui.Button(c.Key(string(id)), "").Label(item.Title).Width(width).Height(cover+107).Padding(0, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).Shrink(0)
+	button := ui.Button("").Key(string(id)).Label(item.Title).Style(s.Width(width), s.Height(cover+107), s.Padding(0, 0), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent), s.NoShrink(true))
 	selected := managing && p.host.favorites.management.selected(item.RemovalID)
 	if managing {
 		button.AccessSelected(selected).OnClick(func() {
@@ -492,42 +529,52 @@ func (p *PageContext) libraryCard(c *ui.Context, query provider.AccountQuery, al
 		if directory {
 			radius, title, margin, spacing, weight = 18, 28, 25, 0, 450
 		}
-		ui.Column(c).Fill().Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			d := p.uiColors()
-			poster := ui.Box(c).FillWidth().Height(cover).Radius(radius).Background(d.coverFill)
+			posterAttrs := []s.Attr{s.Width(s.Fill), s.Height(cover), s.Radius(radius), s.Background(d.coverFill)}
 			if directory {
-				poster.Gradient(paint(colors.Decoration.CardStart), paint(colors.Decoration.CardEnd), 130)
+				posterAttrs = append(posterAttrs, ui.GradientFill(ui.LinearGradient{From: paint(colors.Decoration.CardStart), To: paint(colors.Decoration.CardEnd), Angle: 130}))
+			} else {
+				posterAttrs = append(posterAttrs, s.Dynamic(func() s.Attr {
+					if p.isFocused(id) {
+						return s.Shadow(s.BoxShadow{Spread: 4, Color: paint(p.currentTheme().Colors.Focus.Ring)})
+					}
+					return s.Shadow(s.BoxShadow{})
+				}))
 			}
-			if focus && !directory {
-				poster.Shadow(0, 0, 0, 4, paint(colors.Focus.Ring))
-			}
+			poster := ui.Box().Style(posterAttrs...)
 			poster.Children(func() {
-				if focus && directory {
-					ui.Box(c).Absolute().Top(-7).Right(-7).Bottom(-7).Left(-7).
-						Radius(radius+7).Border(3, paint(colors.Focus.Ring))
+				if directory {
+					ui.Show(func() bool { return p.isFocused(id) }, func() {
+						ui.Box().Style(s.Position(s.Absolute), s.Top(-7), s.Right(-7), s.Bottom(-7), s.Left(-7), s.Radius(radius+7), s.BorderWidth(3), s.BorderColor(paint(colors.Focus.Ring)))
+					})
 				}
-				ui.Box(c).Fill().Radius(radius).Clip().Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Overflow(s.Clip)).Children(func() {
 					shade, fade := d.coverShade, float32(.55)
 					if directory {
 						fade = .8
 					}
-					if image := p.accountRowImage(item.CoverURL); image != nil {
-						coverImage := ui.Image(c, image).Fill().Fit(ui.Cover)
+					coverImg := p.coverImage(item.CoverURL)
+					ui.Show(func() bool { return coverImg() != nil }, func() {
+						imgAttrs := []s.Attr{s.Width(s.Fill), s.Height(s.Fill)}
 						if directory {
-							coverImage.Opacity(.8)
+							imgAttrs = append(imgAttrs, s.Opacity(.8))
 						}
-					} else if directory {
-						ui.Box(c).Fill().Center().Children(func() {
-							ui.Icon(c, p.Assets.Icon("folder")).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-						})
-					} else {
-						ui.Box(c).Fill().Center().Gradient(paint(colors.Decoration.CardStart), paint(colors.Decoration.CardEnd), 110).Children(func() {
-							ui.Icon(c, p.Assets.Icon("play")).Size(50, 50).TextColor(paint(colors.Text.Muted))
-						})
-					}
-					ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
-						Angle: 0, Stops: []ui.GradientStop{{Color: shade}, {Color: ui.Transparent, At: fade}},
+						ui.Image(coverImg).Fit(ui.Cover).Style(imgAttrs...)
+					}, func() {
+						if directory {
+							ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+								ui.Icon(p.Assets.Icon("folder")).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
+							})
+						} else {
+							ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), ui.GradientFill(ui.LinearGradient{From: paint(colors.Decoration.CardStart), To: paint(colors.Decoration.CardEnd), Angle: 110})).Children(func() {
+								ui.Icon(p.Assets.Icon("play")).Style(s.Width(50), s.Height(50), s.TextColor(paint(colors.Text.Muted)))
+							})
+						}
 					})
+					ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: shade}, {Color: s.Transparent, At: fade}},
+					}))
 					if query.Section == provider.AccountHistory {
 						var progress float32
 						if item.Finished {
@@ -536,73 +583,69 @@ func (p *PageContext) libraryCard(c *ui.Context, query provider.AccountQuery, al
 							progress = min(1, float32(*item.ProgressSeconds)/float32(*item.DurationSeconds))
 						}
 						if progress > 0 {
-							ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(3).Background(paint(colors.Playback.Track)).Children(func() {
-								ui.Box(c).Width(progress * width).Height(3).Background(paint(colors.Accent.Primary))
+							ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(3), s.Background(paint(colors.Playback.Track))).Children(func() {
+								ui.Box().Style(s.Width(progress*width), s.Height(3), s.Background(paint(colors.Accent.Primary)))
 							})
 						}
 					}
 				})
 				if directory {
-					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Radius(radius).
-						Border(1, paint(colors.Border.Subtle))
+					ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.Radius(radius), s.BorderWidth(1), s.BorderColor(paint(colors.Border.Subtle)))
 					if item.Count != nil {
-						ui.Text(c, strconv.Itoa(*item.Count)).Absolute().Right(22).Bottom(20).FontSize(26).
-							TextColor(paint(colors.Playback.Foreground))
+						ui.Text(strconv.Itoa(*item.Count)).Style(s.Position(s.Absolute), s.Right(22), s.Bottom(20), s.FontSize(26), s.TextColor(paint(colors.Playback.Foreground)))
 					}
 				}
 				if quality != "" {
-					ui.Text(c, quality).Absolute().Top(12).Left(12).Padding(4, 7).Radius(4).
-						Background(d.badgeFill).Border(1, d.badgeBorder).TextColor(paint(colors.Playback.Foreground)).
-						FontSize(11).LetterSpacing(1)
+					ui.Text(quality).Style(s.Position(s.Absolute), s.Top(12), s.Left(12), s.Padding(4, 7), s.Radius(4), s.Background(d.badgeFill), s.BorderWidth(1), s.BorderColor(d.badgeBorder), s.TextColor(paint(colors.Playback.Foreground)), s.FontSize(11), s.LetterSpacing(1))
 				}
 				if !directory && item.DurationSeconds != nil {
-					ui.Text(c, catalogDuration(*item.DurationSeconds)).Absolute().
-						Right(13).Bottom(14).FontSize(14).LetterSpacing(.7).TextColor(paint(colors.Playback.Foreground))
+					ui.Text(catalogDuration(*item.DurationSeconds)).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(14), s.FontSize(14), s.LetterSpacing(.7), s.TextColor(paint(colors.Playback.Foreground)))
 				}
 				if managing && item.RemovalID != "" {
-					p.favoriteSelectionMark(c, selected)
+					p.favoriteSelectionMark(selected)
 				}
 			})
 			titleBottom := float32(10)
 			if directory {
 				titleBottom = 17
 			}
-			ui.Text(c, item.Title).FillWidth().SingleLine().Margin(margin, 0, titleBottom, 0).
-				FontSize(title).FontWeight(weight).LetterSpacing(spacing)
-			p.favoriteCardMetadata(c, item, directory)
+			ui.Text(item.Title).Style(s.Width(s.Fill), s.SingleLine(true), s.Margin(margin, 0, titleBottom, 0), s.FontSize(title), s.FontWeight(s.Weight(
+				weight)), s.LetterSpacing(spacing))
+			p.favoriteCardMetadata(item, directory)
 		})
 	})
 }
 
-func (p *PageContext) favoriteCardMetadata(c *ui.Context, item provider.AccountRow, directory bool) {
+func (p *PageContext) favoriteCardMetadata(item provider.AccountRow, directory bool) {
 	colors := p.Theme.Colors
 	if directory {
 		if label, icon := p.favoriteVisibility(item); label != "" {
 			ink := paint(colors.Text.Muted)
-			ui.Row(c).Margin(0, 0, 0, 3).Gap(9).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon(icon)).Size(17, 17).TextColor(ink)
-				ui.Text(c, label).FontSize(17).TextColor(ink)
+			ui.Row().Style(s.Margin(0, 0, 0, 3), s.Gap(9), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon(icon)).Style(s.Width(17), s.Height(17), s.TextColor(ink))
+				ui.Text(label).Style(s.FontSize(17), s.TextColor(ink))
 			})
 		}
 		return
 	}
 	ink := paint(colors.Text.Secondary)
-	ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {
 		if item.CreatorAvatarURL != "" && item.Subtitle != "" {
-			ui.Box(c).Size(17, 17).Shrink(0).Radius(8.5).Clip().Background(withAlpha(p.Theme.Colors.Text.Secondary, 0x40)).Children(func() {
-				if image := p.accountRowImage(item.CreatorAvatarURL); image != nil {
-					ui.Image(c, image).Fill().Fit(ui.Cover)
-				}
+			ui.Box().Style(s.Width(17), s.Height(17), s.NoShrink(true), s.Radius(8.5), s.Overflow(s.Clip), s.Background(withAlpha(p.Theme.Colors.Text.Secondary, 0x40))).Children(func() {
+				avatarImg := p.coverImage(item.CreatorAvatarURL)
+				ui.Show(func() bool { return avatarImg() != nil }, func() {
+					ui.Image(avatarImg).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
 			})
 		}
 		if item.Subtitle != "" {
-			ui.Text(c, item.Subtitle).Shrink(1).SingleLine().FontSize(15).TextColor(ink)
+			ui.Text(item.Subtitle).Style(s.Shrink(1), s.SingleLine(true), s.FontSize(15), s.TextColor(ink))
 		}
 		if item.Views != nil {
 			if item.Subtitle != "" {
-				ui.Text(c, "\u00b7").FontSize(15).TextColor(ink)
+				ui.Text("\u00b7").Style(s.FontSize(15), s.TextColor(ink))
 			}
-			ui.Text(c, catalogViews(*item.Views, p.Assets.Text.Home)+p.Assets.Text.Home.Plays).FontSize(15).TextColor(ink)
+			ui.Text(catalogViews(*item.Views, p.Assets.Text.Home)+p.Assets.Text.Home.Plays).Style(s.FontSize(15), s.TextColor(ink))
 		}
 	})
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/player"
@@ -73,13 +74,13 @@ func (v *View) homePreviewShowing(layers []app.Location) bool {
 	return v.homePreviewPlayingFor(item.Ref)
 }
 
-func (p *PageContext) syncCatalogHeroPreview(c *ui.Context, snapshot app.CatalogSnapshot) {
+func (p *PageContext) syncCatalogHeroPreview(snapshot app.CatalogSnapshot, scrollY float32) {
+	c := ui.Current()
 	v := p.host
 	home := &v.home
 	hp := &home.heroPreview
 	entry, _ := p.State.Current()
-	scrollY := p.scroll().Y
-	if !p.active || p.State.Area != app.ContentArea || !v.hoverPreviewEnabled() || v.reduceMotionEnabled(c) ||
+	if !p.active || p.State.Area != app.ContentArea || !v.hoverPreviewEnabled() || v.reduceMotionEnabled() ||
 		home.tab != "" || len(home.featured) == 0 || scrollY >= homeHeroPreviewMaxScroll ||
 		snapshot.Phase != app.CatalogReady || v.Playback == nil || v.Playback.Active() ||
 		!entry.Capabilities.Has(provider.ResolvePlayback) || !catalogPreviewEligibleFocus(p.State.Focus) {
@@ -127,15 +128,22 @@ func (p *PageContext) syncCatalogHeroPreview(c *ui.Context, snapshot app.Catalog
 				log.Printf("hero-preview: ready ref=%s", item.Ref.ID)
 			}
 		}
+		delay := 120 * time.Millisecond
 		if ps.HasFrame {
-			c.After(250 * time.Millisecond)
-		} else {
-			c.After(120 * time.Millisecond)
+			delay = 250 * time.Millisecond
 		}
+		cancel := c.After(delay, func() {
+			v.syncPlaybackSignals()
+			bumpSignal(v.homeFeatureSig)
+		})
+		ui.OnCleanup(cancel)
 		return
 	}
 	if remaining := hp.due.Sub(c.Now()); remaining > 0 {
-		c.After(remaining)
+		cancel := c.After(remaining, func() {
+			bumpSignal(v.homeFeatureSig)
+		})
+		ui.OnCleanup(cancel)
 		return
 	}
 	railW := v.railSpan
@@ -155,7 +163,11 @@ func (p *PageContext) syncCatalogHeroPreview(c *ui.Context, snapshot app.Catalog
 		H:     float64(heroH),
 		Cover: true,
 	})
-	c.After(120 * time.Millisecond)
+	cancel := c.After(120*time.Millisecond, func() {
+		v.syncPlaybackSignals()
+		bumpSignal(v.homeFeatureSig)
+	})
+	ui.OnCleanup(cancel)
 }
 
 type catalogFeatureInfo struct {
@@ -177,11 +189,12 @@ func (info *catalogFeatureInfo) reset() {
 	info.loaded = nil
 }
 
-func (p *PageContext) syncCatalogFeatureInfo(c *ui.Context, snapshot app.CatalogSnapshot) {
+func (p *PageContext) syncCatalogFeatureInfo(snapshot app.CatalogSnapshot, scrollY float32) {
+	c := ui.Current()
 	home := &p.host.home
 	info := &home.featureInfo
 	entry, _ := p.State.Current()
-	if !p.active || !p.host.hoverPreviewEnabled() || home.tab != "" || len(home.featured) == 0 || p.scroll().Y >= homeHeroHeight ||
+	if !p.active || !p.host.hoverPreviewEnabled() || home.tab != "" || len(home.featured) == 0 || scrollY >= homeHeroHeight ||
 		snapshot.Phase != app.CatalogReady || !entry.Capabilities.Has(provider.GetCatalogItem) {
 		info.stop()
 		return
@@ -196,7 +209,10 @@ func (p *PageContext) syncCatalogFeatureInfo(c *ui.Context, snapshot app.Catalog
 		return
 	}
 	if remaining := info.due.Sub(c.Now()); remaining > 0 {
-		c.After(remaining)
+		cancel := c.After(remaining, func() {
+			bumpSignal(p.host.homeFeatureSig)
+		})
+		ui.OnCleanup(cancel)
 		return
 	}
 	info.cancel = p.host.Catalog.ReadItem(item.Ref, func(loaded provider.MediaItem, _ error) {
@@ -204,110 +220,179 @@ func (p *PageContext) syncCatalogFeatureInfo(c *ui.Context, snapshot app.Catalog
 			info.loaded = make(map[provider.MediaRef]provider.MediaItem)
 		}
 		info.loaded[item.Ref], info.cancel = loaded, nil
+		bumpSignal(p.host.homeFeatureSig)
 	})
 }
 
-func (p *PageContext) catalogBackdrop(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) catalogBackdrop() {
+	v := p.host
+	home := &v.home
 	colors := p.Theme.Colors
 	canvas := paint(colors.Surface.Canvas)
-	image := p.catalogBitmap(catalogImageKey{location: item.BackdropURL, backdrop: true})
-	if image == nil {
-		image = p.catalogCover(item.CoverURL)
-	}
-	ui.Box(c.Key("home-backdrop")).Absolute().Left(0).Right(0).Top(0).Height(homeArtHeight).Clip().Children(func() {
-		transition, exit := p.catalogSlide(c)
-		artOpacity := float32(1)
-		if p.host.homePreviewPlayingFor(item.Ref) {
-			artOpacity = 0
-		}
-		track := ui.Box(c.Key("home-art-track")).Fill().ChildExit(exit)
+	scroll := p.scroll()
+
+	visible := ui.NewMemo(func() bool {
+		v.homeFeatureSig.Get()
+		return home.tab == "" && len(home.featured) != 0 && scroll.Y() < homeArtHeight
+	})
+
+	ui.Show(visible, func() {
 		fadeAnim := ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-		if p.host.reduceMotionEnabled(c) {
-			fadeAnim = ui.Animation{}
+		artOpacity := func() float32 {
+			v.homeFeatureSig.Get()
+			v.pbPreviewSig.Get()
+			if len(home.featured) > 0 && home.selected >= 0 && home.selected < len(home.featured) &&
+				v.homePreviewPlayingFor(home.featured[home.selected].Ref) {
+				return 0
+			}
+			return 1
 		}
-		fade := track.AnimateTo("preview-fade", artOpacity, fadeAnim)
-		track.Opacity(fade).Children(func() {
-			ui.Box(c.Key(item.Ref)).Absolute().Left(0).Top(0).Fill().Transition(transition).Children(func() {
-				if image != nil {
-					ui.Image(c, image).Fill().Fit(ui.Cover).ObjectPosition(0.6, 0.46).
-						Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Enter: &ui.Motion{Opacity: 0}})
-				}
+		fade := ui.NewAnimated(ui.Untrack(artOpacity), fadeAnim)
+		ui.Watch(artOpacity, func(target, _ float32) {
+			if v.reduceMotionEnabled() {
+				fade.Jump(target)
+			} else {
+				fade.Animate(target, fadeAnim)
+			}
+		})
+
+		ui.Box().Key("home-backdrop").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(homeArtHeight), s.Overflow(s.Clip)).Children(func() {
+			_, exit := p.catalogSlide()
+			track := ui.Box().Key("home-art-track").Style(s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(fade))
+			if len(exit) > 0 {
+				track.ChildExit(exit...)
+			}
+			track.Children(func() {
+				ui.DynamicOn(func() provider.MediaRef {
+					v.homeFeatureSig.Get()
+					if len(home.featured) == 0 || home.selected < 0 || home.selected >= len(home.featured) {
+						return provider.MediaRef{}
+					}
+					return home.featured[home.selected].Ref
+				}, func(ref provider.MediaRef) {
+					if ref.ID == "" || len(home.featured) == 0 || home.selected < 0 || home.selected >= len(home.featured) {
+						return
+					}
+					item := home.featured[home.selected]
+					transition, _ := p.catalogSlide()
+					backdropImg := ui.NewMemo(func() ui.ImageSource {
+						v.catalogSig.Get()
+						if img := p.catalogBitmap(catalogImageKey{location: item.BackdropURL, backdrop: true}); img != nil {
+							return img
+						}
+						if img := p.catalogCover(item.CoverURL); img != nil {
+							return img
+						}
+						return nil
+					})
+					ui.Box().Key(item.Ref).Style(
+						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+						transition.attr(v.reduceMotionEnabled()),
+					).Children(func() {
+						ui.Show(func() bool { return backdropImg.Get() != nil }, func() {
+							ui.Image(backdropImg).Fit(ui.Cover).ObjectPosition(0.6, 0.46).Style(
+								s.Width(s.Fill), s.Height(s.Fill),
+								ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond}, Opacity: true}),
+								s.Enter(s.Opacity(0)),
+							)
+						})
+					})
+				})
 			})
-		})
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-			Angle: 90, Stops: []ui.GradientStop{
-				{Color: canvas, At: 0},
-				{Color: withAlpha(colors.Surface.Canvas, 0xed), At: 0.08},
-				{Color: withAlpha(colors.Surface.Canvas, 0x77), At: 0.43},
-				{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.71},
-			},
-		})
-		ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-			Angle: 180, Stops: []ui.GradientStop{
-				{Color: withAlpha(colors.Surface.Canvas, 0x66), At: 0},
-				{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.22},
-				{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.55},
-				{Color: withAlpha(colors.Surface.Canvas, 0xe8), At: 0.93},
-				{Color: canvas, At: 1},
-			},
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+				Angle: 90, Stops: []ui.GradientStop{
+					{Color: canvas, At: 0},
+					{Color: withAlpha(colors.Surface.Canvas, 0xed), At: 0.08},
+					{Color: withAlpha(colors.Surface.Canvas, 0x77), At: 0.43},
+					{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.71},
+				},
+			}))
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+				Angle: 180, Stops: []ui.GradientStop{
+					{Color: withAlpha(colors.Surface.Canvas, 0x66), At: 0},
+					{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.22},
+					{Color: withAlpha(colors.Surface.Canvas, 0), At: 0.55},
+					{Color: withAlpha(colors.Surface.Canvas, 0xe8), At: 0.93},
+					{Color: canvas, At: 1},
+				},
+			}))
 		})
 	})
 }
 
-func (p *PageContext) catalogSlide(c *ui.Context) (ui.ElementTransition, ui.Motion) {
-	if p.host.reduceMotionEnabled(c) {
-		return ui.ElementTransition{}, ui.Motion{}
+func (p *PageContext) catalogSlide() (pageTransition, []s.Attr) {
+	if p.host.reduceMotionEnabled() {
+		return pageTransition{}, nil
 	}
 	distance := p.Width
 	if p.host.home.featureStep < 0 {
 		distance = -distance
 	}
-	exit := ui.Motion{X: -distance, Opacity: 1}
-	return ui.ElementTransition{
-		Duration: 360 * time.Millisecond, Ease: ui.EaseInOut, Position: true,
-		Enter: &ui.Motion{X: distance, Opacity: 1}, Exit: &exit,
+	exit := []s.Attr{s.X(-distance)}
+	return pageTransition{
+		transition: ui.Transition{
+			Animation: ui.Animation{Duration: 360 * time.Millisecond, Ease: ui.EaseInOut},
+			Pose:      true,
+			Position:  true,
+		},
+		enter: []s.Attr{s.X(distance)},
+		exit:  exit,
 	}, exit
 }
 
-func (p *PageContext) catalogHero(c *ui.Context, current app.CatalogSnapshot) {
-	home, colors := &p.host.home, p.Theme.Colors
-	ui.Box(c.Key("catalog-hero")).FillWidth().Height(homeHeroHeight).Children(func() {
-		if len(home.featured) == 0 {
-			entry, _ := p.State.Current()
-			if current.Phase == app.CatalogFailed && current.Error == provider.NeedsSignIn && entry.Capabilities.Has(provider.SignIn) {
-				p.catalogGuestHero(c, entry)
+type heroRenderKey struct {
+	ver      uint64
+	scrolled bool
+}
+
+func (p *PageContext) catalogHero(current app.CatalogSnapshot) {
+	v := p.host
+	home, colors := &v.home, p.Theme.Colors
+	scroll := p.scroll()
+
+	ui.Box().Key("catalog-hero").Style(s.Width(s.Fill), s.Height(homeHeroHeight)).Children(func() {
+		ui.DynamicOn(func() heroRenderKey {
+			return heroRenderKey{
+				ver:      v.homeFeatureSig.Get(),
+				scrolled: scroll.Y() >= homeHeaderHeight+homeHeroHeight+homeShelfHeight,
+			}
+		}, func(k heroRenderKey) {
+			if len(home.featured) == 0 {
+				entry, _ := p.State.Current()
+				if current.Phase == app.CatalogFailed && current.Error == provider.NeedsSignIn && entry.Capabilities.Has(provider.SignIn) {
+					p.catalogGuestHero(entry)
+					return
+				}
+				ui.Box().Style(s.Position(s.Absolute), s.Top(76), s.Left(103)).Children(func() {
+					p.catalogStatus(current)
+				})
+				p.catalogHeroActions(nil)
 				return
 			}
-			ui.Box(c).Absolute().Top(76).Left(103).Children(func() {
-				p.catalogStatus(c, current)
-			})
-			p.catalogHeroActions(c, nil)
-			return
-		}
-		if p.scroll().Y >= homeHeaderHeight+homeHeroHeight+homeShelfHeight {
-			return
-		}
-		item := home.featured[home.selected]
-		if info := home.featureInfo.loaded[item.Ref]; info.Title != "" {
-			if item.Category == "" {
-				item.Category = info.Category
+			if k.scrolled {
+				return
 			}
-			if item.Quality == "" {
-				item.Quality = info.Quality
+			item := home.featured[home.selected]
+			if info := home.featureInfo.loaded[item.Ref]; info.Title != "" {
+				if item.Category == "" {
+					item.Category = info.Category
+				}
+				if item.Quality == "" {
+					item.Quality = info.Quality
+				}
+				if item.Subtitle == "" {
+					item.Subtitle = info.Subtitle
+				}
 			}
-			if item.Subtitle == "" {
-				item.Subtitle = info.Subtitle
-			}
-		}
-		p.catalogHeroCopy(c, item, home.selected)
-		p.catalogHeroActions(c, &item)
-		ui.Text(c, p.Assets.Text.Home.HeroCaption).Absolute().Right(83).Bottom(76).
-			FontSize(13).LetterSpacing(3).TextColor(withAlpha(colors.Text.Secondary, 0xb3))
-		p.catalogPager(c)
+			p.catalogHeroCopy(item, home.selected)
+			p.catalogHeroActions(&item)
+			ui.Text(p.Assets.Text.Home.HeroCaption).Style(s.Position(s.Absolute), s.Right(83), s.Bottom(76), s.FontSize(13), s.LetterSpacing(3), s.TextColor(withAlpha(colors.Text.Secondary, 0xb3)))
+			p.catalogPager()
+		})
 	})
 }
 
-func (p *PageContext) catalogGuestHero(c *ui.Context, entry app.Entry) {
+func (p *PageContext) catalogGuestHero(entry app.Entry) {
 	colors := p.Theme.Colors
 	title := entry.Auth.GuestTitle
 	if title == "" {
@@ -320,59 +405,63 @@ func (p *PageContext) catalogGuestHero(c *ui.Context, entry app.Entry) {
 	if desc == "" {
 		desc = p.Assets.Text.Activity.SignInNeeded
 	}
-	ui.Column(c.Key("catalog-guest-hero")).Absolute().Top(112).Left(103).Width(min(760, p.Width-186)).Gap(22).Children(func() {
-		ui.Row(c).Height(19).Gap(15).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
-			ui.Text(c, "SIGN IN").FontSize(16).FontWeight(500).LetterSpacing(5).TextColor(paint(colors.Text.Secondary))
+	ui.Column().Key("catalog-guest-hero").Style(s.Position(s.Absolute), s.Top(112), s.Left(103), s.Width(min(760, p.Width-186)), s.Gap(22)).Children(func() {
+		ui.Row().Style(s.Height(19), s.Gap(15), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(24), s.Height(1), s.Background(paint(colors.Accent.Soft)))
+			ui.Text("SIGN IN").Style(s.FontSize(16), s.FontWeight(500), s.LetterSpacing(5), s.TextColor(paint(colors.Text.Secondary)))
 		})
-		ui.Text(c, title).FontSize(60).FontWeight(650).LineHeight(1.2).MaxLines(2)
-		ui.Text(c, desc).FontSize(22).LineHeight(1.7).MaxLines(3).TextColor(paint(colors.Text.Secondary))
+		ui.Text(title).Style(s.FontSize(60), s.FontWeight(650), s.LineHeight(1.2), s.MaxLines(2))
+		ui.Text(desc).Style(s.FontSize(22), s.LineHeight(1.7), s.MaxLines(3), s.TextColor(paint(colors.Text.Secondary)))
 	})
-	ui.Row(c).Absolute().Left(103).Top(498).Gap(16).AlignItems(ui.Center).Children(func() {
-		style := p.playButtonAppearance()
-		style.padding = 28
-		p.styledButton(c, p.signInActionLabel(), "user", homePlayAction, homeHero, func() {
+	ui.Row().Style(s.Position(s.Absolute), s.Left(103), s.Top(498), s.Gap(16), s.Align(s.Center)).Children(func() {
+		appearance := p.playButtonAppearance()
+		appearance.padding = 28
+		p.styledButton(p.signInActionLabel(), "user", homePlayAction, homeHero, func() {
 			p.host.openSignIn()
-		}, style).Center()
+		}, appearance).Style(s.Align(s.Center), s.Justify(s.Center))
 	})
 }
 
-func (p *PageContext) catalogHeroCopy(c *ui.Context, item provider.MediaItem, selected int) {
+func (p *PageContext) catalogHeroCopy(item provider.MediaItem, selected int) {
+	c := ui.Current()
 	colors := p.Theme.Colors
-	transition, exit := p.catalogSlide(c)
-	ui.Box(c.Key("hero-copy-track")).Absolute().Left(0).Top(0).Right(0).Height(498).Clip().ChildExit(exit).Children(func() {
-		ui.Box(c.Key(item.Ref)).Absolute().Left(0).Top(0).Fill().Transition(transition).Children(func() {
-			ui.Row(c).Absolute().Top(76).Left(103).Height(19).Gap(15).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
-				ui.Text(c, catalogEyebrow(c.Now(), selected, p.Assets.Text.Home)).FontSize(16).FontWeight(500).
-					LetterSpacing(5).TextColor(paint(colors.Text.Secondary))
+	transition, exit := p.catalogSlide()
+	track := ui.Box().Key("hero-copy-track").Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Height(498), s.Overflow(s.Clip))
+	if len(exit) > 0 {
+		track.ChildExit(exit...)
+	}
+	track.Children(func() {
+		ui.Box().Key(item.Ref).Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+			transition.attr(p.host.reduceMotionEnabled()),
+		).Children(func() {
+			ui.Row().Style(s.Position(s.Absolute), s.Top(76), s.Left(103), s.Height(19), s.Gap(15), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(24), s.Height(1), s.Background(paint(colors.Accent.Soft)))
+				ui.Text(catalogEyebrow(c.Now(), selected, p.Assets.Text.Home)).Style(s.FontSize(16), s.FontWeight(500), s.LetterSpacing(5), s.TextColor(paint(colors.Text.Secondary)))
 			})
-			p.catalogHeadline(c, item.Title)
-			ui.Box(c).Absolute().Top(346).Left(103).Height(27).Children(func() {
-				p.catalogHeroMetadata(c, item)
+			p.catalogHeadline(item.Title)
+			ui.Box().Style(s.Position(s.Absolute), s.Top(346), s.Left(103), s.Height(27)).Children(func() {
+				p.catalogHeroMetadata(item)
 			})
 			if item.Subtitle != "" {
-				ui.Text(c, item.Subtitle).Absolute().Top(389).Left(103).Width(min(690, p.Width-186)).
-					FontSize(21).LineHeight(1.8).MaxLines(2).TextColor(paint(colors.Text.Secondary))
+				ui.Text(item.Subtitle).Style(s.Position(s.Absolute), s.Top(389), s.Left(103), s.Width(min(690, p.Width-186)), s.FontSize(21), s.LineHeight(1.8), s.MaxLines(2), s.TextColor(paint(colors.Text.Secondary)))
 			}
 		})
 	})
 }
 
-func (p *PageContext) catalogHeadline(c *ui.Context, title string) {
+func (p *PageContext) catalogHeadline(title string) {
 	width := min(767, p.Width-186)
 	if strings.Contains(title, "\n") {
 		for index, line := range strings.SplitN(title, "\n", 3) {
 			if index == 2 {
 				break
 			}
-			ui.Text(c, line).Absolute().Top(112 + 101*float32(index)).Left(103).Width(width).
-				FontSize(86).FontWeight(650).LetterSpacing(4).LineHeight(1.17).MaxLines(1)
+			ui.Text(line).Style(s.Position(s.Absolute), s.Top(112+101*float32(index)), s.Left(103), s.Width(width), s.FontSize(86), s.FontWeight(650), s.LetterSpacing(4), s.LineHeight(1.17), s.MaxLines(1))
 		}
 		return
 	}
-	ui.Text(c, title).Absolute().Top(108).Left(103).Width(width).
-		FontSize(84).FontWeight(650).LetterSpacing(4).LineHeight(1.17).MaxLines(2)
+	ui.Text(title).Style(s.Position(s.Absolute), s.Top(108), s.Left(103), s.Width(width), s.FontSize(84), s.FontWeight(650), s.LetterSpacing(4), s.LineHeight(1.17), s.MaxLines(2))
 }
 
 func catalogEyebrow(now time.Time, index int, labels homeLabels) string {
@@ -390,31 +479,30 @@ func catalogEyebrow(now time.Time, index int, labels homeLabels) string {
 	return fmt.Sprintf("%s / %02d", label, index+1)
 }
 
-func (p *PageContext) catalogHeroMetadata(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) catalogHeroMetadata(item provider.MediaItem) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	secondary := d.secondaryText
-	ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 		if item.Quality != "" {
-			ui.Text(c, item.Quality).Padding(3, 7).Radius(4).FontSize(13).
-				LetterSpacing(1).FontWeight(600).Border(1, paint(colors.Border.Strong)).TextColor(secondary)
+			ui.Text(item.Quality).Style(s.Padding(3, 7), s.Radius(4), s.FontSize(13), s.LetterSpacing(1), s.FontWeight(600), s.BorderWidth(1), s.BorderColor(paint(colors.Border.Strong)), s.TextColor(secondary))
 		}
 		if item.Category != "" {
-			ui.Text(c, item.Category).FontSize(19).TextColor(secondary)
+			ui.Text(item.Category).Style(s.FontSize(19), s.TextColor(secondary))
 		}
 		if item.DurationSeconds != nil {
 			if item.Category != "" {
-				ui.Box(c).Size(3, 3).Radius(2).Background(secondary)
+				ui.Box().Style(s.Width(3), s.Height(3), s.Radius(2), s.Background(secondary))
 			}
-			ui.Text(c, catalogDuration(*item.DurationSeconds)).FontSize(19).TextColor(secondary)
+			ui.Text(catalogDuration(*item.DurationSeconds)).Style(s.FontSize(19), s.TextColor(secondary))
 		}
 	})
 }
 
-func (p *PageContext) catalogHeroActions(c *ui.Context, item *provider.MediaItem) {
-	text, colors, d := p.Assets.Text.Home, p.Theme.Colors, p.uiColors()
+func (p *PageContext) catalogHeroActions(item *provider.MediaItem) {
+	text, d := p.Assets.Text.Home, p.uiColors()
 	entry, _ := p.State.Current()
-	ui.Row(c).Absolute().Left(103).Top(498).Gap(16).AlignItems(ui.Center).Children(func() {
-		p.styledButton(c, text.Play, "play-filled", homePlayAction, homeHero, func() {
+	ui.Row().Style(s.Position(s.Absolute), s.Left(103), s.Top(498), s.Gap(16), s.Align(s.Center)).Children(func() {
+		p.styledButton(text.Play, "play-filled", homePlayAction, homeHero, func() {
 			if item != nil && p.canPlay(item.Ref) {
 				if queue, idx := p.playbackQueueFromList(*item, p.host.home.featured, p.host.home.selected); len(queue) > 1 {
 					p.openPlayback(queue, idx, true, nil)
@@ -424,32 +512,36 @@ func (p *PageContext) catalogHeroActions(c *ui.Context, item *provider.MediaItem
 				return
 			}
 			p.openCatalogAction("play", text.Play, nil)
-		}, p.playButtonAppearance()).Width(179).Center()
+		}, p.playButtonAppearance()).Style(s.Width(179), s.Align(s.Center), s.Justify(s.Center))
 		if item != nil && p.canOpenVideoDetail(item.Ref) {
-			p.styledButton(c, text.Details, "info", homeDetailAction, homeHero, func() {
+			p.styledButton(text.Details, "info", homeDetailAction, homeHero, func() {
 				p.openMediaFromList(*item, p.host.home.featured, p.host.home.selected)
 			}, buttonAppearance{
 				height: 62, padding: 0, radius: 12, fontSize: 22, iconSize: 28, iconGap: 13, fontWeight: 550,
 				background: d.secondaryFill, foreground: d.secondaryText,
 				border: d.secondaryBorder,
-			}).Width(185).Center()
+			}).Style(s.Width(185), s.Align(s.Center), s.Justify(s.Center))
 		}
 		if item != nil && p.canEditWatchLater(entry) {
-			focused := p.State.Focus == homeLaterAction
-			background, ink, borderColor := d.secondaryFill, paint(colors.Text.Primary), d.secondaryBorder
-			if focused {
-				background, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-				if !p.Theme.Dark && d.focusBorder.A != 0 {
-					borderColor = d.focusBorder
-				}
-			}
 			featured := *item
-			button := ui.Button(c.Key(string(homeLaterAction)), "").Label(text.Later).Size(62, 62).Radius(12).
-				Border(1, borderColor).Background(background).TextColor(ink).Center().
-				OnClick(func() { p.dispatch(func() { p.addCatalogWatchLater(featured) }) })
-			p.animateFocus(button, background, ink)
+			button := ui.Button("").Key(string(homeLaterAction)).Label(text.Later).Style(
+				s.Width(62), s.Height(62), s.Radius(12), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
+				ui.Animate(&focusColorTransition),
+				s.Dynamic(func() s.Attr {
+					th := p.currentTheme()
+					colors, dd := th.Colors, deriveColors(th)
+					bg, ink, borderColor := dd.secondaryFill, paint(colors.Text.Primary), dd.secondaryBorder
+					if p.isFocused(homeLaterAction) {
+						bg, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
+						if !th.Dark && dd.focusBorder.A != 0 {
+							borderColor = dd.focusBorder
+						}
+					}
+					return s.Of(s.BorderColor(borderColor), s.Background(bg), s.TextColor(ink))
+				}),
+			).OnClick(func() { p.dispatch(func() { p.addCatalogWatchLater(featured) }) })
 			p.bind(button, homeLaterAction, homeHero)
-			button.Children(func() { ui.Icon(c, p.Assets.Icon("plus")).Size(28, 28) })
+			button.Children(func() { ui.Icon(p.Assets.Icon("plus")).Style(s.Width(28), s.Height(28)) })
 		}
 	})
 }
@@ -464,29 +556,31 @@ func (p *PageContext) addCatalogWatchLater(item provider.MediaItem) {
 		Ref: item.Ref, Interaction: provider.VideoWatchLater, Enabled: true,
 	}, func(_ provider.VideoEditResult, err error) {
 		if err != nil {
-			v.notice = p.videoOperationError(err, p.Assets.Text.Detail.UpdateFailed)
+			v.setNotice(p.videoOperationError(err, p.Assets.Text.Detail.UpdateFailed))
+			v.Notify()
 			return
 		}
-		v.notice = p.Assets.Text.Detail.LaterAdded
+		v.setNotice(p.Assets.Text.Detail.LaterAdded)
 		if v.Activity != nil {
 			v.Activity.Refresh(provider.AccountQuery{Section: provider.AccountWatchLater})
 		}
+		v.Notify()
 	})
 }
 
-func (p *PageContext) catalogPager(c *ui.Context) {
+func (p *PageContext) catalogPager() {
 	home, text, colors := &p.host.home, p.Assets.Text.Home, p.Theme.Colors
-	ui.Row(c.Key("hero-pager")).Absolute().Right(83).Bottom(19).Gap(12).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("%02d / %02d", home.selected+1, len(home.featured))).Margin(0, 20, 0, 0).
-			FontSize(13).LetterSpacing(3).TextColor(paint(colors.Text.Secondary))
-		for idx := range home.featured {
+	ui.Row().Key("hero-pager").Style(s.Position(s.Absolute), s.Right(83), s.Bottom(19), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Textf("%02d / %02d", home.selected+1, len(home.featured)).Style(s.Margin(0, 20, 0, 0), s.FontSize(13), s.LetterSpacing(3), s.TextColor(paint(colors.Text.Secondary)))
+		for i := range home.featured {
+			idx := i
 			id := homeFeatureID(idx)
 			length, fill := float32(34), withAlpha(colors.Text.Muted, 0x66)
 			if idx == home.selected {
 				length, fill = 65, paint(colors.Focus.Background)
 			}
-			button := ui.Button(c.Key(string(id)), "").Label(fmt.Sprintf(text.Feature, idx+1)).
-				Size(length, 24).Padding(0, 0).Radius(4).Border(0, ui.Transparent).Background(ui.Transparent).
+			button := ui.Button("").Key(string(id)).Label(fmt.Sprintf(text.Feature, idx+1)).
+				Style(s.Width(length), s.Height(24), s.Padding(0, 0), s.Radius(4), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent)).
 				OnClick(func() {
 					p.dispatch(func() {
 						home.featureStep = 1
@@ -498,10 +592,10 @@ func (p *PageContext) catalogPager(c *ui.Context) {
 				})
 			p.bind(button, id, homePager)
 			button.Children(func() {
-				ui.Box(c).Absolute().Left(0).Right(0).Top(10.5).Height(3).Radius(2).Background(fill)
-				if p.State.Focus == id {
-					ui.Box(c).Absolute().Left(0).Top(0).Fill().Radius(4).Border(1, paint(colors.Focus.Ring))
-				}
+				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(10.5), s.Height(3), s.Radius(2), s.Background(fill))
+				ui.Show(func() bool { return p.isFocused(id) }, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(4), s.BorderWidth(1), s.BorderColor(paint(p.currentTheme().Colors.Focus.Ring)))
+				})
 			})
 		}
 	})

@@ -179,15 +179,21 @@ func TestCreatorNavigationRoundTripFollowSyncAndTabs(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { callbacks <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { callbacks <- fn }, notify)
 	defer catalog.Close()
 
 	store := newMemoryCreds()
 	_ = store.Save(entry.SourceID, entry.ID, []byte(`{"selected":"42","accounts":[{"account":{"id":"42","name":"Viewer"},"data":{"csrf":"ok"}}]}`))
-	auth := app.NewAuth(store, func(fn func()) { callbacks <- fn }, func() {}, func() {}, func() {})
+	auth := app.NewAuth(store, func(fn func()) { callbacks <- fn }, notify, notify, notify)
 	defer auth.Close()
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Auth: auth, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Auth: auth, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.SyncEntry()
 	for len(callbacks) > 0 || !auth.Accounts().Ready {
 		(<-callbacks)()
@@ -199,7 +205,7 @@ func TestCreatorNavigationRoundTripFollowSyncAndTabs(t *testing.T) {
 
 	// 1. Open VideoDetail(A), focus creator button, press Enter to open Creator(946974).
 	view.dispatch(func() {
-		p := view.context(view.State.Location, true, 1920, 1080)
+		p := view.context(view.State.Location, nil, true, 1920, 1080)
 		p.openVideoDetail(session.items["BVVideoA"])
 	})
 	(<-callbacks)()
@@ -370,12 +376,18 @@ func TestCreatorCapabilityHidingAndSearchEntry(t *testing.T) {
 
 	catalogCallbacks := make(chan func(), 32)
 	searchCallbacks := make(chan func(), 32)
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { catalogCallbacks <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { catalogCallbacks <- fn }, notify)
 	defer catalog.Close()
-	search := app.NewCatalogSearch(nil, func(fn func()) { searchCallbacks <- fn }, func() {})
+	search := app.NewCatalogSearch(nil, func(fn func()) { searchCallbacks <- fn }, notify)
 	defer search.Close()
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	(<-catalogCallbacks)()
@@ -479,23 +491,28 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 			}
 		}
 	}
-	cinemaCatalog := app.NewCatalog(func(string) provider.Session { return cinemaSession }, func(fn func()) { cinemaCB <- fn }, func() {})
+	var cinemaView *View
+	cinemaCatalog := app.NewCatalog(func(string) provider.Session { return cinemaSession }, func(fn func()) { cinemaCB <- fn }, func() {
+		if cinemaView != nil {
+			cinemaView.Notify()
+		}
+	})
 	defer cinemaCatalog.Close()
 
-	cinemaView := newTestView(t, Options{State: cinemaState, Catalog: cinemaCatalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	cinemaView = newTestView(t, Options{State: cinemaState, Catalog: cinemaCatalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	cinemaView.SyncEntry()
 	drainCinema()
 	cinemaTester := ui.NewTester(cinemaView.Render, 1920, 1080)
 	cinemaTester.Frame()
 
 	cinemaView.dispatch(func() {
-		p := cinemaView.context(cinemaView.State.Location, true, 1920, 1080)
+		p := cinemaView.context(cinemaView.State.Location, nil, true, 1920, 1080)
 		p.openVideoDetail(cinemaSession.items["m1"])
 	})
 	(<-cinemaCB)()
 	drainCinema()
 	cinemaTester.Frame()
-	cinemaTester.Advance(2 * videoDetailTransition.Duration)
+	cinemaTester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 	cinemaTester.Frame()
 
 	if cinemaView.focus.item(videoDetailFollow) != nil {
@@ -541,7 +558,7 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 	(<-cinemaCB)()
 	drainCinema()
 	cinemaTester.Frame()
-	cinemaTester.Advance(2 * videoDetailTransition.Duration)
+	cinemaTester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 	cinemaTester.Frame()
 	if cinemaState.Page != app.Creator || cinemaView.creator == nil || cinemaView.creator.profile.Creator.Name != "Actor Three" {
 		t.Fatalf("expected Actor Three creator page, got page=%s creator=%+v", cinemaState.Page, cinemaView.creator)
@@ -601,14 +618,20 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 			}
 		}
 	}
-	collabCatalog := app.NewCatalog(func(string) provider.Session { return collabSession }, func(fn func()) { collabCB <- fn }, func() {})
+	var collabView *View
+	notifyCollab := func() {
+		if collabView != nil {
+			collabView.Notify()
+		}
+	}
+	collabCatalog := app.NewCatalog(func(string) provider.Session { return collabSession }, func(fn func()) { collabCB <- fn }, notifyCollab)
 	defer collabCatalog.Close()
 	creds := newMemoryCreds()
 	_ = creds.Save(collabEntry.SourceID, collabEntry.ID, []byte(`{"selected":"42","accounts":[{"account":{"id":"42","name":"Viewer"},"data":{"csrf":"ok"}}]}`))
-	collabAuth := app.NewAuth(creds, func(fn func()) { collabCB <- fn }, func() {}, func() {}, func() {})
+	collabAuth := app.NewAuth(creds, func(fn func()) { collabCB <- fn }, notifyCollab, notifyCollab, notifyCollab)
 	defer collabAuth.Close()
 
-	collabView := newTestView(t, Options{State: collabState, Catalog: collabCatalog, Auth: collabAuth, Pages: pages, Assets: assets, Theme: theme.Default()})
+	collabView = newTestView(t, Options{State: collabState, Catalog: collabCatalog, Auth: collabAuth, Pages: pages, Assets: assets, Theme: theme.Default()})
 	collabView.SyncEntry()
 	for len(collabCB) > 0 || !collabAuth.Accounts().Ready {
 		(<-collabCB)()
@@ -618,13 +641,13 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 	collabTester.Frame()
 
 	collabView.dispatch(func() {
-		p := collabView.context(collabView.State.Location, true, 1920, 1080)
+		p := collabView.context(collabView.State.Location, nil, true, 1920, 1080)
 		p.openVideoDetail(collabSession.items["v-collab"])
 	})
 	(<-collabCB)()
 	drainCollab()
 	collabTester.Frame()
-	collabTester.Advance(2 * videoDetailTransition.Duration)
+	collabTester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 	collabTester.Frame()
 
 	if !collabTester.HasText("Primary Author") || !collabTester.HasText("Guest CoAuthor") {
@@ -659,7 +682,7 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 	(<-collabCB)()
 	drainCollab()
 	collabTester.Frame()
-	collabTester.Advance(2 * videoDetailTransition.Duration)
+	collabTester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 	collabTester.Frame()
 	if collabState.Page != app.Creator || collabView.creator.profile.Creator.ID != "u2" {
 		t.Fatalf("expected co-author Creator(u2) page, got page=%s creator=%+v", collabState.Page, collabView.creator)
@@ -669,7 +692,7 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 	(<-collabCB)()
 	drainCollab()
 	collabTester.Frame()
-	collabTester.Advance(2 * videoDetailTransition.Duration)
+	collabTester.Advance(2 * videoDetailTransition.transition.Animation.Duration)
 	collabTester.Frame()
 	if !collabView.videoDetail.item.Creators[1].Following || collabView.videoDetail.item.Creators[0].Following {
 		t.Fatalf("expected Creators[1].Following=true and Creators[0].Following=false, got %+v", collabView.videoDetail.item.Creators)
@@ -685,6 +708,7 @@ func TestVideoDetailMultiCreatorsAvatarHoverAndHiddenNames(t *testing.T) {
 		{ID: "cast-1", Name: "Cast 1", HideName: true},
 		{ID: "cast-2", Name: "Cast 2", HideName: true},
 	}
+	collabView.Notify()
 	collabView.dispatch(func() { collabView.moveFocus(videoDetailCreatorFocus(1), app.Right, false) })
 	collabTester.Frame()
 	if collabView.focus.item(videoDetailFollow) == nil {

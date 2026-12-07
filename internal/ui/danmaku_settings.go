@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -94,6 +95,7 @@ func (v *View) hasDanmakuSettingsCapability() bool {
 
 func (v *View) showSettingsFeedback(message string) {
 	v.settingsFeedback = videoDetailFeedback{text: message}
+	v.Notify()
 }
 
 func (v *View) backFromDanmakuSettings() bool {
@@ -181,58 +183,67 @@ func (p *PageContext) danmakuSizeLabel(size app.DanmakuFontSize) string {
 
 type danmakuSettingsPage struct{}
 
-func (danmakuSettingsPage) Render(c *ui.Context, p *PageContext) {
+func (danmakuSettingsPage) Render(p *PageContext) {
 	v := p.host
-	if !v.hasDanmakuSettingsCapability() {
-		settingsEmptyPage{}.Render(c, p)
-		return
-	}
-	if v.DanmakuRules != nil {
-		v.DanmakuRules.EnsureSynced()
-	}
-	if v.danmakuUI.rulesOpen {
-		p.renderDanmakuRules(c)
-		return
-	}
-	p.renderDanmakuPreferences(c)
+	ui.Watch(v.entrySig.Get, func(_, _ string) {
+		if v.DanmakuRules != nil && v.hasDanmakuSettingsCapability() {
+			v.DanmakuRules.EnsureSynced()
+		}
+	})
+	ui.Dynamic(func() {
+		v.danmakuSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		if !v.hasDanmakuSettingsCapability() {
+			settingsEmptyPage{}.Render(p)
+			return
+		}
+		if v.danmakuUI.rulesOpen {
+			p.renderDanmakuRules()
+			return
+		}
+		p.renderDanmakuPreferences()
+	})
 }
 
-func (p *PageContext) renderDanmakuPreferences(c *ui.Context) {
+func (p *PageContext) renderDanmakuPreferences() {
 	v := p.host
 	l := p.Assets.Text.Danmaku
 	display := v.danmakuDisplay()
 	p.region("content", nil)
 
-	p.settingsSectionHeader(c, l.Title, l.Intro)
+	p.settingsSectionHeader(l.Title, l.Intro)
 
-	p.settingsToggleRow(c, danmakuPrefShow, "comment", l.DefaultShow, "", display.Show, func() {
+	p.settingsToggleRow(danmakuPrefShow, "comment", l.DefaultShow, "", display.Show, func() {
 		if v.DanmakuRules != nil {
 			if err := v.DanmakuRules.UpdateDisplay(func(cfg *app.DanmakuDisplay) { cfg.Show = !cfg.Show }); err != nil {
-				v.notice = p.Assets.Text.SaveFailed
+				v.setNotice(p.Assets.Text.SaveFailed)
 			}
 		}
 	})
-	p.settingsValueRow(c, danmakuPrefDensity, "comment", l.Density, "", fmt.Sprintf("%d%%", display.Density), func() {
+	p.settingsValueRow(danmakuPrefDensity, "comment", l.Density, "", fmt.Sprintf("%d%%", display.Density), func() {
 		v.danmakuUI.pickerKind = danmakuSettingDensity
 		p.State.Push(app.Route{Page: app.DanmakuSettingPicker, Section: "danmaku"})
 		p.State.Focus, v.reveal = v.danmakuPickerInitialFocus(), true
 	})
-	p.settingsValueRow(c, danmakuPrefArea, "following", l.Area, "", p.danmakuAreaLabel(display.Area), func() {
+	p.settingsValueRow(danmakuPrefArea, "following", l.Area, "", p.danmakuAreaLabel(display.Area), func() {
 		v.danmakuUI.pickerKind = danmakuSettingArea
 		p.State.Push(app.Route{Page: app.DanmakuSettingPicker, Section: "danmaku"})
 		p.State.Focus, v.reveal = v.danmakuPickerInitialFocus(), true
 	})
-	p.settingsValueRow(c, danmakuPrefOpacity, "comment", l.Opacity, "", fmt.Sprintf("%d%%", display.Opacity), func() {
+	p.settingsValueRow(danmakuPrefOpacity, "comment", l.Opacity, "", fmt.Sprintf("%d%%", display.Opacity), func() {
 		v.danmakuUI.pickerKind = danmakuSettingOpacity
 		p.State.Push(app.Route{Page: app.DanmakuSettingPicker, Section: "danmaku"})
 		p.State.Focus, v.reveal = v.danmakuPickerInitialFocus(), true
 	})
-	p.settingsValueRow(c, danmakuPrefSize, "captions", l.FontSize, "", p.danmakuSizeLabel(display.FontSize), func() {
+	p.settingsValueRow(danmakuPrefSize, "captions", l.FontSize, "", p.danmakuSizeLabel(display.FontSize), func() {
 		v.danmakuUI.pickerKind = danmakuSettingSize
 		p.State.Push(app.Route{Page: app.DanmakuSettingPicker, Section: "danmaku"})
 		p.State.Focus, v.reveal = v.danmakuPickerInitialFocus(), true
 	})
-	p.settingsValueRow(c, danmakuPrefBlocklist, "lock", l.Blocklist, l.BlocklistNote, "", func() {
+	p.settingsValueRow(danmakuPrefBlocklist, "lock", l.Blocklist, l.BlocklistNote, "", func() {
 		v.danmakuUI.rulesOpen = true
 		if v.danmakuUI.filter == "" {
 			v.danmakuUI.filter = danmakuFilterAll
@@ -244,7 +255,7 @@ func (p *PageContext) renderDanmakuPreferences(c *ui.Context) {
 	})
 }
 
-func (p *PageContext) renderDanmakuRules(c *ui.Context) {
+func (p *PageContext) renderDanmakuRules() {
 	v := p.host
 	l, colors, d := p.Assets.Text.Danmaku, p.Theme.Colors, p.uiColors()
 	snap := app.DanmakuRulesSnapshot{}
@@ -300,45 +311,51 @@ func (p *PageContext) renderDanmakuRules(c *ui.Context) {
 	p.region("rules-list", listEdges)
 
 	// Top row: Back to danmaku settings + sync status indicator
-	ui.Row(c.Key("danmaku-rules-top")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(0, 0, 25, 0).Children(func() {
-		backFocused := p.paintFocus() == danmakuRulesBack
-		backInk := paint(colors.Text.Secondary)
-		if backFocused {
-			backInk = paint(colors.Text.Primary)
-		}
-		backBtn := ui.Button(c.Key(string(danmakuRulesBack)), "").Label(l.RulesBack).Height(40).
-			Padding(0, 4).Radius(8).Background(ui.Transparent).Border(0, ui.Transparent).TextColor(backInk).
-			OnClick(func() {
-				p.dispatch(func() {
-					v.danmakuUI.rulesOpen = false
-					p.State.Focus, v.reveal = danmakuPrefBlocklist, true
-				})
+	ui.Row().Key("danmaku-rules-top").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Margin(0, 0, 25, 0)).Children(func() {
+		backBtn := ui.Button("").Key(string(danmakuRulesBack)).Label(l.RulesBack).Style(
+			s.Height(40), s.Padding(0, 4), s.Radius(8), s.Background(s.Transparent), s.BorderWidth(0), s.BorderColor(s.Transparent),
+			ui.Animate(&focusColorTransition),
+			s.TextColor(func() s.Color {
+				th := p.currentTheme()
+				if p.isFocused(danmakuRulesBack) {
+					return paint(th.Colors.Text.Primary)
+				}
+				return paint(th.Colors.Text.Secondary)
+			}),
+		).OnClick(func() {
+			p.dispatch(func() {
+				v.danmakuUI.rulesOpen = false
+				p.State.Focus, v.reveal = danmakuPrefBlocklist, true
 			})
-		p.animateFocus(backBtn, ui.Transparent, backInk)
+		})
 		p.bind(backBtn, danmakuRulesBack, "rules-top")
 		backBtn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon("back")).Size(20, 20)
-				ui.Text(c, l.RulesBack).FontSize(19)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("back")).Style(s.Width(20), s.Height(20))
+				ui.Text(l.RulesBack).Style(s.FontSize(19))
 			})
 		})
 
 		switch {
 		case !snap.CloudAvailable:
-			ui.Text(c, l.RulesLocalOnly).FontSize(16).TextColor(paint(colors.Text.Muted))
+			ui.Text(l.RulesLocalOnly).Style(s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
 		case !snap.SignedIn:
-			ui.Text(c, l.RulesGuest).FontSize(16).TextColor(paint(colors.Text.Muted))
+			ui.Text(l.RulesGuest).Style(s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
 		case snap.SyncState == app.DanmakuRulesSyncing:
-			ui.Text(c, l.RulesSyncing).FontSize(16).TextColor(paint(colors.Accent.Soft))
+			ui.Text(l.RulesSyncing).Style(s.FontSize(16), s.TextColor(paint(colors.Accent.Soft)))
 		case snap.SyncState == app.DanmakuRulesFailed:
-			retryInk := paint(colors.Status.Warning.Foreground)
-			retryBg := ui.Transparent
-			if p.paintFocus() == danmakuRulesSyncRetry {
-				retryBg = paint(colors.Focus.Background)
-				retryInk = paint(colors.Focus.Foreground)
-			}
-			retryBtn := ui.Button(c.Key(string(danmakuRulesSyncRetry)), "").Label(l.RulesSyncFailed).
-				Height(36).Padding(0, 14).Radius(10).Background(retryBg).Border(0, ui.Transparent).TextColor(retryInk).
+			retryBtn := ui.Button("").Key(string(danmakuRulesSyncRetry)).Label(l.RulesSyncFailed).
+				Style(
+					s.Height(36), s.Padding(0, 14), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent),
+					ui.Animate(&focusColorTransition),
+					s.Dynamic(func() s.Attr {
+						th := p.currentTheme()
+						if p.isFocused(danmakuRulesSyncRetry) {
+							return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+						}
+						return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Status.Warning.Foreground)))
+					}),
+				).
 				OnClick(func() {
 					p.dispatch(func() {
 						if v.DanmakuRules != nil {
@@ -346,23 +363,22 @@ func (p *PageContext) renderDanmakuRules(c *ui.Context) {
 						}
 					})
 				})
-			p.animateFocus(retryBtn, retryBg, retryInk)
 			p.bind(retryBtn, danmakuRulesSyncRetry, "rules-top")
 			retryBtn.Children(func() {
-				ui.Text(c, l.RulesSyncFailed).FontSize(16)
+				ui.Text(l.RulesSyncFailed).Style(s.FontSize(16))
 			})
 		default:
-			ui.Text(c, l.RulesSynced).FontSize(16).TextColor(paint(colors.Text.Muted))
+			ui.Text(l.RulesSynced).Style(s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
 		}
 	})
 
 	// Section heading + "+ 添加规则"
-	ui.Row(c.Key("danmaku-rules-heading")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(25).Children(func() {
-		ui.Column(c).Grow(1).Children(func() {
-			ui.Text(c, l.RulesTitle).FontSize(32).FontWeight(550).LineHeight(1.3)
-			ui.Text(c, l.RulesNote).FontSize(19).LineHeight(1.7).Margin(12, 0, 20, 0).TextColor(paint(colors.Text.Muted))
+	ui.Row().Key("danmaku-rules-heading").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(25)).Children(func() {
+		ui.Column().Style(s.Grow(1)).Children(func() {
+			ui.Text(l.RulesTitle).Style(s.FontSize(32), s.FontWeight(550), s.LineHeight(1.3))
+			ui.Text(l.RulesNote).Style(s.FontSize(19), s.LineHeight(1.7), s.Margin(12, 0, 20, 0), s.TextColor(paint(colors.Text.Muted)))
 		})
-		p.styledButton(c, l.AddRule, "plus", danmakuRulesAdd, "content", func() {
+		p.styledButton(l.AddRule, "plus", danmakuRulesAdd, "content", func() {
 			defaultKind := provider.DanmakuRuleKeyword
 			if v.danmakuUI.filter == danmakuFilterUser {
 				defaultKind = provider.DanmakuRuleUser
@@ -377,7 +393,7 @@ func (p *PageContext) renderDanmakuRules(c *ui.Context) {
 	})
 
 	// Filter tabs: 全部 / 关键词 / 用户
-	ui.Row(c.Key("danmaku-rule-tabs")).Gap(16).Margin(15, 0, 25, 0).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("danmaku-rule-tabs").Style(s.Gap(16), s.Margin(15, 0, 25, 0), s.Align(s.Center)).Children(func() {
 		for _, tab := range []struct {
 			filter danmakuRuleFilter
 			id     app.FocusID
@@ -387,54 +403,59 @@ func (p *PageContext) renderDanmakuRules(c *ui.Context) {
 			{danmakuFilterKeyword, danmakuFilterKeywordID, l.FilterKeyword},
 			{danmakuFilterUser, danmakuFilterUserID, l.FilterUser},
 		} {
-			selected := v.danmakuUI.filter == tab.filter
-			focused := p.paintFocus() == tab.id
-			bg, ink := ui.Transparent, paint(colors.Text.Muted)
-			if selected {
-				bg, ink = d.subtleFill, paint(colors.Text.Primary)
-			}
-			if focused {
-				bg, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-			}
+			tabID := tab.id
 			filterVal := tab.filter
-			btn := ui.Button(c.Key(string(tab.id)), "").Label(tab.label).Height(48).Padding(0, 14).Radius(10).
-				Background(bg).Border(0, ui.Transparent).TextColor(ink).
-				AccessSelected(selected).OnClick(func() {
+			selected := v.danmakuUI.filter == tab.filter
+			btn := ui.Button("").Key(string(tabID)).Label(tab.label).Style(
+				s.Height(48), s.Padding(0, 14), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent),
+				ui.Animate(&focusColorTransition),
+				s.Dynamic(func() s.Attr {
+					th := p.currentTheme()
+					col, dd := th.Colors, deriveColors(th)
+					bg, ink := s.Transparent, paint(col.Text.Muted)
+					if selected {
+						bg, ink = dd.subtleFill, paint(col.Text.Primary)
+					}
+					if p.isFocused(tabID) {
+						bg, ink = paint(col.Focus.Background), paint(col.Focus.Foreground)
+					}
+					return s.Of(s.Background(bg), s.TextColor(ink))
+				}),
+			).AccessSelected(selected).OnClick(func() {
 				p.dispatch(func() { v.danmakuUI.filter = filterVal })
 			})
-			p.animateFocus(btn, bg, ink)
-			p.bind(btn, tab.id, "rules-tabs")
+			p.bind(btn, tabID, "rules-tabs")
 			btn.Children(func() {
-				ui.Column(c).FillHeight().AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-					ui.Text(c, tab.label).FontSize(21).FontWeight(500)
-					if selected && !focused {
-						ui.Box(c).Size(18, 3).Radius(1.5).Background(paint(colors.Accent.Primary))
-					} else {
-						ui.Box(c).Size(18, 3).Background(ui.Transparent)
-					}
+				ui.Column().Style(s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+					ui.Text(tab.label).Style(s.FontSize(21), s.FontWeight(500))
+					ui.Show(func() bool { return selected && !p.isFocused(tabID) }, func() {
+						ui.Box().Style(s.Width(18), s.Height(3), s.Radius(1.5), s.Background(paint(colors.Accent.Primary)))
+					}, func() {
+						ui.Box().Style(s.Width(18), s.Height(3), s.Background(s.Transparent))
+					})
 				})
 			})
 		}
 	})
 
 	// Rule list
-	ui.Box(c).FillWidth().Height(1).Background(d.subtleBorder)
+	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(d.subtleBorder))
 	if len(visible) == 0 {
-		ui.Column(c.Key("danmaku-rules-empty")).FillWidth().Padding(60, 20).AlignItems(ui.Center).Gap(14).Children(func() {
-			ui.Icon(c, p.Assets.Icon("lock")).Size(44, 44).TextColor(paint(colors.Accent.Soft))
-			ui.Text(c, l.EmptyRules).FontSize(25).FontWeight(450).TextColor(paint(colors.Text.Primary))
-			ui.Text(c, l.EmptyRulesNote).FontSize(18).TextColor(paint(colors.Text.Muted))
+		ui.Column().Key("danmaku-rules-empty").Style(s.Width(s.Fill), s.Padding(60, 20), s.Align(s.Center), s.Gap(14)).Children(func() {
+			ui.Icon(p.Assets.Icon("lock")).Style(s.Width(44), s.Height(44), s.TextColor(paint(colors.Accent.Soft)))
+			ui.Text(l.EmptyRules).Style(s.FontSize(25), s.FontWeight(450), s.TextColor(paint(colors.Text.Primary)))
+			ui.Text(l.EmptyRulesNote).Style(s.FontSize(18), s.TextColor(paint(colors.Text.Muted)))
 		})
 		return
 	}
 	for _, rule := range visible {
-		p.renderDanmakuRuleItem(c, rule, snap.Busy)
+		p.renderDanmakuRuleItem(rule, snap.Busy)
 	}
 }
 
-func (p *PageContext) renderDanmakuRuleItem(c *ui.Context, rule provider.DanmakuRule, busy bool) {
+func (p *PageContext) renderDanmakuRuleItem(rule provider.DanmakuRule, busy bool) {
 	v := p.host
-	l, colors, d := p.Assets.Text.Danmaku, p.Theme.Colors, p.uiColors()
+	l, d := p.Assets.Text.Danmaku, p.uiColors()
 	toggleID := danmakuRuleToggleID(rule.ID)
 	removeID := danmakuRuleRemoveID(rule.ID)
 
@@ -443,20 +464,21 @@ func (p *PageContext) renderDanmakuRuleItem(c *ui.Context, rule provider.Danmaku
 		kindLabel = l.FilterUser
 	}
 
-	ui.Box(c.Key("rule-row-" + rule.ID)).FillWidth().MinHeight(93).Children(func() {
-		ui.Row(c).FillWidth().MinHeight(93).Gap(14).AlignItems(ui.Center).Children(func() {
-			toggleFocused := p.paintFocus() == toggleID
-			fill, ink := ui.Transparent, paint(colors.Text.Primary)
-			tagInk := paint(colors.Text.Muted)
-			tagBorder := d.secondaryBorder
-			if toggleFocused {
-				fill, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-				tagInk = d.focusSubtext
-				tagBorder = withAlpha(colors.Focus.Foreground, 0x38)
-			}
+	ui.Box().Key("rule-row-"+rule.ID).Style(s.Width(s.Fill), s.MinHeight(93)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.MinHeight(93), s.Gap(14), s.Align(s.Center)).Children(func() {
 			ruleID := rule.ID
-			toggleBtn := ui.Button(c.Key(string(toggleID)), "").Label(kindLabel + " " + rule.Pattern).
-				Grow(1).MinHeight(80).Radius(8).Padding(16, 18).Border(0, ui.Transparent).
+			toggleBtn := ui.Button("").Key(string(toggleID)).Label(kindLabel+" "+rule.Pattern).
+				Style(
+					s.Grow(1), s.MinHeight(80), s.Radius(8), s.Padding(16, 18), s.BorderWidth(0), s.BorderColor(s.Transparent),
+					ui.Animate(&focusColorTransition),
+					s.Dynamic(func() s.Attr {
+						th := p.currentTheme()
+						if p.isFocused(toggleID) {
+							return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+						}
+						return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Primary)))
+					}),
+				).
 				Role(ui.RoleSwitch).OnClick(func() {
 				p.dispatch(func() {
 					if v.DanmakuRules != nil {
@@ -466,250 +488,337 @@ func (p *PageContext) renderDanmakuRuleItem(c *ui.Context, rule provider.Danmaku
 					}
 				})
 			})
-			p.animateFocus(toggleBtn, fill, ink)
 			p.bind(toggleBtn, toggleID, "rules-list")
 			toggleBtn.Children(func() {
-				ui.Row(c).FillWidth().Gap(25).AlignItems(ui.Center).Children(func() {
-					ui.Box(c).MinWidth(66).Padding(6, 10).Radius(6).Border(1, tagBorder).Center().Children(func() {
-						ui.Text(c, kindLabel).FontSize(15).TextColor(tagInk)
+				ui.Row().Style(s.Width(s.Fill), s.Gap(25), s.Align(s.Center)).Children(func() {
+					ui.Box().Style(
+						s.MinWidth(66), s.Padding(6, 10), s.Radius(6), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
+						s.BorderColor(func() s.Color {
+							th := p.currentTheme()
+							if p.isFocused(toggleID) {
+								return withAlpha(th.Colors.Focus.Foreground, 0x38)
+							}
+							return deriveColors(th).secondaryBorder
+						}),
+					).Children(func() {
+						ui.Text(kindLabel).Style(s.FontSize(15), s.TextColor(func() s.Color {
+							th := p.currentTheme()
+							if p.isFocused(toggleID) {
+								return deriveColors(th).focusSubtext
+							}
+							return paint(th.Colors.Text.Muted)
+						}))
 					})
-					ui.Text(c, rule.Pattern).Grow(1).MinWidth(0).FontSize(23).FontWeight(400).SingleLine()
-					p.preferenceSwitch(c, rule.Enabled)
+					ui.Text(rule.Pattern).Style(s.Grow(1), s.MinWidth(0), s.FontSize(23), s.FontWeight(400), s.SingleLine(true))
+					p.preferenceSwitch(rule.Enabled)
 				})
 			})
 
-			removeFocused := p.paintFocus() == removeID
-			rmFill, rmInk := ui.Transparent, paint(colors.Text.Muted)
-			if removeFocused {
-				rmFill, rmInk = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-			}
-			removeBtn := ui.Button(c.Key(string(removeID)), "").Label(l.RuleRemove + " " + rule.Pattern).
-				Size(48, 48).Shrink(0).Radius(24).Border(0, ui.Transparent).Center().
+			removeBtn := ui.Button("").Key(string(removeID)).Label(l.RuleRemove+" "+rule.Pattern).
+				Style(
+					s.Width(48), s.Height(48), s.NoShrink(true), s.Radius(24), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Align(s.Center), s.Justify(s.Center),
+					ui.Animate(&focusColorTransition),
+					s.Dynamic(func() s.Attr {
+						th := p.currentTheme()
+						if p.isFocused(removeID) {
+							return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+						}
+						return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Muted)))
+					}),
+				).
 				Disabled(busy).OnClick(func() {
 				p.dispatch(func() {
 					if v.DanmakuRules == nil {
 						return
 					}
 					v.DanmakuRules.Remove(ruleID, func(err error) {
-						if err != nil {
-							v.showSettingsFeedback(l.RuleRemoveFailed)
-							return
-						}
-						v.showSettingsFeedback(l.RuleDeleted)
-						p.State.Focus, v.reveal = danmakuRulesAdd, true
+						p.dispatch(func() {
+							if err != nil {
+								v.showSettingsFeedback(l.RuleRemoveFailed)
+								return
+							}
+							v.showSettingsFeedback(l.RuleDeleted)
+							p.State.Focus, v.reveal = danmakuRulesAdd, true
+						})
 					})
 				})
 			})
-			p.animateFocus(removeBtn, rmFill, rmInk)
 			p.bind(removeBtn, removeID, "rules-list")
 			removeBtn.Children(func() {
-				ui.Icon(c, p.Assets.Icon("trash")).Size(20, 20)
+				ui.Icon(p.Assets.Icon("trash")).Style(s.Width(20), s.Height(20))
 			})
 		})
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(d.subtleBorder)
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(d.subtleBorder))
 	})
 }
 
 type danmakuSettingPickerPage struct{}
 
-func (danmakuSettingPickerPage) Render(c *ui.Context, p *PageContext) {
+func (danmakuSettingPickerPage) Render(p *PageContext) {
 	v := p.host
-	title, rawChoices := v.danmakuChoices(v.danmakuUI.pickerKind)
-	choices := make([]settingsPickerChoice, len(rawChoices))
-	for i, choice := range rawChoices {
-		apply := choice.apply
-		choices[i] = settingsPickerChoice{
-			id:       danmakuPickerOptionID(i),
-			label:    choice.label,
-			selected: choice.selected,
-			onSelect: func() {
-				if v.DanmakuRules != nil {
-					if err := v.DanmakuRules.UpdateDisplay(apply); err != nil {
-						v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+	ui.Dynamic(func() {
+		v.danmakuSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		title, rawChoices := v.danmakuChoices(v.danmakuUI.pickerKind)
+		choices := make([]settingsPickerChoice, len(rawChoices))
+		for i, choice := range rawChoices {
+			apply := choice.apply
+			choices[i] = settingsPickerChoice{
+				id:       danmakuPickerOptionID(i),
+				label:    choice.label,
+				selected: choice.selected,
+				onSelect: func() {
+					if v.DanmakuRules != nil {
+						if err := v.DanmakuRules.UpdateDisplay(apply); err != nil {
+							v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+						}
 					}
-				}
-				p.State.Back()
-			},
+					p.State.Back()
+				},
+			}
 		}
-	}
-	p.renderSettingsPickerDrawer(c, "DANMAKU \u00b7 PREFERENCES", title, choices)
+		p.renderSettingsPickerDrawer("DANMAKU \u00b7 PREFERENCES", title, choices)
+	})
 }
 
 type danmakuRuleEditorPage struct{}
 
-func (danmakuRuleEditorPage) Render(c *ui.Context, p *PageContext) {
+func (danmakuRuleEditorPage) Render(p *PageContext) {
 	v := p.host
-	l, colors, d := p.Assets.Text.Danmaku, p.Theme.Colors, p.uiColors()
 	draft := &v.danmakuUI.draft
 	if draft.kind == "" {
 		draft.kind = provider.DanmakuRuleKeyword
 	}
-	busy := v.DanmakuRules != nil && v.DanmakuRules.Snapshot().Busy
 
-	selectedKindID := danmakuEditorKindKeyword
-	if draft.kind == provider.DanmakuRuleUser {
-		selectedKindID = danmakuEditorKindUser
-	}
+	editingSig := ui.NewMemo(func() bool {
+		v.danmakuSig.Get()
+		return draft.editing
+	})
+
 	p.region("modal-kinds", focusEdges{
 		app.Down: {Focus: danmakuEditorField},
-	})
-	p.region("modal-field", focusEdges{
-		app.Up:   {Focus: selectedKindID},
-		app.Down: {Focus: danmakuEditorSave},
 	})
 	p.region("modal-actions", focusEdges{
 		app.Up: {Focus: danmakuEditorField},
 	})
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "DANMAKU \u00b7 BLOCK RULE", "lock", l.AddRuleTitle, "")
+	ui.Watch(func() provider.DanmakuRuleKind {
+		v.danmakuSig.Get()
+		if draft.kind == "" {
+			return provider.DanmakuRuleKeyword
+		}
+		return draft.kind
+	}, func(kind, _ provider.DanmakuRuleKind) {
+		selectedKindID := danmakuEditorKindKeyword
+		if kind == provider.DanmakuRuleUser {
+			selectedKindID = danmakuEditorKindUser
+		}
+		p.region("modal-field", focusEdges{
+			app.Up:   {Focus: selectedKindID},
+			app.Down: {Focus: danmakuEditorSave},
+		})
+	})
 
-		// Kind tabs: 关键词 / 用户
-		ui.Row(c.Key("danmaku-editor-kinds")).Gap(14).Margin(0, 0, 24, 0).Children(func() {
-			for _, opt := range []struct {
-				kind  provider.DanmakuRuleKind
-				id    app.FocusID
-				label string
-			}{
-				{provider.DanmakuRuleKeyword, danmakuEditorKindKeyword, l.FilterKeyword},
-				{provider.DanmakuRuleUser, danmakuEditorKindUser, l.FilterUser},
-			} {
-				selected := draft.kind == opt.kind
-				focused := p.paintFocus() == opt.id
-				bg, ink := ui.Transparent, paint(colors.Text.Muted)
-				if selected {
-					bg, ink = d.subtleFill, paint(colors.Text.Primary)
-				}
-				if focused {
-					bg, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-				}
-				kindVal := opt.kind
-				btn := ui.Button(c.Key(string(opt.id)), "").Label(opt.label).Height(50).Padding(0, 18).Radius(10).
-					Background(bg).Border(0, ui.Transparent).TextColor(ink).
-					AccessSelected(selected).Disabled(busy).OnClick(func() {
-					p.dispatch(func() {
-						draft.kind = kindVal
-						draft.failure = ""
+	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+		ui.Dynamic(func() {
+			v.danmakuSig.Get()
+			v.themeSig.Get()
+			v.localeSig.Get()
+			p.Theme = v.Theme
+			l, colors := p.Assets.Text.Danmaku, p.Theme.Colors
+			busy := v.DanmakuRules != nil && v.DanmakuRules.Snapshot().Busy
+			p.framelessHeader("DANMAKU \u00b7 BLOCK RULE", "lock", l.AddRuleTitle, "")
+
+			// Kind tabs: 关键词 / 用户
+			ui.Row().Key("danmaku-editor-kinds").Style(s.Gap(14), s.Margin(0, 0, 24, 0)).Children(func() {
+				for _, opt := range []struct {
+					kind  provider.DanmakuRuleKind
+					id    app.FocusID
+					label string
+				}{
+					{provider.DanmakuRuleKeyword, danmakuEditorKindKeyword, l.FilterKeyword},
+					{provider.DanmakuRuleUser, danmakuEditorKindUser, l.FilterUser},
+				} {
+					optID := opt.id
+					kindVal := opt.kind
+					selected := draft.kind == opt.kind
+					btn := ui.Button("").Key(string(optID)).Label(opt.label).Style(
+						s.Height(50), s.Padding(0, 18), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent),
+						ui.Animate(&focusColorTransition),
+						s.Dynamic(func() s.Attr {
+							th := p.currentTheme()
+							col, dd := th.Colors, deriveColors(th)
+							bg, ink := s.Transparent, paint(col.Text.Muted)
+							if selected {
+								bg, ink = dd.subtleFill, paint(col.Text.Primary)
+							}
+							if p.isFocused(optID) {
+								bg, ink = paint(col.Focus.Background), paint(col.Focus.Foreground)
+							}
+							return s.Of(s.Background(bg), s.TextColor(ink))
+						}),
+					).AccessSelected(selected).Disabled(busy).OnClick(func() {
+						p.dispatch(func() {
+							draft.kind = kindVal
+							draft.failure = ""
+						})
 					})
-				})
-				p.animateFocus(btn, bg, ink)
-				p.bind(btn, opt.id, "modal-kinds")
-				btn.Children(func() {
-					ui.Column(c).FillHeight().AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-						ui.Text(c, opt.label).FontSize(20).FontWeight(500)
-						if selected && !focused {
-							ui.Box(c).Size(18, 3).Radius(1.5).Background(paint(colors.Accent.Primary))
-						} else {
-							ui.Box(c).Size(18, 3).Background(ui.Transparent)
-						}
+					p.bind(btn, optID, "modal-kinds")
+					btn.Children(func() {
+						ui.Column().Style(s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+							ui.Text(opt.label).Style(s.FontSize(20), s.FontWeight(500))
+							ui.Show(func() bool { return selected && !p.isFocused(optID) }, func() {
+								ui.Box().Style(s.Width(18), s.Height(3), s.Radius(1.5), s.Background(paint(colors.Accent.Primary)))
+							}, func() {
+								ui.Box().Style(s.Width(18), s.Height(3), s.Background(s.Transparent))
+							})
+						})
 					})
-				})
-			}
+				}
+			})
 		})
 
-		placeholder := l.KeywordPlaceholder
-		if draft.kind == provider.DanmakuRuleUser {
-			placeholder = l.UserPlaceholder
-		}
-		if draft.editing {
-			field := ui.TextInput(c.Key("danmaku-rule-text-input"), &draft.input).FillWidth().Height(96).FontSize(26).
-				Label(l.AddRuleTitle).Placeholder(placeholder).MaxLength(provider.DanmakuRuleLimit).
-				ReturnKey(ui.ReturnDone).OnTextKey(func(key ui.TextKey) bool {
-				switch key.Key {
-				case ui.KeyEnter:
-					draft.body = key.Text()
-					draft.failure = ""
-				case ui.KeyEscape:
-				default:
-					return false
-				}
-				draft.editing = false
-				if key.Key == ui.KeyEnter && strings.TrimSpace(draft.body) != "" {
-					p.State.Focus, v.reveal = danmakuEditorSave, true
-				} else {
-					p.State.Focus, v.reveal = danmakuEditorField, true
-				}
-				return true
-			})
+		ui.Show(editingSig, func() {
+			inputSig := ui.NewSignal(draft.input).OwnedWrite()
+			l := p.Assets.Text.Danmaku
+			placeholder := l.KeywordPlaceholder
+			if draft.kind == provider.DanmakuRuleUser {
+				placeholder = l.UserPlaceholder
+			}
+			field := ui.TextInput(inputSig).
+				Placeholder(placeholder).MaxLength(provider.DanmakuRuleLimit).
+				ReturnKey(ui.ReturnDone).
+				OnChange(func() {
+					draft.input = inputSig.Peek()
+				}).
+				OnTextKey(func(key ui.TextKey) bool {
+					switch key.Key {
+					case ui.KeyEnter:
+						v.dispatch(func() {
+							draft.body = key.Text()
+							draft.failure = ""
+							draft.editing = false
+							if strings.TrimSpace(draft.body) != "" {
+								p.State.Focus, v.reveal = danmakuEditorSave, true
+							} else {
+								p.State.Focus, v.reveal = danmakuEditorField, true
+							}
+						})
+						return true
+					case ui.KeyEscape:
+						v.dispatch(func() {
+							draft.editing = false
+							p.State.Focus, v.reveal = danmakuEditorField, true
+						})
+						return true
+					default:
+						return false
+					}
+				})
+			el := field.Key("danmaku-rule-text-input").Style(s.Width(s.Fill), s.Height(96), s.FontSize(26)).
+				Label(l.AddRuleTitle)
+			p.bindTextInput(el, danmakuEditorInput, "modal-field")
 			if p.active {
-				field.FocusBind(&p.State.Focus, danmakuEditorInput)
-				field.Focus(ui.FocusOptions{PreventScroll: true})
+				el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 			}
-		} else {
-			fieldFocused := p.paintFocus() == danmakuEditorField
-			displayText := strings.TrimSpace(draft.body)
-			ink := paint(colors.Text.Primary)
-			if displayText == "" {
-				displayText = placeholder
-				ink = paint(colors.Text.Muted)
-			}
-			bg := d.subtleFill
-			border := d.secondaryBorder
-			borderW := float32(1.5)
-			if fieldFocused {
-				border = paint(colors.Focus.Ring)
-				borderW = 3
-			}
-			fieldBtn := ui.Button(c.Key(string(danmakuEditorField)), "").Label(placeholder).
-				FillWidth().Height(82).Padding(0, 22).Radius(14).
-				Background(bg).Border(borderW, border).TextColor(ink).
-				Disabled(busy).OnClick(func() {
-				p.dispatch(func() {
-					draft.editing = true
-					draft.input = draft.body
-					draft.failure = ""
-					p.State.Focus, v.reveal = danmakuEditorInput, true
-				})
-			})
-			p.bind(fieldBtn, danmakuEditorField, "modal-field")
-			fieldBtn.Children(func() {
-				ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-					ui.Text(c, displayText).Grow(1).FontSize(25).SingleLine().TextColor(ink)
-				})
-			})
-		}
-
-		if draft.failure != "" {
-			ui.Text(c.Key("danmaku-rule-error"), draft.failure).Margin(14, 0, 0, 0).FontSize(18).
-				TextColor(paint(colors.Status.Warning.Foreground))
-		}
-
-		ui.Row(c.Key("danmaku-editor-actions")).Gap(16).Margin(32, 0, 0, 0).AlignSelf(ui.Start).Children(func() {
-			saveLabel := l.SaveRule
-			if busy {
-				saveLabel = l.SavingRule
-			}
-			p.styledButton(c, saveLabel, "check", danmakuEditorSave, "modal-actions", func() {
-				if v.DanmakuRules == nil || busy {
-					return
+		}, func() {
+			ui.Dynamic(func() {
+				v.danmakuSig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				p.Theme = v.Theme
+				l, colors, d := p.Assets.Text.Danmaku, p.Theme.Colors, p.uiColors()
+				busy := v.DanmakuRules != nil && v.DanmakuRules.Snapshot().Busy
+				placeholder := l.KeywordPlaceholder
+				if draft.kind == provider.DanmakuRuleUser {
+					placeholder = l.UserPlaceholder
 				}
-				v.DanmakuRules.Add(draft.kind, draft.body, func(err error) {
-					if err != nil {
-						switch {
-						case errors.Is(err, app.ErrDanmakuRuleEmpty):
-							draft.failure = l.RuleRequired
-						case errors.Is(err, app.ErrDanmakuRuleInvalidUser):
-							draft.failure = l.RuleInvalidUser
-						case errors.Is(err, app.ErrDanmakuRuleDuplicate):
-							draft.failure = l.RuleDuplicate
-						default:
-							draft.failure = l.RuleSaveFailed
-						}
-						p.State.Focus, v.reveal = danmakuEditorField, true
+				displayText := strings.TrimSpace(draft.body)
+				ink := paint(colors.Text.Primary)
+				if displayText == "" {
+					displayText = placeholder
+					ink = paint(colors.Text.Muted)
+				}
+				fieldBtn := ui.Button("").Key(string(danmakuEditorField)).Label(placeholder).
+					Style(
+						s.Width(s.Fill), s.Height(82), s.Padding(0, 22), s.Radius(14), s.Background(d.subtleFill), s.TextColor(ink),
+						s.Dynamic(func() s.Attr {
+							th := p.currentTheme()
+							if p.isFocused(danmakuEditorField) {
+								return s.Of(s.BorderWidth(3), s.BorderColor(paint(th.Colors.Focus.Ring)))
+							}
+							return s.Of(s.BorderWidth(1.5), s.BorderColor(deriveColors(th).secondaryBorder))
+						}),
+					).
+					Disabled(busy).OnClick(func() {
+					p.dispatch(func() {
+						draft.editing = true
+						draft.input = draft.body
+						draft.failure = ""
+						p.State.Focus, v.reveal = danmakuEditorInput, true
+					})
+				})
+				p.bind(fieldBtn, danmakuEditorField, "modal-field")
+				fieldBtn.Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center)).Children(func() {
+						ui.Text(displayText).Style(s.Grow(1), s.FontSize(25), s.SingleLine(true), s.TextColor(ink))
+					})
+				})
+			})
+		})
+
+		ui.Dynamic(func() {
+			v.danmakuSig.Get()
+			v.themeSig.Get()
+			v.localeSig.Get()
+			p.Theme = v.Theme
+			l, colors := p.Assets.Text.Danmaku, p.Theme.Colors
+			busy := v.DanmakuRules != nil && v.DanmakuRules.Snapshot().Busy
+			if draft.failure != "" {
+				ui.Text(draft.failure).Key("danmaku-rule-error").Style(s.Margin(14, 0, 0, 0), s.FontSize(18), s.TextColor(paint(colors.Status.Warning.Foreground)))
+			}
+
+			ui.Row().Key("danmaku-editor-actions").Style(s.Gap(16), s.Margin(32, 0, 0, 0), s.AlignSelf(s.Start)).Children(func() {
+				saveLabel := l.SaveRule
+				if busy {
+					saveLabel = l.SavingRule
+				}
+				p.styledButton(saveLabel, "check", danmakuEditorSave, "modal-actions", func() {
+					if v.DanmakuRules == nil || busy {
 						return
 					}
-					v.danmakuUI.draft = danmakuRuleDraft{}
-					if p.State.Page == app.DanmakuRuleEditor {
+					v.DanmakuRules.Add(draft.kind, draft.body, func(err error) {
+						p.dispatch(func() {
+							if err != nil {
+								switch {
+								case errors.Is(err, app.ErrDanmakuRuleEmpty):
+									draft.failure = l.RuleRequired
+								case errors.Is(err, app.ErrDanmakuRuleInvalidUser):
+									draft.failure = l.RuleInvalidUser
+								case errors.Is(err, app.ErrDanmakuRuleDuplicate):
+									draft.failure = l.RuleDuplicate
+								default:
+									draft.failure = l.RuleSaveFailed
+								}
+								p.State.Focus, v.reveal = danmakuEditorField, true
+								return
+							}
+							v.danmakuUI.draft = danmakuRuleDraft{}
+							if p.State.Page == app.DanmakuRuleEditor {
+								p.State.Back()
+							}
+							v.showSettingsFeedback(l.RuleAdded)
+							p.State.Focus, v.reveal = danmakuRulesAdd, true
+						})
+					})
+				}, p.framelessButtonAppearance()).Disabled(busy)
+				p.styledButton(p.Assets.Text.Cancel, "", danmakuEditorCancel, "modal-actions", func() {
+					if !busy {
 						p.State.Back()
 					}
-					v.showSettingsFeedback(l.RuleAdded)
-					p.State.Focus, v.reveal = danmakuRulesAdd, true
-				})
-			}, p.framelessButtonAppearance()).Disabled(busy)
-			p.styledButton(c, p.Assets.Text.Cancel, "", danmakuEditorCancel, "modal-actions", func() {
-				if !busy {
-					p.State.Back()
-				}
-			}, p.framelessButtonAppearance()).Disabled(busy)
+				}, p.framelessButtonAppearance()).Disabled(busy)
+			})
 		})
 	})
 }

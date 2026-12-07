@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -45,7 +46,7 @@ func (v *View) backFromSeriesCalendar() bool {
 	if v.State.Area != app.ContentArea || scroll == nil {
 		return false
 	}
-	if scroll.Y > 0 {
+	if scroll.Y() > 0 {
 		scroll.ScrollTo(0, 0, homeReturnScroll)
 		selected := 0
 		if v.Series != nil {
@@ -59,7 +60,19 @@ func (v *View) backFromSeriesCalendar() bool {
 
 type seriesCalendarPage struct{}
 
-func (seriesCalendarPage) Render(c *ui.Context, p *PageContext) {
+func (seriesCalendarPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.seriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSeriesCalendar()
+	})
+}
+
+func (p *PageContext) renderSeriesCalendar() {
 	catalog := p.host.Series
 	if catalog == nil {
 		return
@@ -70,49 +83,48 @@ func (seriesCalendarPage) Render(c *ui.Context, p *PageContext) {
 	p.seriesCalendarRegions(snap)
 
 	text, colors := p.Assets.Text, p.Theme.Colors
-	ui.Column(c.Key("series-calendar-page")).FillWidth().Padding(seriesHeaderHeight, 0, screenBottomInset, 0).
-		Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.seriesSubpageHeading(c, seriesCalendarBackFocus, seriesCalendarHeaderRegion, text.Series.Calendar, text.Series.CalendarNote)
+	ui.Column().Key("series-calendar-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.seriesSubpageHeading(seriesCalendarBackFocus, seriesCalendarHeaderRegion, text.Series.Calendar, text.Series.CalendarNote)
 		switch {
 		case snap.Phase == app.CatalogIdle || (snap.Phase == app.CatalogLoading && !snap.Loaded):
-			p.seriesStateBlock(c, "history", text.Series.Loading, "", "", "", "", seriesCalendarStatusRegion, nil)
+			p.seriesStateBlock("history", text.Series.Loading, "", "", "", "", seriesCalendarStatusRegion, nil)
 			return
 		case snap.Phase == app.CatalogFailed && !snap.Loaded:
-			p.seriesStateBlock(c, "history", text.Series.LoadFailed, p.requestError(snap.Error), text.Retry, "refresh", seriesCalendarRetryFocus, seriesCalendarStatusRegion, func() {
+			p.seriesStateBlock("history", text.Series.LoadFailed, p.requestError(snap.Error), text.Retry, "refresh", seriesCalendarRetryFocus, seriesCalendarStatusRegion, func() {
 				catalog.RetryCalendar()
 			})
 			return
 		case snap.Phase == app.CatalogCanceled && !snap.Loaded:
-			p.seriesStateBlock(c, "history", text.CanceledTitle, "", text.Retry, "refresh", seriesCalendarRetryFocus, seriesCalendarStatusRegion, func() {
+			p.seriesStateBlock("history", text.CanceledTitle, "", text.Retry, "refresh", seriesCalendarRetryFocus, seriesCalendarStatusRegion, func() {
 				catalog.RetryCalendar()
 			})
 			return
 		case len(snap.Days) == 0:
-			p.seriesStateBlock(c, "history", text.Series.NoUpdates, text.Series.NoUpdatesNote,
+			p.seriesStateBlock("history", text.Series.NoUpdates, text.Series.NoUpdatesNote,
 				text.Series.Index, "search", seriesCalendarToIndexFocus, seriesCalendarStatusRegion, func() {
 					p.State.Navigate(app.Route{Page: app.SeriesIndex})
 				})
 			return
 		}
 
-		p.seriesCalendarDayStrip(c, snap)
+		p.seriesCalendarDayStrip(snap)
 		day := snap.Days[min(max(snap.Selected, 0), len(snap.Days)-1)]
-		ui.Row(c).FillWidth().Padding(54, 110, 20, 140).Gap(20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d.%02d", day.Month, day.Day)).FontSize(24).TextColor(paint(colors.Accent.Soft))
-			ui.Text(c, text.Series.Scheduled).FontSize(27).FontWeight(450)
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, fmt.Sprintf(text.Series.WorksCount, len(day.Entries))).FontSize(17).TextColor(paint(colors.Text.Muted))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(54, 110, 20, 140), s.Gap(20), s.Align(s.Center)).Children(func() {
+			ui.Textf("%d.%02d", day.Month, day.Day).Style(s.FontSize(24), s.TextColor(paint(colors.Accent.Soft)))
+			ui.Text(text.Series.Scheduled).Style(s.FontSize(27), s.FontWeight(450))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Textf(text.Series.WorksCount, len(day.Entries)).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 		})
 		if len(day.Entries) == 0 {
-			p.seriesStateBlock(c, "history", text.Series.NoUpdates, text.Series.NoUpdatesNote,
+			p.seriesStateBlock("history", text.Series.NoUpdates, text.Series.NoUpdatesNote,
 				text.Series.Index, "search", seriesCalendarToIndexFocus, seriesCalendarStatusRegion, func() {
 					p.State.Navigate(app.Route{Page: app.SeriesIndex})
 				})
 			return
 		}
-		ui.Column(c.Key("series-calendar-schedule")).FillWidth().Padding(0, 115, 40, 140).Children(func() {
+		ui.Column().Key("series-calendar-schedule").Style(s.Width(s.Fill), s.Padding(0, 115, 40, 140)).Children(func() {
 			for _, item := range day.Entries {
-				p.seriesScheduleRow(c, item)
+				p.seriesScheduleRow(item)
 			}
 		})
 	})
@@ -190,27 +202,21 @@ func (p *PageContext) prepareSeriesCalendarArtwork(snap app.SeriesCalendarSnapsh
 	p.host.Catalog.PrepareArtwork(urls)
 }
 
-func (p *PageContext) seriesCalendarDayStrip(c *ui.Context, snap app.SeriesCalendarSnapshot) {
+func (p *PageContext) seriesCalendarDayStrip(snap app.SeriesCalendarSnapshot) {
 	colors, text := p.Theme.Colors, p.Assets.Text.Series
 	dayCount := len(snap.Days)
 	tileWidth := (p.Width - 140 - 110 - float32(max(0, dayCount-1))*16) / float32(max(1, dayCount))
-	ui.Row(c.Key("series-calendar-days")).FillWidth().Padding(32, 110, 0, 140).Gap(16).Children(func() {
+	ui.Row().Key("series-calendar-days").Style(s.Width(s.Fill), s.Padding(32, 110, 0, 140), s.Gap(16)).Children(func() {
 		for i, day := range snap.Days {
 			id := seriesCalendarDayFocus(i)
 			selected := i == snap.Selected
-			focused := p.paintFocus() == id
-			bg := withAlpha(colors.Text.Primary, 0x05)
-			border := paint(colors.Border.Subtle)
-			fg := paint(colors.Text.Muted)
+			baseBg := withAlpha(colors.Text.Primary, 0x05)
+			baseBorder := paint(colors.Border.Subtle)
+			baseFg := paint(colors.Text.Muted)
 			if selected {
-				bg = withAlpha(colors.Accent.Primary, 0x10)
-				border = withAlpha(colors.Accent.Primary, 0x70)
-				fg = paint(colors.Accent.Soft)
-			}
-			if focused {
-				bg = paint(colors.Focus.Background)
-				border = paint(colors.Focus.Ring)
-				fg = paint(colors.Focus.Foreground)
+				baseBg = withAlpha(colors.Accent.Primary, 0x10)
+				baseBorder = withAlpha(colors.Accent.Primary, 0x70)
+				baseFg = paint(colors.Accent.Soft)
 			}
 			weekdayLabel := ""
 			if day.IsToday {
@@ -219,53 +225,75 @@ func (p *PageContext) seriesCalendarDayStrip(c *ui.Context, snap app.SeriesCalen
 				weekdayLabel = text.Weekdays[day.Weekday]
 			}
 			dayIdx := i
-			btn := ui.Button(c.Key(string(id)), "").Label(fmt.Sprintf("%s %d.%02d", weekdayLabel, day.Month, day.Day)).
-				Size(tileWidth, 137).Radius(17).Border(1, border).Background(bg).TextColor(fg).
-				Center().Role(ui.RoleTab).AccessSelected(selected).
+			btn := ui.Button("").Key(string(id)).Label(fmt.Sprintf("%s %d.%02d", weekdayLabel, day.Month, day.Day)).
+				Style(
+					s.Width(tileWidth), s.Height(137), s.Radius(17), s.BorderWidth(1),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Dynamic(func() s.Attr {
+						if p.isFocused(id) {
+							return s.Of(s.Background(paint(colors.Focus.Background)), s.BorderColor(paint(colors.Focus.Ring)), s.TextColor(paint(colors.Focus.Foreground)))
+						}
+						return s.Of(s.Background(baseBg), s.BorderColor(baseBorder), s.TextColor(baseFg))
+					}),
+					ui.Animate(&focusColorTransition),
+				).Role(ui.RoleTab).AccessSelected(selected).
 				OnClick(func() { p.dispatch(func() { p.host.Series.SelectCalendarDay(dayIdx) }) })
-			p.animateFocus(btn, bg, fg)
 			p.bind(btn, id, seriesCalendarDaysRegion)
 			btn.Children(func() {
-				ui.Column(c).Fill().Center().Gap(10).Children(func() {
-					ui.Text(c, weekdayLabel).FontSize(18)
-					ui.Text(c, fmt.Sprintf("%02d", day.Day)).FontSize(34).FontWeight(450)
-					ui.Text(c, fmt.Sprintf("%d%s", day.Month, text.MonthSuffix)).FontSize(14)
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+					ui.Text(weekdayLabel).Style(s.FontSize(18))
+					ui.Textf("%02d", day.Day).Style(s.FontSize(34), s.FontWeight(450))
+					ui.Textf("%d%s", day.Month, text.MonthSuffix).Style(s.FontSize(14))
 				})
 			})
 		}
 	})
 }
 
-func (p *PageContext) seriesScheduleRow(c *ui.Context, item provider.SeriesScheduleEntry) {
+func (p *PageContext) seriesScheduleRow(item provider.SeriesScheduleEntry) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	showID := seriesCalendarShowFocus(item.Entry.Item.Ref)
 	trackID := seriesCalendarTrackFocus(item.Entry.Item.Ref)
-	showFocused := p.paintFocus() == showID
-	bg, fg, subFg, epFg := withAlpha(colors.Text.Primary, 0x05), paint(colors.Text.Primary), paint(colors.Text.Muted), paint(colors.Accent.Soft)
-	if showFocused {
-		bg, fg, subFg, epFg = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext, d.focusSubtext
-	}
-	ui.Row(c.Key("schedule-row/"+item.Entry.Item.Ref.ID)).FillWidth().Margin(0, 0, 14, 0).Gap(35).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, item.Time).Width(90).Shrink(0).FontSize(23).TextColor(paint(colors.Accent.Soft))
-		btn := ui.Button(c.Key(string(showID)), "").Label(item.Entry.Item.Title).Grow(1).MinWidth(0).
-			Height(116).Padding(10, 15).Radius(15).Border(0, ui.Transparent).Background(bg).TextColor(fg).
+	ui.Row().Key("schedule-row/"+item.Entry.Item.Ref.ID).Style(s.Width(s.Fill), s.Margin(0, 0, 14, 0), s.Gap(35), s.Align(s.Center)).Children(func() {
+		ui.Text(item.Time).Style(s.Width(90), s.NoShrink(true), s.FontSize(23), s.TextColor(paint(colors.Accent.Soft)))
+		btn := ui.Button("").Key(string(showID)).Label(item.Entry.Item.Title).Style(
+			s.Grow(1), s.MinWidth(0), s.Height(116), s.Padding(10, 15), s.Radius(15),
+			s.BorderWidth(0), s.BorderColor(s.Transparent),
+			s.Dynamic(func() s.Attr {
+				if p.isFocused(showID) {
+					return s.Of(s.Background(paint(colors.Focus.Background)), s.TextColor(paint(colors.Focus.Foreground)))
+				}
+				return s.Of(s.Background(withAlpha(colors.Text.Primary, 0x05)), s.TextColor(paint(colors.Text.Primary)))
+			}),
+			ui.Animate(&focusColorTransition),
+		).
 			OnClick(func() { p.dispatch(func() { p.openVideoDetail(item.Entry.Item) }) })
-		p.animateFocus(btn, bg, fg)
 		p.bind(btn, showID, seriesCalendarListRegion)
 		btn.Children(func() {
-			ui.Row(c).Fill().Gap(26).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(164, 92).Shrink(0).Radius(9).Clip().Background(d.coverFill).Children(func() {
-					if img := p.catalogCover(item.Entry.Item.CoverURL); img != nil {
-						ui.Image(c, img).Fill().Fit(ui.Cover)
-					}
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(26), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(164), s.Height(92), s.NoShrink(true), s.Radius(9), s.Overflow(s.Clip), s.Background(d.coverFill)).Children(func() {
+					cover := p.coverImage(item.Entry.Item.CoverURL)
+					ui.Show(func() bool { return cover() != nil }, func() {
+						ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					})
 				})
-				ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
 					if item.Entry.Item.Category != "" {
-						ui.Text(c, item.Entry.Item.Category).FontSize(16).SingleLine().TextColor(subFg)
+						ui.Text(item.Entry.Item.Category).Style(s.FontSize(16), s.SingleLine(true), s.TextColor(func() s.Color {
+							if p.isFocused(showID) {
+								return d.focusSubtext
+							}
+							return paint(colors.Text.Muted)
+						}))
 					}
-					ui.Text(c, item.Entry.Item.Title).FontSize(25).FontWeight(450).SingleLine()
+					ui.Text(item.Entry.Item.Title).Style(s.FontSize(25), s.FontWeight(450), s.SingleLine(true))
 					if item.EpisodeLabel != "" {
-						ui.Text(c, item.EpisodeLabel).FontSize(18).SingleLine().TextColor(epFg)
+						ui.Text(item.EpisodeLabel).Style(s.FontSize(18), s.SingleLine(true), s.TextColor(func() s.Color {
+							if p.isFocused(showID) {
+								return d.focusSubtext
+							}
+							return paint(colors.Accent.Soft)
+						}))
 					}
 				})
 			})
@@ -274,7 +302,7 @@ func (p *PageContext) seriesScheduleRow(c *ui.Context, item provider.SeriesSched
 		if item.Entry.Tracked {
 			trackIcon = "check"
 		}
-		p.styledButton(c, p.sourceSeriesTrackLabel(item.Entry.Tracked), trackIcon, trackID, seriesCalendarListRegion, func() {
+		p.styledButton(p.sourceSeriesTrackLabel(item.Entry.Tracked), trackIcon, trackID, seriesCalendarListRegion, func() {
 			p.toggleSeriesTrack(item.Entry)
 		}, buttonAppearance{
 			height: 50, minWidth: 125, padding: 20, radius: 12, fontSize: 19, iconSize: 19, iconGap: 10,

@@ -94,7 +94,7 @@ func main() {
 	}
 	mygo.App.OnOpenURL(func(raw string) {
 		log.Printf("topshelf: received openURL=%s", raw)
-		mygo.RunOnMain(func() {
+		rt.post(func() {
 			if rt.view == nil {
 				rt.pendingOpenURL = raw
 				return
@@ -110,7 +110,29 @@ func main() {
 	}
 }
 
+func (rt *hostRuntime) post(fn func()) {
+	if rt.window != nil {
+		rt.window.Update(fn)
+		return
+	}
+	mygo.RunOnMain(fn)
+}
+
+func (rt *hostRuntime) notify(fn func(*tvui.View)) func() {
+	return func() {
+		if rt.view != nil {
+			fn(rt.view)
+		}
+		if rt.window != nil {
+			rt.window.Invalidate()
+		}
+	}
+}
+
 func (rt *hostRuntime) invalidate() {
+	if rt.view != nil {
+		rt.view.Notify()
+	}
 	if rt.window != nil {
 		rt.window.Invalidate()
 	}
@@ -471,16 +493,16 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 			return nil
 		}
 		return src.NewSession(entryID, store)
-	}, mygo.RunOnMain, rt.invalidate)
-	rt.activity = app.NewAccountActivity(rt.preferences, mygo.RunOnMain, rt.invalidate)
-	rt.privateMessages = app.NewPrivateMessages(mygo.RunOnMain, rt.invalidate)
-	rt.search = app.NewCatalogSearch(rt.preferences, mygo.RunOnMain, rt.invalidate)
-	rt.following = app.NewFollowingFeed(mygo.RunOnMain, rt.invalidate)
-	rt.series = app.NewSeriesCatalog(mygo.RunOnMain, rt.invalidate)
-	rt.live = app.NewLiveCatalog(mygo.RunOnMain, rt.invalidate)
-	rt.liveChat = app.NewLiveChat(mygo.RunOnMain, rt.invalidate)
-	rt.danmakuRules = app.NewDanmakuRules(rt.preferences, mygo.RunOnMain, rt.invalidate)
-	rt.playbackSettings = app.NewPlaybackSettings(rt.preferences, rt.invalidate)
+	}, rt.post, rt.notify((*tvui.View).NotifyCatalog))
+	rt.activity = app.NewAccountActivity(rt.preferences, rt.post, rt.notify((*tvui.View).NotifyActivity))
+	rt.privateMessages = app.NewPrivateMessages(rt.post, rt.notify((*tvui.View).NotifyPrivateMessages))
+	rt.search = app.NewCatalogSearch(rt.preferences, rt.post, rt.notify((*tvui.View).NotifySearch))
+	rt.following = app.NewFollowingFeed(rt.post, rt.notify((*tvui.View).NotifyFollowing))
+	rt.series = app.NewSeriesCatalog(rt.post, rt.notify((*tvui.View).NotifySeries))
+	rt.live = app.NewLiveCatalog(rt.post, rt.notify((*tvui.View).NotifyLive))
+	rt.liveChat = app.NewLiveChat(rt.post, rt.notify((*tvui.View).NotifyLiveChat))
+	rt.danmakuRules = app.NewDanmakuRules(rt.preferences, rt.post, rt.notify((*tvui.View).NotifyDanmaku))
+	rt.playbackSettings = app.NewPlaybackSettings(rt.preferences, rt.notify((*tvui.View).NotifyPlaybackSettings))
 
 	pluginCatalogCache := platform.NewPluginCatalogCache()
 	if pluginCatalogBase != "" {
@@ -511,7 +533,7 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 				rt.pluginCatalog.SyncActiveLocale(activeLocaleID)
 			}
 		},
-		rt.invalidate,
+		rt.notify((*tvui.View).NotifyAppearance),
 	)
 	plugin.SetHostLocaleProvider(rt.localeSettings.ActiveTag)
 	initialLocaleTag, initialLocaleJSON := rt.localeSettings.ActivePayload()
@@ -535,7 +557,7 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 				rt.pluginCatalog.SyncActiveTheme(activeThemeID)
 			}
 		},
-		rt.invalidate,
+		rt.notify((*tvui.View).NotifyAppearance),
 	)
 	systemDark := mygo.Theme.IsDark()
 	overrideAppearance := strings.ToLower(strings.TrimSpace(os.Getenv("MIKUTV_SYSTEM_APPEARANCE_OVERRIDE")))
@@ -551,7 +573,9 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 		mygo.Theme.OnUpdated(func() {
 			dark := mygo.Theme.IsDark()
 			log.Printf("appearance: system theme updated systemDark=%v", dark)
-			rt.appearance.SetSystemDark(dark)
+			rt.post(func() {
+				rt.appearance.SetSystemDark(dark)
+			})
 		})
 	}
 
@@ -570,12 +594,12 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 		installedPlugins,
 		plugin.NewCatalogClient(appVersion, pluginCatalogBase),
 		pluginCatalogCache,
-		mygo.RunOnMain,
-		rt.invalidate,
+		rt.post,
+		rt.notify((*tvui.View).NotifyPlugins),
 	)
 	rt.configurePluginHooks()
 
-	rt.auth = app.NewAuth(rt.credentials, mygo.RunOnMain, rt.invalidate, func() {
+	rt.auth = app.NewAuth(rt.credentials, rt.post, rt.notify((*tvui.View).NotifyAuth), func() {
 		rt.catalog.Reload()
 		rt.activity.Close()
 		rt.privateMessages.Close()
@@ -629,12 +653,12 @@ func (rt *hostRuntime) start(bundledSources []*plugin.Source) {
 		log.Print("MikuTV: first frame ready")
 		engine, dispose := player.NewNative(rt.window.NativeHandle())
 		rt.disposePlayer = dispose
-		rt.view.Playback = app.NewPlayback(rt.catalog, engine, rt.preferences, mygo.RunOnMain, func() {
-			rt.view.PlaybackChanged()
-			rt.invalidate()
-		})
+		rt.view.Playback = app.NewPlayback(rt.catalog, engine, rt.preferences, rt.post, rt.notify(func(v *tvui.View) {
+			v.PlaybackChanged()
+			v.NotifyPlayback()
+		}))
 		rt.view.Playback.SetPreferences(rt.playbackSettings)
-		rt.view.Playback.SetRemoteHandlers(rt.view.RemoteHandlers(mygo.RunOnMain, rt.invalidate))
+		rt.view.Playback.SetRemoteHandlers(rt.view.RemoteHandlers(rt.post, rt.notify((*tvui.View).NotifyPlayback)))
 		rt.flushPendingOpenURL()
 		rt.view.FlushPendingTopShelfURL()
 		rt.invalidate()

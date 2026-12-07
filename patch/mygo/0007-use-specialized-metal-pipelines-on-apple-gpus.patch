@@ -1,7 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:12:24 +0800
+Subject: [PATCH 7/7] use-specialized-metal-pipelines-on-apple-gpus
+
+---
+ internal/gpu/metal/metal.go     | 19 +++++++++++--------
+ internal/gpu/metal/pipelines.go |  4 ++--
+ 2 files changed, 13 insertions(+), 10 deletions(-)
+
 diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
+index 48bdda36..ee4dc38c 100644
 --- a/internal/gpu/metal/metal.go
 +++ b/internal/gpu/metal/metal.go
-@@ -85,8 +85,9 @@
+@@ -85,8 +85,9 @@ const (
  	pixelFormatRGBA16Float = 115
  	pixelFormatRGBA32Float = 125
  
@@ -13,7 +24,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  
  	usageShaderRead   = 1
  	usageRenderTarget = 4
-@@ -440,10 +441,8 @@
+@@ -438,10 +439,8 @@ type Renderer struct {
  	// pipelines of the classes and the worker that makes them.
  	source string
  	pipes  pipeState
@@ -26,7 +37,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	canSpecialize bool
  	// formats has what draws into BGRA8 targets, as frames do, and into
  	// RGBA16Float ones, as frames showing colors outside the sRGB gamut do
-@@ -631,8 +630,12 @@
+@@ -641,8 +640,12 @@ func (r *Renderer) init() (err error) {
  	// Specialized pipelines compile on a worker while frames draw: a
  	// Haswell GPU on macOS 14 (through OpenCore Legacy Patcher) hung in
  	// a frame drawn while two of them compiled (#1566). GPUs older than
@@ -42,9 +53,10 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  }
  
 diff --git a/internal/gpu/metal/pipelines.go b/internal/gpu/metal/pipelines.go
+index dc0062aa..d9476cff 100644
 --- a/internal/gpu/metal/pipelines.go
 +++ b/internal/gpu/metal/pipelines.go
-@@ -15,8 +15,8 @@
+@@ -15,8 +15,8 @@ import (
  // waits for one: pipeFor returns the general pipeline, which draws the same
  // pixels, until a worker goroutine has made the specialized one, and a cache
  // shared by every renderer of a device keeps them, so that a second window

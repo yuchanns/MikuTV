@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/plugin"
@@ -64,38 +65,11 @@ func (d *credentialsDraft) fieldFocus() app.FocusID {
 
 type credentialsSignIn struct{}
 
-func (credentialsSignIn) Render(c *ui.Context, p *PageContext) {
+func (credentialsSignIn) Render(p *PageContext) {
 	v := p.host
 	draft := &v.credDraft
-	snapshot, labels, colors := v.Auth.SignIn(), p.Assets.Text.Auth, p.Theme.Colors
 	entry, _ := p.State.Current()
-
-	if snapshot.Phase == app.SignInSuccess {
-		ui.Column(c.Key("auth-cred-success")).FillWidth().MinHeight(360).Center().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-			p.authProgress(c, "check", labels.Success, labels.Continuing)
-		})
-		return
-	}
-
-	title := entry.Auth.CredentialsTitle
-	if title == "" {
-		title = labels.CredentialsTitle
-	}
-	description := entry.Auth.CredentialsDescription
-	if description == "" {
-		description = labels.CredentialsBody
-	}
-	serverPlaceholder := entry.Auth.ServerURLPlaceholder
-	if serverPlaceholder == "" {
-		serverPlaceholder = labels.ServerURLPlaceholder
-	}
-	usernamePlaceholder := entry.Auth.UsernamePlaceholder
-	if usernamePlaceholder == "" {
-		usernamePlaceholder = labels.UsernamePlaceholder
-	}
-
 	usesServer := entry.UsesServerURL()
-	busy := snapshot.Phase == app.SignInLoading
 
 	if usesServer {
 		p.region("cred-server", focusEdges{app.Down: {Focus: credUsernameField}})
@@ -106,90 +80,141 @@ func (credentialsSignIn) Render(c *ui.Context, p *PageContext) {
 	p.region("cred-password", focusEdges{app.Up: {Focus: credUsernameField}, app.Down: {Focus: credSubmitBtn}})
 	p.region("cred-actions", focusEdges{app.Up: {Focus: credPasswordField}})
 
-	ui.Column(c.Key("auth-credentials")).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "ACCOUNT \u00b7 SIGN IN", "user", title, description)
+	editingSig := ui.NewMemo(func() credentialsField {
+		v.authSig.Get()
+		return draft.editing
+	})
+	successSig := ui.NewMemo(func() bool {
+		v.authSig.Get()
+		return v.Auth.SignIn().Phase == app.SignInSuccess
+	})
 
-		if usesServer {
-			p.renderCredentialsField(c, credentialsFieldSpec{
-				kind:        credFieldServer,
-				region:      "cred-server",
-				fieldFocus:  credServerField,
-				editFocus:   credServerEdit,
-				nextFocus:   credUsernameField,
-				label:       labels.ServerURLLabel,
-				placeholder: serverPlaceholder,
-				value:       draft.serverURL,
-				maxLen:      credServerMaxLen,
-				keyboard:    ui.KeyboardURL,
-				returnKey:   ui.ReturnNext,
-				autofill:    ui.AutofillNone,
-				busy:        busy,
-				onCommit: func(val string) {
-					draft.serverURL = strings.TrimSpace(val)
-				},
+	ui.Show(successSig, func() {
+		ui.Dynamic(func() {
+			v.themeSig.Get()
+			v.localeSig.Get()
+			cp := *p
+			cp.Theme = p.currentTheme()
+			labels := cp.Assets.Text.Auth
+			ui.Column().Key("auth-cred-success").Style(s.Width(s.Fill), s.MinHeight(360), s.Align(s.Center), s.Justify(s.Center), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+				cp.authProgress("check", labels.Success, labels.Continuing)
 			})
-		}
-
-		p.renderCredentialsField(c, credentialsFieldSpec{
-			kind:        credFieldUsername,
-			region:      "cred-username",
-			fieldFocus:  credUsernameField,
-			editFocus:   credUsernameEdit,
-			nextFocus:   credPasswordField,
-			label:       labels.UsernameLabel,
-			placeholder: usernamePlaceholder,
-			value:       draft.username,
-			maxLen:      credUsernameMaxLen,
-			keyboard:    ui.KeyboardDefault,
-			returnKey:   ui.ReturnNext,
-			autofill:    ui.AutofillUsername,
-			busy:        busy,
-			onCommit: func(val string) {
-				draft.username = strings.TrimSpace(val)
-			},
 		})
+	}, func() {
+		ui.Column().Key("auth-credentials").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag()).Children(func() {
+			ui.Dynamic(func() {
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				labels := cp.Assets.Text.Auth
+				title := entry.Auth.CredentialsTitle
+				if title == "" {
+					title = labels.CredentialsTitle
+				}
+				description := entry.Auth.CredentialsDescription
+				if description == "" {
+					description = labels.CredentialsBody
+				}
+				cp.framelessHeader("ACCOUNT \u00b7 SIGN IN", "user", title, description)
+			})
 
-		p.renderCredentialsField(c, credentialsFieldSpec{
-			kind:        credFieldPassword,
-			region:      "cred-password",
-			fieldFocus:  credPasswordField,
-			editFocus:   credPasswordEdit,
-			nextFocus:   credSubmitBtn,
-			label:       labels.PasswordLabel,
-			placeholder: labels.PasswordPlaceholder,
-			value:       draft.password,
-			maxLen:      credPasswordMaxLen,
-			keyboard:    ui.KeyboardDefault,
-			returnKey:   ui.ReturnDone,
-			autofill:    ui.AutofillPassword,
-			password:    true,
-			busy:        busy,
-			onCommit: func(val string) {
-				draft.password = val
-			},
-		})
+			if usesServer {
+				p.renderCredentialsField(credentialsFieldSpec{
+					kind:       credFieldServer,
+					region:     "cred-server",
+					fieldFocus: credServerField,
+					editFocus:  credServerEdit,
+					nextFocus:  credUsernameField,
+					label:      func() string { return p.text().Auth.ServerURLLabel },
+					placeholder: func() string {
+						if entry.Auth.ServerURLPlaceholder != "" {
+							return entry.Auth.ServerURLPlaceholder
+						}
+						return p.text().Auth.ServerURLPlaceholder
+					},
+					value:     func() string { return draft.serverURL },
+					maxLen:    credServerMaxLen,
+					keyboard:  ui.KeyboardURL,
+					returnKey: ui.ReturnNext,
+					autofill:  ui.AutofillNone,
+					onCommit: func(val string) {
+						draft.serverURL = strings.TrimSpace(val)
+					},
+				}, editingSig)
+			}
 
-		errText := draft.localError
-		if errText == "" && snapshot.Phase == app.SignInFailed {
-			errText = p.credentialsAuthError(snapshot.Error)
-		}
-		if errText != "" {
-			ui.Text(c.Key("auth-cred-error"), errText).FillWidth().Margin(18, 0, 0, 0).
-				FontSize(18).LineHeight(1.5).TextColor(paint(colors.Status.Error.Foreground))
-		}
+			p.renderCredentialsField(credentialsFieldSpec{
+				kind:       credFieldUsername,
+				region:     "cred-username",
+				fieldFocus: credUsernameField,
+				editFocus:  credUsernameEdit,
+				nextFocus:  credPasswordField,
+				label:      func() string { return p.text().Auth.UsernameLabel },
+				placeholder: func() string {
+					if entry.Auth.UsernamePlaceholder != "" {
+						return entry.Auth.UsernamePlaceholder
+					}
+					return p.text().Auth.UsernamePlaceholder
+				},
+				value:     func() string { return draft.username },
+				maxLen:    credUsernameMaxLen,
+				keyboard:  ui.KeyboardDefault,
+				returnKey: ui.ReturnNext,
+				autofill:  ui.AutofillUsername,
+				onCommit: func(val string) {
+					draft.username = strings.TrimSpace(val)
+				},
+			}, editingSig)
 
-		submitLabel := labels.SubmitCredentials
-		if busy {
-			submitLabel = labels.SubmittingCredentials
-		}
-		ui.Row(c.Key("auth-cred-actions")).Margin(32, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, submitLabel, "", credSubmitBtn, "cred-actions", func() {
-				v.submitCredentials()
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "cred-actions", func() {
-				v.Auth.CancelSignIn()
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+			p.renderCredentialsField(credentialsFieldSpec{
+				kind:        credFieldPassword,
+				region:      "cred-password",
+				fieldFocus:  credPasswordField,
+				editFocus:   credPasswordEdit,
+				nextFocus:   credSubmitBtn,
+				label:       func() string { return p.text().Auth.PasswordLabel },
+				placeholder: func() string { return p.text().Auth.PasswordPlaceholder },
+				value:       func() string { return draft.password },
+				maxLen:      credPasswordMaxLen,
+				keyboard:    ui.KeyboardDefault,
+				returnKey:   ui.ReturnDone,
+				autofill:    ui.AutofillPassword,
+				password:    true,
+				onCommit: func(val string) {
+					draft.password = val
+				},
+			}, editingSig)
+
+			ui.Dynamic(func() {
+				v.authSig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				snapshot := v.Auth.SignIn()
+				labels := cp.Assets.Text.Auth
+				busy := snapshot.Phase == app.SignInLoading
+				errText := draft.localError
+				if errText == "" && snapshot.Phase == app.SignInFailed {
+					errText = cp.credentialsAuthError(snapshot.Error)
+				}
+				if errText != "" {
+					ui.Text(errText).Key("auth-cred-error").Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.FontSize(18), s.LineHeight(1.5), s.TextColor(s.Palette.Danger))
+				}
+				submitLabel := labels.SubmitCredentials
+				if busy {
+					submitLabel = labels.SubmittingCredentials
+				}
+				ui.Row().Key("auth-cred-actions").Style(s.Margin(32, 0, 0, 0), s.Gap(16)).Children(func() {
+					cp.styledButton(submitLabel, "", credSubmitBtn, "cred-actions", func() {
+						v.submitCredentials()
+					}, cp.framelessButtonAppearance())
+					cp.styledButton(cp.Assets.Text.Cancel, "", app.CloseModal, "cred-actions", func() {
+						v.Auth.CancelSignIn()
+						p.State.Back()
+					}, cp.framelessButtonAppearance())
+				})
+			})
 		})
 	})
 }
@@ -200,110 +225,146 @@ type credentialsFieldSpec struct {
 	fieldFocus  app.FocusID
 	editFocus   app.FocusID
 	nextFocus   app.FocusID
-	label       string
-	placeholder string
-	value       string
+	label       func() string
+	placeholder func() string
+	value       func() string
 	maxLen      int
-	keyboard    ui.KeyboardType
-	returnKey   ui.ReturnKeyType
+	keyboard    ui.KeyboardKind
+	returnKey   ui.ReturnKeyKind
 	autofill    ui.AutofillKind
 	password    bool
-	busy        bool
 	onCommit    func(string)
 }
 
-func (p *PageContext) renderCredentialsField(c *ui.Context, spec credentialsFieldSpec) {
+func (p *PageContext) renderCredentialsField(spec credentialsFieldSpec, editingSig *ui.Memo[credentialsField]) {
 	v := p.host
 	draft := &v.credDraft
-	colors, d := p.Theme.Colors, p.uiColors()
 
-	ui.Column(c.Key("cred-group-" + spec.region)).FillWidth().Margin(20, 0, 0, 0).Gap(8).Children(func() {
-		ui.Text(c, spec.label).FontSize(16).FontWeight(500).TextColor(paint(colors.Text.Secondary))
-		if draft.editing == spec.kind {
-			ui.Row(c.Key(spec.region + "-edit-box")).FillWidth().Height(60).Padding(0, 22).
-				AlignItems(ui.Center).Radius(12).Background(paint(colors.Surface.Input)).
-				Border(1, paint(colors.Focus.Ring)).Shadow(0, 0, 0, 3, paint(colors.Focus.Ring)).Children(func() {
-				field := ui.TextInput(c.Key(spec.region+"-input"), &draft.input).Grow(1).MinWidth(0).Height(42).
-					Padding(0, 0).Border(0, ui.Transparent).Background(ui.Transparent).
-					FontSize(22).TextColor(paint(colors.Text.Primary)).
-					Label(spec.label).Placeholder(spec.placeholder).PlaceholderColor(paint(colors.Text.Muted)).
-					MaxLength(spec.maxLen).Keyboard(spec.keyboard).ReturnKey(spec.returnKey).
-					Capitalize(ui.CapitalizeNone).Autocorrect(false)
+	ui.Column().Key("cred-group-"+spec.region).Style(s.Width(s.Fill), s.Margin(20, 0, 0, 0), s.Gap(8)).Children(func() {
+		ui.Text(spec.label).Style(s.FontSize(16), s.FontWeight(500), s.TextColor(p.textSecondary))
+
+		ui.Show(func() bool { return editingSig.Get() == spec.kind }, func() {
+			inputSig := ui.NewSignal(draft.input)
+			ui.Row().Key(spec.region+"-edit-box").Style(
+				s.Width(s.Fill), s.Height(60), s.Padding(0, 22), s.Align(s.Center), s.Radius(12),
+				s.Background(p.surfaceInput),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Focus),
+				s.Dynamic(func() s.Attr {
+					return s.Shadow(s.BoxShadow{Spread: 3, Color: paint(p.currentTheme().Colors.Focus.Ring)})
+				}),
+			).Children(func() {
+				field := ui.TextInput(inputSig).
+					Placeholder(spec.placeholder()).
+					MaxLength(spec.maxLen).
+					Keyboard(spec.keyboard).
+					ReturnKey(spec.returnKey).
+					Capitalize(ui.CapitalizeNone).
+					Autocorrect(false)
 				if spec.autofill != ui.AutofillNone {
-					field.Autofill(spec.autofill)
+					field = field.Autofill(spec.autofill)
 				}
 				if spec.password {
-					field.Password()
+					field = field.Password(true)
 				}
-				field.OnChange(func() {
-					spec.onCommit(draft.input)
-					draft.localError = ""
+				field = field.OnChange(func() {
+					val := inputSig.Peek()
+					draft.input = val
+					spec.onCommit(val)
+					if draft.localError != "" {
+						draft.localError = ""
+						v.NotifyAuth()
+					}
 				}).OnTextKey(func(key ui.TextKey) bool {
 					switch key.Key {
 					case ui.KeyEnter:
-						spec.onCommit(key.Text())
-						draft.input = ""
-						draft.editing = credFieldNone
-						draft.localError = ""
-						v.State.Focus, v.reveal = spec.nextFocus, true
+						v.dispatch(func() {
+							spec.onCommit(key.Text())
+							draft.input = ""
+							draft.editing = credFieldNone
+							draft.localError = ""
+							v.State.Focus, v.reveal = spec.nextFocus, true
+						})
 						return true
 					case ui.KeyEscape:
-						draft.input = ""
-						draft.editing = credFieldNone
-						v.State.Focus, v.reveal = spec.fieldFocus, true
+						v.dispatch(func() {
+							draft.input = ""
+							draft.editing = credFieldNone
+							v.State.Focus, v.reveal = spec.fieldFocus, true
+						})
 						return true
 					default:
 						return false
 					}
 				})
+				el := field.Key(spec.region+"-input").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(42), s.Padding(0, 0),
+					s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent),
+					s.FontSize(22), s.TextColor(s.Palette.Text), s.PlaceholderColor(s.Palette.TextMuted),
+				).Label(spec.label())
+				p.bindTextInput(el, spec.editFocus, spec.region)
 				if p.active {
-					field.FocusRing(false)
-					field.FocusBind(&p.State.Focus, spec.editFocus)
-					field.Focus(ui.FocusOptions{PreventScroll: true})
+					el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 				}
 			})
-			return
-		}
-
-		display := spec.value
-		ink := paint(colors.Text.Primary)
-		if spec.password && display != "" {
-			display = strings.Repeat("\u2022", utf8.RuneCountInString(display))
-		}
-		if display == "" {
-			display = spec.placeholder
-			ink = paint(colors.Text.Muted)
-		}
-		accessible := spec.label
-		if !spec.password && spec.value != "" {
-			accessible = spec.label + ": " + spec.value
-		}
-		focused := p.paintFocus() == spec.fieldFocus
-		border := d.strongBorder
-		if focused {
-			border = paint(colors.Focus.Ring)
-		}
-		btn := ui.Button(c.Key(string(spec.fieldFocus)), "").Label(accessible).
-			FillWidth().Height(60).Padding(0, 22).Radius(12).
-			Background(paint(colors.Surface.Input)).Border(1, border).TextColor(ink).
-			OnClick(func() {
+		}, func() {
+			displayState := func() (display, accessible string, hasVal bool) {
+				v.authSig.Get()
+				val := spec.value()
+				label := spec.label()
+				display = val
+				if spec.password && display != "" {
+					display = strings.Repeat("\u2022", utf8.RuneCountInString(display))
+				}
+				if display == "" {
+					display = spec.placeholder()
+				} else {
+					hasVal = true
+				}
+				accessible = label
+				if !spec.password && val != "" {
+					accessible = label + ": " + val
+				}
+				return display, accessible, hasVal
+			}
+			inkFn := func() s.Color {
+				_, _, hasVal := displayState()
+				if hasVal {
+					return paint(p.currentTheme().Colors.Text.Primary)
+				}
+				return paint(p.currentTheme().Colors.Text.Muted)
+			}
+			btn := ui.Button("").Key(string(spec.fieldFocus)).Label(func() string {
+				_, accessible, _ := displayState()
+				return accessible
+			}).Style(
+				s.Width(s.Fill), s.Height(60), s.Padding(0, 22), s.Radius(12),
+				s.Background(p.surfaceInput), s.BorderWidth(1), s.TextColor(inkFn),
+				s.Dynamic(func() s.Attr {
+					if p.isFocused(spec.fieldFocus) {
+						ring := paint(p.currentTheme().Colors.Focus.Ring)
+						return s.Of(s.BorderColor(ring), s.Shadow(s.BoxShadow{Spread: 3, Color: ring}))
+					}
+					return s.Of(s.BorderColor(p.colors().strongBorder), s.Shadow(s.BoxShadow{}))
+				}),
+			).OnClick(func() {
 				p.dispatch(func() {
-					if spec.busy {
+					if v.Auth.SignIn().Phase == app.SignInLoading {
 						return
 					}
-					draft.input = spec.value
+					draft.input = spec.value()
 					draft.editing = spec.kind
 					draft.localError = ""
 					p.State.Focus = spec.editFocus
 				})
 			})
-		if focused {
-			btn.Shadow(0, 0, 0, 3, paint(colors.Focus.Ring))
-		}
-		p.bind(btn, spec.fieldFocus, spec.region)
-		btn.Children(func() {
-			ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-				ui.Text(c, display).Grow(1).MinWidth(0).SingleLine().FontSize(22).TextColor(ink)
+			p.bind(btn, spec.fieldFocus, spec.region)
+			btn.Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center)).Children(func() {
+					ui.Text(func() string {
+						display, _, _ := displayState()
+						return display
+					}).Style(s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.FontSize(22), s.TextColor(inkFn))
+				})
 			})
 		})
 	})
@@ -332,6 +393,7 @@ func (v *View) submitCredentials() {
 		if err != nil {
 			draft.localError = labels.ServerURLInvalid
 			v.State.Focus, v.reveal = credServerField, true
+			v.Notify()
 			return
 		}
 		serverURL = normalized
@@ -340,6 +402,7 @@ func (v *View) submitCredentials() {
 	if username == "" {
 		draft.localError = labels.UsernameRequired
 		v.State.Focus, v.reveal = credUsernameField, true
+		v.Notify()
 		return
 	}
 
@@ -351,6 +414,7 @@ func (v *View) submitCredentials() {
 		Username:  username,
 		Password:  draft.password,
 	}, v.dismissAfter(app.SignInCredentials))
+	v.Notify()
 }
 
 func (v *View) backFromCredentialsSignIn() bool {

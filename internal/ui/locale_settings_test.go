@@ -202,6 +202,11 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 		}
 	}
 
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	localeSettings := app.NewLocaleSettings(
 		store,
 		nil,
@@ -218,10 +223,10 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 				catalog.SyncActiveLocale(activeID)
 			}
 		},
-		func() {},
+		notify,
 	)
 
-	catalog = app.NewPluginCatalog(nil, plugin.NewCatalogClient("0.1.0", server.URL), nil, runOnMain, func() {})
+	catalog = app.NewPluginCatalog(nil, plugin.NewCatalogClient("0.1.0", server.URL), nil, runOnMain, notify)
 	catalog.SetInstaller(store, "0.1.0", func(pkg plugin.InstalledPackage) error {
 		if pkg.Locale != nil {
 			localeSettings.RegisterLocale(pkg.Locale)
@@ -254,6 +259,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 	// 1. Open Settings -> Appearance and open LanguagePicker.
 	state.Navigate(app.Route{Page: app.Settings, Section: "appearance"})
 	state.Focus = appearanceLanguageRow
+	view.Notify()
 	tester.Frame()
 	if assets.Text.SettingsTitle != "设置" {
 		t.Fatalf("expected initial ZH settings title, got %q", assets.Text.SettingsTitle)
@@ -266,6 +272,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 
 	// 2. Switch to built-in English -> live hot-swap updates sidebar, sections, and titles.
 	state.Focus = languagePickerOptionID(app.LocaleBuiltinEN)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -284,6 +291,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 	view.openLanguagePicker("")
 	tester.Frame()
 	state.Focus = languagePickerDiscoverBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -295,6 +303,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 	tester.Frame()
 
 	state.Focus = pluginsCatalogFocus("example/mikutv-locale-ja")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -302,6 +311,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 		t.Fatalf("expected catalog detail for locale repo, got %q", view.pluginsUI.selectedCatalogRepo)
 	}
 	state.Focus = pluginsDetailInstall
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -309,6 +319,7 @@ func TestLanguagePickerLiveSwitchAndLocalePluginDiscoveryFlow(t *testing.T) {
 		t.Fatalf("expected PluginInstallDialog, got %+v", state.Route)
 	}
 	state.Focus = pluginInstallConfirmBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return state.Page == app.LanguagePicker })

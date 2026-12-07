@@ -119,7 +119,8 @@ func (v *View) hasBackgroundPlaybackSession() bool {
 	return true
 }
 
-func (v *View) tickBackgroundAudio(c *ui.Context) {
+func (v *View) tickBackgroundAudio() {
+	c := ui.Current()
 	if !v.hasBackgroundPlaybackSession() {
 		return
 	}
@@ -141,9 +142,6 @@ func (v *View) tickBackgroundAudio(c *ui.Context) {
 		v.Catalog.PrepareArtwork([]string{cover})
 	}
 	v.syncNowPlaying(now)
-	if state.Playing || state.Loading || state.Switching {
-		c.After(backgroundAudioPoll)
-	}
 }
 
 func (v *View) syncNowPlaying(now time.Time) {

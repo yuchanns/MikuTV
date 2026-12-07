@@ -315,10 +315,10 @@ func TestTopShelfPublishingAndEntryRecovery(t *testing.T) {
 }
 
 type blockingTopShelfStore struct {
-	mu      sync.Mutex
-	started chan struct{}
-	release chan struct{}
-	saved   []string
+	mu       sync.Mutex
+	started  chan struct{}
+	release  chan struct{}
+	saved    []string
 	notifies int
 }
 

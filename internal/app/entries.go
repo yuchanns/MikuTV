@@ -91,6 +91,7 @@ func (s *State) UpdateEntries(entries []Entry) {
 		}
 	}
 	s.Revision++
+	s.notify()
 }
 
 func (s *State) Current() (Entry, bool) { return s.entry(s.CurrentEntry) }
@@ -108,6 +109,7 @@ func (s *State) OpenEntries(preferred string) {
 	s.Navigate(s.routes.Picker)
 	if _, ok := s.entry(preferred); ok {
 		s.Focus = EntryFocus(preferred)
+		s.notify()
 	}
 }
 

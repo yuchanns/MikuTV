@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -27,14 +28,24 @@ type catalogCardSize struct {
 
 var homeShelfCardSize = catalogCardSize{width: homeShelfCoverWidth, height: homeCardHeight, cover: homeCoverHeight, title: 21}
 
-func (p *PageContext) catalogViewport(loadingTail bool) []catalogWindow {
-	layout, y := &p.host.home.layout, p.scroll().Y
+var cardZoomTransition = ui.Transition{
+	Animation: ui.Animation{Duration: focusDuration},
+	Pose:      true,
+}
+
+var relatedCardShadowTransition = ui.Transition{
+	Animation: ui.Animation{Duration: 300 * time.Millisecond},
+	Shadow:    true,
+}
+
+func (p *PageContext) catalogViewport(loadingTail bool, scrollY float32, focus app.FocusID) []catalogWindow {
+	layout := &p.host.home.layout
 	windows := make([]catalogWindow, len(layout.sections))
-	focused, hasFocus := layout.byFocus[p.State.Focus]
+	focused, hasFocus := layout.byFocus[focus]
 	for index, section := range layout.sections {
 		grid := section.grid
 		total := grid.slots(len(section.cards), loadingTail && index == len(layout.sections)-1)
-		first, end := section.visibleRows(y, p.Height, total, 1)
+		first, end := section.visibleRows(scrollY, p.Height, total, 1)
 		window := catalogWindow{first: first, end: end, slots: total, focused: -1}
 		if hasFocus && focused.section == index && focused.item >= grid.podium {
 			window.focused = (focused.item - grid.podium) / grid.columns
@@ -44,28 +55,54 @@ func (p *PageContext) catalogViewport(loadingTail bool) []catalogWindow {
 	return windows
 }
 
-func (p *PageContext) catalogGrid(c *ui.Context, section catalogSection, window catalogWindow, last, refresh bool, current app.CatalogSnapshot) {
-	ui.Box(c.Key("catalog-grid/" + section.group.ID)).FillWidth().Height(section.height(window.slots)).Children(func() {
+type catalogGridWindowKey struct {
+	first, end  int
+	extraRow    int
+	showHeading bool
+}
+
+func (p *PageContext) catalogGrid(section catalogSection, sectionIdx int, loadingTail, last, refresh bool, current app.CatalogSnapshot) {
+	grid := section.grid
+	total := grid.slots(len(section.cards), loadingTail && last)
+	scroll := p.scroll()
+
+	ui.Box().Key("catalog-grid/"+section.group.ID).Style(s.Width(s.Fill), s.Height(section.height(total))).Children(func() {
 		if section.grid.podium != 0 {
-			p.catalogPodium(c, section)
+			p.catalogPodium(section)
 		}
-		if p.host.home.tab == "" && ((window.first < window.end && window.first == 0) || (refresh && p.State.Focus == homeRefresh)) {
-			p.catalogGridHeading(c, section.group.Title, refresh, current)
-		}
-		for row := window.first; row < window.end; row++ {
-			p.catalogGridRow(c, section, window, row, last, refresh, current)
-		}
-		if window.focused >= 0 {
-			for row := max(0, window.focused-1); row < min(window.focused+2, section.grid.rows(window.slots)); row++ {
-				if row < window.first || row >= window.end {
-					p.catalogGridRow(c, section, window, row, last, refresh, current)
+		ui.DynamicOn(func() catalogGridWindowKey {
+			y := scroll.Y()
+			focus := p.host.focusSig.Get()
+			first, end := section.visibleRows(y, p.Height, total, 1)
+			extraRow := -1
+			if pos, ok := p.host.home.layout.byFocus[focus]; ok && pos.section == sectionIdx && pos.item >= grid.podium {
+				focusedRow := (pos.item - grid.podium) / grid.columns
+				if focusedRow < first || focusedRow >= end {
+					extraRow = focusedRow
 				}
 			}
-		}
+			showHeading := p.host.home.tab == "" && ((first < end && first == 0) || (refresh && focus == homeRefresh))
+			return catalogGridWindowKey{first: first, end: end, extraRow: extraRow, showHeading: showHeading}
+		}, func(w catalogGridWindowKey) {
+			if w.showHeading {
+				p.catalogGridHeading(section.group.Title, refresh, current)
+			}
+			win := catalogWindow{first: w.first, end: w.end, slots: total, focused: w.extraRow}
+			for row := w.first; row < w.end; row++ {
+				p.catalogGridRow(section, win, row, last, refresh, current)
+			}
+			if w.extraRow >= 0 {
+				for row := max(0, w.extraRow-1); row < min(w.extraRow+2, section.grid.rows(total)); row++ {
+					if row < w.first || row >= w.end {
+						p.catalogGridRow(section, win, row, last, refresh, current)
+					}
+				}
+			}
+		})
 	})
 }
 
-func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, window catalogWindow, row int, last, refresh bool, current app.CatalogSnapshot) {
+func (p *PageContext) catalogGridRow(section catalogSection, window catalogWindow, row int, last, refresh bool, current app.CatalogSnapshot) {
 	grid := section.grid
 	start := grid.firstItem(row)
 	top := grid.heading + float32(row)*grid.stride()
@@ -79,18 +116,19 @@ func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, wind
 	draw := func() {
 		for index := start; index < end; index++ {
 			if index >= len(section.cards) {
-				p.catalogSkeleton(c, size)
+				p.catalogSkeleton(size)
 				continue
 			}
 			var direction func(app.Direction) bool
 			goUp := refresh && row == 0 && index == min(len(section.cards), grid.columns)-1
 			if scrollsAcross || goUp || goDown {
+				idx := index
 				direction = func(key app.Direction) bool {
 					if scrollsAcross {
 						switch key {
 						case app.Left:
-							if index > start {
-								p.host.moveFocus(section.cards[index-1], key, true)
+							if idx > start {
+								p.host.moveFocus(section.cards[idx-1], key, true)
 								return true
 							}
 							if p.left.Focus != "" {
@@ -98,8 +136,8 @@ func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, wind
 								return true
 							}
 						case app.Right:
-							if index+1 < min(end, len(section.cards)) {
-								p.host.moveFocus(section.cards[index+1], key, true)
+							if idx+1 < min(end, len(section.cards)) {
+								p.host.moveFocus(section.cards[idx+1], key, true)
 							}
 							return true
 						}
@@ -117,7 +155,7 @@ func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, wind
 						p.host.Catalog.LoadMore()
 						if (len(section.cards)-grid.podium)%grid.columns == 0 {
 							loadingEnd := section.top + section.height(grid.slots(len(section.cards), true))
-							scroll.ScrollTo(scroll.X, max(scroll.Y, loadingEnd-p.Height), focusScroll)
+							scroll.ScrollTo(scroll.X(), max(scroll.Y(), loadingEnd-p.Height), focusScroll)
 						}
 					case failed:
 						p.host.moveFocus(homeRetry, app.Down, true)
@@ -128,10 +166,10 @@ func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, wind
 				}
 			}
 			if grid.podium != 0 {
-				p.catalogRankingRow(c, section.cards[index], section.group.Items[index], section.group.Items, index, index+1, size.width, direction)
+				p.catalogRankingRow(section.cards[index], section.group.Items[index], section.group.Items, index, index+1, size.width, direction)
 				continue
 			}
-			p.catalogCardInList(c, section.cards[index], homeCards, section.group.Items[index], section.group.Items, index, size, direction)
+			p.catalogCardInList(section.cards[index], homeCards, section.group.Items[index], section.group.Items, index, size, direction)
 		}
 	}
 	key := "catalog-row/" + strconv.Itoa(row)
@@ -144,17 +182,16 @@ func (p *PageContext) catalogGridRow(c *ui.Context, section catalogSection, wind
 		}
 		scroll := home.rowScrolls[scrollKey]
 		if scroll == nil {
-			scroll = &ui.ScrollState{}
+			scroll = ui.NewScrollState()
 			home.rowScrolls[scrollKey] = scroll
 		}
-		ui.ScrollHorizontal(c.Key(key)).Absolute().Left(grid.left).Right(0).Top(top).Height(grid.height).
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Position(s.Absolute), s.Left(grid.left), s.Right(0), s.Top(top), s.Height(grid.height)).Key(key).
 			TrackScroll(scroll).Children(func() {
-			ui.Row(c).Width(width).Height(grid.height).Gap(grid.gap).Children(draw)
+			ui.Row().Style(s.Width(width), s.Height(grid.height), s.Gap(grid.gap)).Children(draw)
 		})
 		return
 	}
-	ui.Row(c.Key(key)).Absolute().Left(grid.left).Right(homeGridRight).Top(top).
-		Height(grid.height).Gap(grid.gap).Children(draw)
+	ui.Row().Key(key).Style(s.Position(s.Absolute), s.Left(grid.left), s.Right(homeGridRight), s.Top(top), s.Height(grid.height), s.Gap(grid.gap)).Children(draw)
 }
 
 func (p *PageContext) catalogShelfVisible(index int, y float32) bool {
@@ -162,52 +199,60 @@ func (p *PageContext) catalogShelfVisible(index int, y float32) bool {
 	return top+homeShelfHeight >= y-homeShelfHeight && top < y+p.Height+homeShelfHeight
 }
 
-func (p *PageContext) catalogShelf(c *ui.Context, shelf catalogShelf, idx int, scroll float32) {
-	if !p.catalogShelfVisible(idx, scroll) {
-		ui.Box(c.Key("home-shelf/" + shelf.id)).Height(homeShelfHeight)
-		return
-	}
-	colors, text := p.Theme.Colors, p.Assets.Text
-	ui.Column(c.Key("home-shelf/"+shelf.id)).FillWidth().Height(homeShelfHeight).Padding(homeShelfTop, 0, 0, 103).
-		Children(func() {
-			ui.Row(c).FillWidth().Padding(0, 79, 0, 0).Height(40).Gap(18).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, shelf.title).FontSize(27).FontWeight(550).LetterSpacing(1.5)
-				ui.Text(c, shelf.note).FontSize(15).LetterSpacing(0.5).Translate(0, 5).TextColor(paint(colors.Text.Secondary))
-				ui.Spacer(c).Grow(1)
-				p.styledButton(c, text.Home.SeeAll, "", app.FocusID("home/shelf/"+shelf.id), shelf.id, func() {
-					if shelf.id == "continue" && p.State.Allows(app.RouteSpec{RequiresEntry: true, Capability: provider.AccountHistory.Capability()}) {
-						p.State.Push(libraryRoute(provider.AccountHistory))
-						return
-					}
-					if shelf.id == "following" && p.State.Allows(app.RouteSpec{RequiresEntry: true, Capability: provider.BrowseFollowing}) {
-						p.State.Navigate(app.Route{Page: app.Following})
-						return
-					}
-					p.openCatalogAction(shelf.id, shelf.title, shelf.items)
-				}, buttonAppearance{
-					height: 40, radius: 8, fontSize: 17,
-					background: ui.Transparent, foreground: paint(colors.Text.Muted),
-				}).Width(92).Center()
+func (p *PageContext) catalogShelf(shelf catalogShelf, idx int) {
+	scroll := p.scroll()
+	ui.Show(func() bool {
+		return p.catalogShelfVisible(idx, scroll.Y())
+	}, func() {
+		colors, text := p.Theme.Colors, p.Assets.Text
+		ui.Column().Key("home-shelf/"+shelf.id).Style(s.Width(s.Fill), s.Height(homeShelfHeight), s.Padding(homeShelfTop, 0, 0, 103)).
+			Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 79, 0, 0), s.Height(40), s.Gap(18), s.Align(s.Center)).Children(func() {
+					ui.Text(shelf.title).Style(s.FontSize(27), s.FontWeight(550), s.LetterSpacing(1.5))
+					ui.Text(shelf.note).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(paint(colors.Text.Secondary)), s.Y(5))
+					ui.Spacer().Style(s.Grow(1))
+					p.styledButton(text.Home.SeeAll, "", app.FocusID("home/shelf/"+shelf.id), shelf.id, func() {
+						if shelf.id == "continue" && p.State.Allows(app.RouteSpec{RequiresEntry: true, Capability: provider.AccountHistory.Capability()}) {
+							p.State.Push(libraryRoute(provider.AccountHistory))
+							return
+						}
+						if shelf.id == "following" && p.State.Allows(app.RouteSpec{RequiresEntry: true, Capability: provider.BrowseFollowing}) {
+							p.State.Navigate(app.Route{Page: app.Following})
+							return
+						}
+						p.openCatalogAction(shelf.id, shelf.title, shelf.items)
+					}, buttonAppearance{
+						height: 40, radius: 8, fontSize: 17,
+						background: s.Transparent, foreground: paint(colors.Text.Muted),
+					}).Style(s.Width(92), s.Align(s.Center), s.Justify(s.Center))
+				})
+				ui.Box().Style(s.Height(homeShelfHeading - 40))
+				if len(shelf.items) == 0 {
+					ui.Text(text.EmptyTitle).Style(s.Margin(26, 0, 0, 4), s.FontSize(22), s.TextColor(paint(colors.Text.Secondary)))
+					return
+				}
+				home := &p.host.home
+				if home.shelfScrolls == nil {
+					home.shelfScrolls = make(map[string]*ui.ScrollState)
+				}
+				shelfScroll := home.shelfScrolls[shelf.id]
+				if shelfScroll == nil {
+					shelfScroll = ui.NewScrollState()
+					home.shelfScrolls[shelf.id] = shelfScroll
+				}
+				p.catalogStrip(shelf.id, shelf.items[:min(homeShelfLimit, len(shelf.items))], shelfScroll)
 			})
-			ui.Box(c).Height(homeShelfHeading - 40)
-			if len(shelf.items) == 0 {
-				ui.Text(c, text.EmptyTitle).Margin(26, 0, 0, 4).FontSize(22).TextColor(paint(colors.Text.Secondary))
-				return
-			}
-			home := &p.host.home
-			if home.shelfScrolls == nil {
-				home.shelfScrolls = make(map[string]*ui.ScrollState)
-			}
-			scroll := home.shelfScrolls[shelf.id]
-			if scroll == nil {
-				scroll = &ui.ScrollState{}
-				home.shelfScrolls[shelf.id] = scroll
-			}
-			p.catalogStrip(c, shelf.id, shelf.items[:min(homeShelfLimit, len(shelf.items))], scroll)
-		})
+	}, func() {
+		ui.Box().Key("home-shelf/" + shelf.id).Style(s.Height(homeShelfHeight))
+	})
 }
 
-func (p *PageContext) catalogStrip(c *ui.Context, shelf string, items []provider.MediaItem, scroll *ui.ScrollState) {
+type stripWindowKey struct {
+	first, end int
+	extraIdx   int
+}
+
+func (p *PageContext) catalogStrip(shelf string, items []provider.MediaItem, scroll *ui.ScrollState) {
 	cardWidth := homeShelfCardSize.width
 	region, viewport := shelf, p.Width-103
 	top, left, gap := float32(0), float32(0), float32(homeShelfGap)
@@ -216,167 +261,197 @@ func (p *PageContext) catalogStrip(c *ui.Context, shelf string, items []provider
 		top, left, gap = 6, 4, 27
 	}
 	stride := cardWidth + gap
-	first, end := visibleItemRange(scroll.X-left, viewport, stride, len(items), 2)
-	focused := -1
-	for i, item := range items {
-		if p.State.Focus == catalogCardFocus(shelf, item.Ref) {
-			focused = i
-			break
-		}
-	}
 	width := left + float32(len(items))*stride - gap + 20
-	ui.ScrollHorizontal(c.Key("catalog-strip/"+shelf)).FillWidth().Height(homeCardHeight+top).
-		Margin(min(top, 2), 0, 0, 0).TrackScroll(scroll).Children(func() {
-		ui.Box(c).Width(width).Height(homeCardHeight + top).Children(func() {
-			draw := func(i int) {
-				item := items[i]
-				id := catalogCardFocus(shelf, item.Ref)
-				ui.Box(c.Key("strip-card/"+string(id))).Absolute().Top(top).Left(left+float32(i)*stride).
-					Size(cardWidth, homeCardHeight).Children(func() {
-					if shelf != videoDetailRelatedShelf {
-						p.catalogCardInList(c, id, region, item, items, i, homeShelfCardSize, nil)
-					} else {
-						p.catalogCard(c, id, region, item, homeShelfCardSize, nil)
-					}
-				})
-			}
-			for i := first; i < end; i++ {
-				draw(i)
-			}
-			if focused >= 0 {
-				for i := max(0, focused-1); i < min(len(items), focused+2); i++ {
-					if i < first || i >= end {
-						draw(i)
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(homeCardHeight+top), s.Margin(min(top, 2), 0, 0, 0)).Key("catalog-strip/" + shelf).
+		TrackScroll(scroll).Children(func() {
+		ui.Box().Style(s.Width(width), s.Height(homeCardHeight+top)).Children(func() {
+			ui.DynamicOn(func() stripWindowKey {
+				first, end := visibleItemRange(scroll.X()-left, viewport, stride, len(items), 2)
+				focus := p.host.focusSig.Get()
+				extra := -1
+				for i, item := range items {
+					if focus == catalogCardFocus(shelf, item.Ref) {
+						if i < first || i >= end {
+							extra = i
+						}
+						break
 					}
 				}
-			}
+				return stripWindowKey{first: first, end: end, extraIdx: extra}
+			}, func(w stripWindowKey) {
+				draw := func(i int) {
+					item := items[i]
+					id := catalogCardFocus(shelf, item.Ref)
+					ui.Box().Key("strip-card/"+string(id)).
+						Style(s.Position(s.Absolute), s.Top(top), s.Left(left+float32(i)*stride), s.Width(cardWidth), s.Height(homeCardHeight)).Children(func() {
+						if shelf != videoDetailRelatedShelf {
+							p.catalogCardInList(id, region, item, items, i, homeShelfCardSize, nil)
+						} else {
+							p.catalogCard(id, region, item, homeShelfCardSize, nil)
+						}
+					})
+				}
+				for i := w.first; i < w.end; i++ {
+					draw(i)
+				}
+				if w.extraIdx >= 0 {
+					for i := max(0, w.extraIdx-1); i < min(len(items), w.extraIdx+2); i++ {
+						if i < w.first || i >= w.end {
+							draw(i)
+						}
+					}
+				}
+			})
 		})
 	})
 }
 
-func (p *PageContext) catalogCard(c *ui.Context, id app.FocusID, region string, item provider.MediaItem, size catalogCardSize, direction func(app.Direction) bool) {
-	p.catalogCardInList(c, id, region, item, nil, 0, size, direction)
+func (p *PageContext) catalogCard(id app.FocusID, region string, item provider.MediaItem, size catalogCardSize, direction func(app.Direction) bool) {
+	p.catalogCardInList(id, region, item, nil, 0, size, direction)
 }
 
-func (p *PageContext) catalogCardInList(c *ui.Context, id app.FocusID, region string, item provider.MediaItem, list []provider.MediaItem, index int, size catalogCardSize, direction func(app.Direction) bool) {
+func (p *PageContext) catalogCardInList(id app.FocusID, region string, item provider.MediaItem, list []provider.MediaItem, index int, size catalogCardSize, direction func(app.Direction) bool) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	related := region == videoDetailRelatedRegion
-	card := ui.Button(c.Key(string(id)), "").Size(size.width, size.height).Shrink(0).Padding(0, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).Label(item.Title)
+	card := ui.Button("").Key(string(id)).Style(s.Width(size.width), s.Height(size.height), s.NoShrink(true), s.Padding(0, 0), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent)).Label(item.Title)
 	if p.canOpenVideoDetail(item.Ref) {
 		card.OnClick(func() { p.dispatch(func() { p.openMediaFromList(item, list, index) }) })
 	}
 	p.bindDirection(card, id, region, direction)
 	card.Children(func() {
-		ui.Column(c).Fill().Children(func() {
-			scale, stroke := float32(1), ui.Transparent
-			focused := p.paintFocus() == id
-			if focused {
-				scale, stroke = 1.035, paint(colors.Focus.Ring)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			coverAttrs := []s.Attr{
+				s.Width(s.Fill), s.Height(size.cover), s.Radius(13), s.Overflow(s.Clip), s.Background(d.coverFill),
 			}
-			cover := ui.Box(c.Key("card-cover")).FillWidth().Height(size.cover).Radius(13).Clip().
-				Background(d.coverFill)
 			if related {
-				shadow := withAlpha(colors.Overlay.Shadow, 0x22)
-				offset, blur := float32(8), float32(24)
-				if focused {
-					shadow = withAlpha(colors.Overlay.Shadow, 0x66)
-					offset, blur = 14, 36
-				}
-				animation := ui.Animation{Duration: 300 * time.Millisecond}
-				cover.Shadow(0, cover.AnimateTo("shadow-offset", offset, animation),
-					cover.AnimateTo("shadow-blur", blur, animation), 0, cover.AnimateColor("shadow-ink", shadow, animation))
-				cover.Shadow(0, 0, 0, 3, cover.AnimateColor("focus-ring", stroke, animation))
+				coverAttrs = append(coverAttrs,
+					ui.Animate(&relatedCardShadowTransition),
+					s.Dynamic(func() s.Attr {
+						th := p.currentTheme()
+						focused := p.isFocused(id)
+						shadow := withAlpha(th.Colors.Overlay.Shadow, 0x22)
+						offset, blur := float32(8), float32(24)
+						stroke := s.Transparent
+						if focused {
+							shadow = withAlpha(th.Colors.Overlay.Shadow, 0x66)
+							offset, blur = 14, 36
+							stroke = paint(th.Colors.Focus.Ring)
+						}
+						return s.Shadow(
+							s.BoxShadow{Y: offset, Blur: blur, Color: shadow},
+							s.BoxShadow{Spread: 3, Color: stroke},
+						)
+					}),
+				)
 			}
+			cover := ui.Box().Key("card-cover").Style(coverAttrs...)
 			cover.Children(func() {
-				if image := p.catalogCover(item.CoverURL); image != nil {
-					photo := ui.Image(c.Key("card-photo"), image).Fill().Fit(ui.Cover)
-					zoom := photo.AnimateTo("focus-zoom", scale, ui.Animation{Duration: focusDuration})
-					photo.Scale(zoom, zoom)
-					ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: ui.Transparent, At: 0.55}},
-					})
-				}
+				coverImg := p.coverImage(item.CoverURL)
+				ui.Show(func() bool { return coverImg() != nil }, func() {
+					ui.Image(coverImg).Fit(ui.Cover).Key("card-photo").Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						ui.Animate(&cardZoomTransition),
+						s.Scale(func() float32 {
+							if p.isFocused(id) {
+								return 1.035
+							}
+							return 1
+						}),
+					)
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: s.Transparent, At: 0.55}},
+					}))
+				})
 				if item.DurationSeconds != nil {
-					duration := ui.Text(c, catalogDuration(*item.DurationSeconds)).Absolute().Right(13).Bottom(12).
-						ZIndex(1).FontSize(14).LetterSpacing(0.7).TextColor(paint(colors.Playback.Foreground))
+					bottom := float32(12)
 					if related {
-						duration.Bottom(14)
+						bottom = 14
 					}
+					ui.Text(catalogDuration(*item.DurationSeconds)).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(bottom), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.7), s.TextColor(paint(colors.Playback.Foreground)))
 				}
 				if item.Quality != "" {
-					tag := ui.Text(c, item.Quality).Absolute().Left(12).Top(12).ZIndex(1).Padding(3, 7).
-						FontSize(11).LetterSpacing(1).Radius(4).Border(1, d.badgeBorder).
-						Background(d.badgeFill).TextColor(paint(colors.Playback.Foreground))
-					if related {
-						tag.Padding(4, 7).FontWeight(400)
+					tagAttrs := []s.Attr{
+						s.Position(s.Absolute), s.Left(12), s.Top(12), s.ZIndex(1),
+						s.FontSize(11), s.LetterSpacing(1), s.Radius(4),
+						s.BorderWidth(1), s.BorderColor(d.badgeBorder),
+						s.Background(d.badgeFill), s.TextColor(paint(colors.Playback.Foreground)),
 					}
+					if related {
+						tagAttrs = append(tagAttrs, s.Padding(4, 7), s.FontWeight(400))
+					} else {
+						tagAttrs = append(tagAttrs, s.Padding(3, 7))
+					}
+					ui.Text(item.Quality).Style(tagAttrs...)
 				}
 				if item.ProgressSeconds != nil && item.DurationSeconds != nil && *item.DurationSeconds > 0 {
 					progress := min(1, float32(*item.ProgressSeconds)/float32(*item.DurationSeconds))
-					ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(3).ZIndex(1).
-						Background(paint(colors.Playback.Track))
-					ui.Box(c).Absolute().Bottom(0).Left(0).Size(size.width*progress, 3).ZIndex(1).
-						Background(paint(colors.Playback.Progress))
+					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(3), s.ZIndex(1), s.Background(paint(colors.Playback.Track)))
+					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.ZIndex(1), s.Background(paint(colors.Playback.Progress)), s.Width(size.width*progress), s.Height(3))
 				}
 				if !related {
-					ring := ui.Box(c.Key("card-focus")).Absolute().Left(0).Top(0).Fill().ZIndex(1).Radius(13)
-					ring.Border(4, ring.AnimateColor("focus-ring", stroke, ui.Animation{Duration: focusDuration, NonMotion: true}))
+					ui.Box().Key("card-focus").Style(
+						s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+						s.ZIndex(1), s.Radius(13), s.BorderWidth(4),
+						ui.Animate(&focusColorTransition),
+						s.BorderColor(func() s.Color {
+							if p.isFocused(id) {
+								return paint(p.currentTheme().Colors.Focus.Ring)
+							}
+							return s.Transparent
+						}),
+					)
 				}
 			})
-			ui.Text(c, item.Title).FillWidth().Margin(16, 0, 9, 0).FontSize(size.title).FontWeight(500).
-				LetterSpacing(0.3).SingleLine()
-			p.catalogCardMetadata(c, item, size.width)
+			ui.Text(item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(size.title), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))
+			p.catalogCardMetadata(item, size.width)
 		})
 	})
 }
 
-func (p *PageContext) catalogCardMetadata(c *ui.Context, item provider.MediaItem, width float32) {
+func (p *PageContext) catalogCardMetadata(item provider.MediaItem, width float32) {
 	colors, text := p.Theme.Colors, p.Assets.Text.Home
 	related := p.Location.Page == app.VideoDetail
 	ink := paint(colors.Text.Secondary)
-	ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {
 		hasCreator := item.Creator != nil && !item.Creator.HideName && strings.TrimSpace(item.Creator.Name) != ""
 		if hasCreator {
 			if related {
-				ui.Box(c).Size(17, 17).Shrink(0).Radius(8.5).Clip().Center().
-					Background(paint(colors.Surface.Raised)).Children(func() {
-					if portrait := p.catalogCover(item.Creator.AvatarURL); portrait != nil {
-						ui.Image(c, portrait).Fill().Fit(ui.Cover)
-					} else {
-						ui.Icon(c, p.Assets.Icon("user")).Size(10, 10).TextColor(ink)
-					}
+				ui.Box().Style(s.Width(17), s.Height(17), s.NoShrink(true), s.Radius(8.5), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(paint(colors.Surface.Raised))).Children(func() {
+					portrait := p.coverImage(item.Creator.AvatarURL)
+					ui.Show(func() bool { return portrait() != nil }, func() {
+						ui.Image(portrait).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					}, func() {
+						ui.Icon(p.Assets.Icon("user")).Style(s.Width(10), s.Height(10), s.TextColor(ink))
+					})
 				})
 			} else {
-				p.catalogCreatorPortrait(c, item.Creator.AvatarURL)
+				p.catalogCreatorPortrait(item.Creator.AvatarURL)
 			}
-			ui.Text(c, item.Creator.Name).Shrink(1).MaxWidth(0.62 * width).
-				FontSize(15).SingleLine().TextColor(ink)
+			ui.Text(item.Creator.Name).Style(s.Shrink(1), s.MaxWidth(0.62*width), s.FontSize(15), s.SingleLine(true), s.TextColor(ink))
 		}
 		if item.Views != nil {
 			if hasCreator {
-				ui.Text(c, "\u00b7").FontSize(15).TextColor(ink)
+				ui.Text("\u00b7").Style(s.FontSize(15), s.TextColor(ink))
 			}
-			ui.Text(c, catalogViews(*item.Views, text)+text.Plays).FontSize(15).SingleLine().TextColor(ink)
+			ui.Text(catalogViews(*item.Views, text)+text.Plays).Style(s.FontSize(15), s.SingleLine(true), s.TextColor(ink))
 		}
 	})
 }
 
-func (p *PageContext) catalogCreatorPortrait(c *ui.Context, location string) {
-	ui.Box(c).Size(17, 17).Shrink(0).Radius(8.5).Clip().
-		Background(withAlpha(p.Theme.Colors.Text.Secondary, 0x40)).Children(func() {
-		if avatar := p.catalogCover(location); avatar != nil {
-			ui.Image(c, avatar).Fill().Fit(ui.Cover)
-		}
+func (p *PageContext) catalogCreatorPortrait(location string) {
+	ui.Box().Style(s.Width(17), s.Height(17), s.NoShrink(true), s.Radius(8.5), s.Overflow(s.Clip), s.Background(withAlpha(p.Theme.Colors.Text.Secondary, 0x40))).Children(func() {
+		avatar := p.coverImage(location)
+		ui.Show(func() bool { return avatar() != nil }, func() {
+			ui.Image(avatar).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+		})
 	})
 }
 
-func (p *PageContext) catalogSkeleton(c *ui.Context, size catalogCardSize) {
+func (p *PageContext) catalogSkeleton(size catalogCardSize) {
 	colors := p.Theme.Colors
-	ui.Column(c).Size(size.width, size.height).Shrink(0).Children(func() {
-		ui.Box(c).FillWidth().Height(size.cover).Radius(13).
-			Gradient(paint(colors.Surface.Panel), paint(colors.Surface.Raised), 120)
-		ui.Box(c).Size(size.width*0.73, 12).Margin(18, 0, 10, 0).Radius(4).Background(paint(colors.Hover.Background))
-		ui.Box(c).Size(size.width*0.43, 9).Radius(4).Background(paint(colors.Surface.Raised))
+	ui.Column().Style(s.Width(size.width), s.Height(size.height), s.NoShrink(true)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(size.cover), s.Radius(13), ui.GradientFill(ui.LinearGradient{From: paint(colors.Surface.Panel), To: paint(colors.Surface.Raised), Angle: 120}))
+		ui.Box().Style(s.Width(size.width*0.73), s.Height(12), s.Margin(18, 0, 10, 0), s.Radius(4), s.Background(paint(colors.Hover.Background)))
+		ui.Box().Style(s.Width(size.width*0.43), s.Height(9), s.Radius(4), s.Background(paint(colors.Surface.Raised)))
 	})
 }

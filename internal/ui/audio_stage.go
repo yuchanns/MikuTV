@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -219,7 +220,7 @@ func audioStageSubtitle(item playbackItem) string {
 	return strings.Join(parts, " · ")
 }
 
-func (p *PageContext) renderAudioStage(c *ui.Context, state app.PlaybackState, item playbackItem) {
+func (p *PageContext) renderAudioStage(state app.PlaybackState, item playbackItem) {
 	s := &p.host.player
 	colors := p.Theme.Colors
 	var cover *ui.Bitmap
@@ -238,15 +239,14 @@ func (p *PageContext) renderAudioStage(c *ui.Context, state app.PlaybackState, i
 
 	// Keep the outermost stage container 100% opaque Surface.Canvas so OLED pause
 	// dimming on the inner canvas never leaks underlying transparent window pixels.
-	ui.Box(c.Key("audio-stage")).Absolute().Top(0).Left(0).Fill().ZIndex(0).
-		Background(paint(colors.Surface.Canvas)).Clip().IgnoreInput(true).Children(func() {
-		inner := ui.Box(c.Key("audio-stage-canvas")).Absolute().Top(0).Left(0).Fill()
+	ui.Box().Key("audio-stage").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.ZIndex(0), style.Background(paint(colors.Surface.Canvas)), style.Overflow(style.Clip)).IgnoreInput(true).Children(func() {
+		inner := ui.Box().Key("audio-stage-canvas").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill))
 		if state.AudioDimmed {
-			inner.Opacity(audioPauseDimOpacity)
+			inner.Style(ui.LiveOpacity(audioPauseDimOpacity))
 		}
 		inner.Children(func() {
 			if ambient != nil {
-				ui.Image(c.Key("audio-ambient"), ambient).Absolute().Top(0).Left(0).Fill().Fit(ui.Cover)
+				ui.Image(ambient).Fit(ui.Cover).Key("audio-ambient").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill))
 			}
 			cues := s.content.cues
 			title := item.item.Title
@@ -254,15 +254,15 @@ func (p *PageContext) renderAudioStage(c *ui.Context, state app.PlaybackState, i
 			compact := p.Width < 1500
 
 			if len(cues) == 0 && s.content.subtitleQuery == nil {
-				p.renderAudioStageArtworkOnly(c, cover, title, sub, compact)
+				p.renderAudioStageArtworkOnly(cover, title, sub, compact)
 				return
 			}
-			p.renderAudioStageLyricsSplit(c, cover, title, sub, cues, state.Position, compact)
+			p.renderAudioStageLyricsSplit(cover, title, sub, cues, state.Position, compact)
 		})
 	})
 }
 
-func (p *PageContext) renderAudioCoverSquare(c *ui.Context, key string, cover *ui.Bitmap, size, radius float32) {
+func (p *PageContext) renderAudioCoverSquare(key string, cover *ui.Bitmap, size, radius float32) {
 	colors := p.Theme.Colors
 	shadow := withAlpha(colors.Overlay.Shadow, 0x99)
 	border := withAlpha(colors.Text.Primary, 0x1e)
@@ -270,38 +270,36 @@ func (p *PageContext) renderAudioCoverSquare(c *ui.Context, key string, cover *u
 		shadow = withAlpha(colors.Overlay.Shadow, 0x38)
 		border = withAlpha(colors.Text.Primary, 0x14)
 	}
-	box := ui.Box(c.Key(key)).Size(size, size).Radius(radius).Clip().
-		Background(paint(colors.Surface.Panel)).Border(1, border).Shadow(0, 28, 68, 0, shadow)
+	box := ui.Box().Key(key).Style(style.Width(size), style.Height(size), style.Radius(radius), style.Overflow(style.Clip), style.Background(paint(colors.Surface.Panel)), style.BorderWidth(1), style.BorderColor(border), style.Shadow(style.BoxShadow{X: 0, Y: 28, Blur: 68, Spread: 0, Color: shadow}))
 	box.Children(func() {
 		if cover != nil {
-			ui.Image(c, cover).Fill().Fit(ui.Cover)
+			ui.Image(cover).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
 		} else {
-			ui.Box(c).Fill().Center().Children(func() {
-				ui.Icon(c, p.Assets.Icon("stage-audio")).Size(size*0.24, size*0.24).TextColor(paint(colors.Text.Muted))
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("stage-audio")).Style(style.Width(size*0.24), style.Height(size*0.24), style.TextColor(paint(colors.Text.Muted)))
 			})
 		}
 	})
 }
 
-func (p *PageContext) renderAudioStageArtworkOnly(c *ui.Context, cover *ui.Bitmap, title, sub string, compact bool) {
+func (p *PageContext) renderAudioStageArtworkOnly(cover *ui.Bitmap, title, sub string, compact bool) {
 	colors := p.Theme.Colors
 	coverSize := float32(490)
 	if compact {
 		coverSize = 420
 	}
-	ui.Column(c.Key("audio-stage-centered")).Absolute().Top(0).Left(0).Fill().
-		Center().Padding(0, 80, 0, 80).Children(func() {
-		p.renderAudioCoverSquare(c, "audio-cover-hero", cover, coverSize, 22)
-		ui.Column(c).Margin(36, 0, 0, 0).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(40).FontWeight(650).MaxLines(1).TextColor(paint(colors.Text.Primary))
+	ui.Column().Key("audio-stage-centered").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Padding(0, 80, 0, 80)).Children(func() {
+		p.renderAudioCoverSquare("audio-cover-hero", cover, coverSize, 22)
+		ui.Column().Style(style.Margin(36, 0, 0, 0), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(title).Style(style.FontSize(40), style.FontWeight(650), style.MaxLines(1), style.TextColor(paint(colors.Text.Primary)))
 			if sub != "" {
-				ui.Text(c, sub).FontSize(22).MaxLines(1).TextColor(paint(colors.Text.Secondary))
+				ui.Text(sub).Style(style.FontSize(22), style.MaxLines(1), style.TextColor(paint(colors.Text.Secondary)))
 			}
 		})
 	})
 }
 
-func (p *PageContext) renderAudioStageLyricsSplit(c *ui.Context, cover *ui.Bitmap, title, sub string, cues []provider.SubtitleCue, position float64, compact bool) {
+func (p *PageContext) renderAudioStageLyricsSplit(cover *ui.Bitmap, title, sub string, cues []provider.SubtitleCue, position float64, compact bool) {
 	colors := p.Theme.Colors
 	coverSize := float32(490)
 	padLeft, padRight, gap := float32(140), float32(124), float32(108)
@@ -315,18 +313,17 @@ func (p *PageContext) renderAudioStageLyricsSplit(c *ui.Context, cover *ui.Bitma
 	startIdx := max(0, activeIdx-windowHalf)
 	endIdx := min(len(cues), activeIdx+windowHalf+1)
 
-	ui.Row(c.Key("audio-stage-split")).Absolute().Top(0).Left(0).Fill().
-		Padding(0, padRight, 0, padLeft).Gap(gap).AlignItems(ui.Center).Children(func() {
-		ui.Column(c.Key("audio-stage-left")).Width(coverSize).Shrink(0).Children(func() {
-			p.renderAudioCoverSquare(c, "audio-cover-square", cover, coverSize, 22)
-			ui.Column(c).Margin(30, 0, 0, 0).Gap(10).Children(func() {
-				ui.Text(c, title).FontSize(34).FontWeight(650).MaxLines(1).TextColor(paint(colors.Text.Primary))
+	ui.Row().Key("audio-stage-split").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, padRight, 0, padLeft), style.Gap(gap), style.Align(style.Center)).Children(func() {
+		ui.Column().Key("audio-stage-left").Style(style.Width(coverSize), style.NoShrink(true)).Children(func() {
+			p.renderAudioCoverSquare("audio-cover-square", cover, coverSize, 22)
+			ui.Column().Style(style.Margin(30, 0, 0, 0), style.Gap(10)).Children(func() {
+				ui.Text(title).Style(style.FontSize(34), style.FontWeight(650), style.MaxLines(1), style.TextColor(paint(colors.Text.Primary)))
 				if sub != "" {
-					ui.Text(c, sub).FontSize(21).MaxLines(1).TextColor(paint(colors.Text.Secondary))
+					ui.Text(sub).Style(style.FontSize(21), style.MaxLines(1), style.TextColor(paint(colors.Text.Secondary)))
 				}
 			})
 		})
-		ui.Column(c.Key("audio-stage-lyrics")).Grow(1).MinWidth(0).Gap(36).Children(func() {
+		ui.Column().Key("audio-stage-lyrics").Style(style.Grow(1), style.MinWidth(0), style.Gap(36)).Children(func() {
 			for i := startIdx; i < endIdx; i++ {
 				mainLine, transLine := splitAudioLyricText(cues[i].Text)
 				dist := i - activeIdx
@@ -338,7 +335,7 @@ func (p *PageContext) renderAudioStageLyricsSplit(c *ui.Context, cover *ui.Bitma
 					mainSize, subSize = 28, 19
 				}
 				mainWeight := 550
-				var mainCol, subCol ui.Color
+				var mainCol, subCol style.Color
 				switch dist {
 				case 0:
 					mainSize, subSize, mainWeight = 46, 25, 700
@@ -354,10 +351,10 @@ func (p *PageContext) renderAudioStageLyricsSplit(c *ui.Context, cover *ui.Bitma
 					mainCol = withAlpha(colors.Text.Primary, 0x33)
 					subCol = withAlpha(colors.Text.Primary, 0x22)
 				}
-				ui.Column(c.Key(i)).Gap(8).Children(func() {
-					ui.Text(c, mainLine).FontSize(mainSize).FontWeight(mainWeight).MaxLines(2).TextColor(mainCol)
+				ui.Column().Key(i).Style(style.Gap(8)).Children(func() {
+					ui.Text(mainLine).Style(style.FontSize(mainSize), style.FontWeight(style.Weight(mainWeight)), style.MaxLines(2), style.TextColor(mainCol))
 					if transLine != "" {
-						ui.Text(c, transLine).FontSize(subSize).MaxLines(2).TextColor(subCol)
+						ui.Text(transLine).Style(style.FontSize(subSize), style.MaxLines(2), style.TextColor(subCol))
 					}
 				})
 			}

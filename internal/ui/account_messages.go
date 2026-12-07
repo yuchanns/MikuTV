@@ -3,6 +3,7 @@ package tvui
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -30,17 +31,32 @@ func (v *View) showNoticeFeedback(text string) {
 		return
 	}
 	v.noticeFeedback = videoDetailFeedback{text: text}
+	v.Notify()
 }
 
 type accountMessagesPage struct{}
 
-func (accountMessagesPage) Render(c *ui.Context, p *PageContext) {
+func (accountMessagesPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.activitySig.Get()
+		v.privateMsgSig.Get()
+		v.authSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderAccountMessages()
+	})
+}
+
+func (p *PageContext) renderAccountMessages() {
 	text, colors, d := p.Assets.Text.Activity, p.Theme.Colors, p.uiColors()
 	hasNotifications := p.host.Activity != nil && p.host.Activity.Available(provider.AccountNotifications)
 	hasPrivate := p.host.PrivateMessages != nil && p.host.PrivateMessages.Available()
 	if !hasNotifications && !hasPrivate {
 		p.region(noticeFooter, nil)
-		p.libraryEmpty(c, "comment", text.SignInNeeded, "", p.signInActionLabel(), "user", noticeStatus,
+		p.libraryEmpty("comment", text.SignInNeeded, "", p.signInActionLabel(), "user", noticeStatus,
 			func() { p.State.Back() })
 		return
 	}
@@ -110,18 +126,17 @@ func (accountMessagesPage) Render(c *ui.Context, p *PageContext) {
 	p.region(noticeFiltersArea, filterEdges)
 	p.region(noticeRows, focusEdges{app.Up: {Focus: activeFilter}, app.Down: {Region: noticeFooter}})
 	p.region(noticeFooter, focusEdges{app.Up: {Focus: activeFilter}})
-	ui.Column(c.Key("messages")).FillWidth().Padding(0, 83, 60, 103).Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		ui.Box(c).FillWidth().Height(303).Children(func() {
-			p.messagesHeaderTabs(c, hasNotifications, hasPrivate, showingPrivate)
-			ui.Text(c, text.Messages).Absolute().Top(144).Left(0).FontSize(51).FontWeight(550).LetterSpacing(1)
-			ui.Text(c, text.MessagesNote).Absolute().Top(230).Left(0).FontSize(22).
-				LineHeight(1.7).TextColor(paint(colors.Text.Muted))
+	ui.Column().Key("messages").Style(s.Width(s.Fill), s.Padding(0, 83, 60, 103), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(303)).Children(func() {
+			p.messagesHeaderTabs(hasNotifications, hasPrivate, showingPrivate)
+			ui.Text(text.Messages).Style(s.Position(s.Absolute), s.Top(144), s.Left(0), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1))
+			ui.Text(text.MessagesNote).Style(s.Position(s.Absolute), s.Top(230), s.Left(0), s.FontSize(22), s.LineHeight(1.7), s.TextColor(paint(colors.Text.Muted)))
 			if canMarkRead {
 				label := text.ReadAllNotices
 				if markingRead {
 					label = text.MarkingRead
 				}
-				p.styledButton(c, label, "check", noticeReadAll, noticeActions, func() {
+				p.styledButton(label, "check", noticeReadAll, noticeActions, func() {
 					if showingPrivate {
 						p.markAllPrivateMessagesRead()
 					} else {
@@ -130,17 +145,17 @@ func (accountMessagesPage) Render(c *ui.Context, p *PageContext) {
 				}, buttonAppearance{
 					height: 56, padding: 20, radius: 12, fontSize: 20, fontWeight: 550, iconSize: 28, iconGap: 13,
 					background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
-				}).Absolute().Top(212).Right(0)
+				}).Style(s.Position(s.Absolute), s.Top(212), s.Right(0))
 			}
 		})
 		if showingPrivate {
-			p.renderPrivateMessages(c)
+			p.renderPrivateMessages()
 			return
 		}
-		p.notificationFilters(c, query)
-		ui.Box(c).Height(25)
-		ui.Box(c).FillWidth().Height(1).Background(d.subtleBorder)
-		p.notificationList(c, query, snapshot)
+		p.notificationFilters(query)
+		ui.Box().Style(s.Height(25))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(d.subtleBorder))
+		p.notificationList(query, snapshot)
 	})
 }
 
@@ -229,34 +244,40 @@ func (p *PageContext) openNotification(row provider.AccountRow) {
 	p.State.Push(app.Route{Page: noticePage})
 }
 
-func (p *PageContext) messagesHeaderTabs(c *ui.Context, hasNotifications, hasPrivate, showingPrivate bool) {
-	text, colors, d := p.Assets.Text.Activity, p.Theme.Colors, p.uiColors()
+func (p *PageContext) messagesHeaderTabs(hasNotifications, hasPrivate, showingPrivate bool) {
+	text, colors := p.Assets.Text.Activity, p.Theme.Colors
 	renderTab := func(id app.FocusID, label string, selected bool, kind messagesTabKind) {
-		background, ink := ui.Transparent, paint(colors.Text.Muted)
-		borderW, borderColor := float32(0), ui.Transparent
-		if selected {
-			background, ink = withAlpha(colors.Text.Primary, 0x13), paint(colors.Text.Primary)
-		}
-		focused := p.paintFocus() == id
-		if focused {
-			background, ink = d.tabFocusFill, paint(colors.Text.Primary)
-			if !p.Theme.Dark {
-				borderW, borderColor = 1, d.focusBorder
-			}
-		}
-		tab := ui.Button(c.Key(string(id)), "").Label(label).Role(ui.RoleTab).AccessSelected(selected).
-			Size(98, 61).Center().Radius(30).Border(borderW, borderColor).Background(background).
+		tab := ui.Button("").Key(string(id)).Label(label).Role(ui.RoleTab).AccessSelected(selected).
+			Style(
+				s.Width(98), s.Height(61), s.Align(s.Center), s.Justify(s.Center), s.Radius(30),
+				ui.Animate(&focusColorTransition),
+				s.Dynamic(func() s.Attr {
+					th := p.currentTheme()
+					col, dd := th.Colors, deriveColors(th)
+					background, ink := s.Transparent, paint(col.Text.Muted)
+					borderW, borderColor := float32(0), s.Transparent
+					if selected {
+						background, ink = withAlpha(col.Text.Primary, 0x13), paint(col.Text.Primary)
+					}
+					if p.isFocused(id) {
+						background, ink = dd.tabFocusFill, paint(col.Text.Primary)
+						if !th.Dark {
+							borderW, borderColor = 1, dd.focusBorder
+						}
+					}
+					return s.Of(s.BorderWidth(borderW), s.BorderColor(borderColor), s.Background(background), s.TextColor(ink))
+				}),
+			).
 			OnClick(func() { p.dispatch(func() { p.host.selectMessagesTab(kind) }) })
-		p.animateFocus(tab, background, ink)
 		p.bind(tab, id, noticeTabs)
 		tab.Children(func() {
-			ui.Text(c, label).FontSize(24).LetterSpacing(1)
+			ui.Text(label).Style(s.FontSize(24), s.LetterSpacing(1))
 			if selected {
-				ui.Box(c).Absolute().Left(41.5).Bottom(2).Size(15, 3).Radius(2).Background(paint(colors.Accent.Primary))
+				ui.Box().Style(s.Position(s.Absolute), s.Left(41.5), s.Bottom(2), s.Radius(2), s.Background(paint(colors.Accent.Primary)), s.Width(15), s.Height(3))
 			}
 		})
 	}
-	ui.Row(c).Absolute().Left(-25).Top(45).Height(61).Gap(18).Children(func() {
+	ui.Row().Style(s.Position(s.Absolute), s.Left(-25), s.Top(45), s.Height(61), s.Gap(18)).Children(func() {
 		if hasNotifications {
 			renderTab(noticeTab, text.NotificationTab, !showingPrivate, messagesTabNotifications)
 		}
@@ -266,17 +287,17 @@ func (p *PageContext) messagesHeaderTabs(c *ui.Context, hasNotifications, hasPri
 	})
 }
 
-func (p *PageContext) notificationFilters(c *ui.Context, query provider.AccountQuery) {
+func (p *PageContext) notificationFilters(query provider.AccountQuery) {
 	colors, d, labels := p.Theme.Colors, p.uiColors(), p.Assets.Text.Activity
-	ui.Row(c).FillWidth().Height(48).Gap(14).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Height(48), s.Gap(14)).Children(func() {
 		for _, filter := range noticeFilters {
 			style := buttonAppearance{height: 48, padding: 25, radius: 25, fontSize: 19,
 				background: d.subtleFill, foreground: paint(colors.Text.Secondary), border: d.subtleBorder}
 			if query.Filter == filter {
 				style.background, style.foreground = withAlpha(colors.Focus.Background, 0xee), paint(colors.Focus.Foreground)
-				style.border = ui.Transparent
+				style.border = s.Transparent
 			}
-			p.styledButton(c, labels.filter(filter), "", app.FocusID("account/messages/"+filter), noticeFiltersArea, func() {
+			p.styledButton(labels.filter(filter), "", app.FocusID("account/messages/"+filter), noticeFiltersArea, func() {
 				p.host.Activity.SetFilter(filter)
 			}, style).AccessSelected(query.Filter == filter)
 		}
@@ -285,44 +306,72 @@ func (p *PageContext) notificationFilters(c *ui.Context, query provider.AccountQ
 
 func noticeRowFocus(id string) app.FocusID { return app.FocusID("messages/notice/" + id) }
 
-func (p *PageContext) notificationList(c *ui.Context, query provider.AccountQuery, snapshot app.AccountSnapshot) {
+func (p *PageContext) notificationList(query provider.AccountQuery, snapshot app.AccountSnapshot) {
 	rows := snapshot.Page.Rows
 	if len(rows) != 0 {
-		y := p.scroll().Y - noticeListTop
-		visibleEnd := max(0, y+p.Height)
-		first := min(len(rows), max(0, int(y/noticeRowHeight)-1))
-		end := min(len(rows), int(visibleEnd/noticeRowHeight)+2)
-		if p.active && snapshot.Phase == app.CatalogReady && snapshot.Page.NextCursor != "" &&
-			visibleEnd+noticeRowHeight >= float32(len(rows)*noticeRowHeight) {
-			p.host.Activity.More(query)
+		scroll := p.scroll()
+		type noticeWindow struct {
+			first, end, focusIdx int
+			needMore             bool
 		}
-		if p.active {
-			p.prepareAccountArtwork(rows[first:end])
-		}
-		ui.Box(c.Key("notice-list")).FillWidth().Height(float32(len(rows) * noticeRowHeight)).Children(func() {
-			for index, row := range rows {
-				if index >= first && index < end || p.paintFocus() == noticeRowFocus(row.ID) {
-					p.notificationRow(c, row, float32(index*noticeRowHeight))
+		windowMemo := ui.NewMemo(func() noticeWindow {
+			y := scroll.Y() - noticeListTop
+			visibleEnd := max(0, y+p.Height)
+			first := min(len(rows), max(0, int(y/noticeRowHeight)-1))
+			end := min(len(rows), int(visibleEnd/noticeRowHeight)+2)
+			focusIdx := -1
+			curFocus := p.host.focusSig.Get()
+			for idx, row := range rows {
+				if curFocus == noticeRowFocus(row.ID) {
+					focusIdx = idx
+					break
 				}
 			}
+			needMore := p.active && snapshot.Phase == app.CatalogReady && snapshot.Page.NextCursor != "" &&
+				visibleEnd+noticeRowHeight >= float32(len(rows)*noticeRowHeight)
+			return noticeWindow{first: first, end: end, focusIdx: focusIdx, needMore: needMore}
+		})
+		ui.Watch(windowMemo.Get, func(w, _ noticeWindow) {
+			if w.needMore {
+				p.host.Activity.More(query)
+			}
+			if p.active {
+				p.prepareAccountArtwork(rows[w.first:w.end])
+			}
+		})
+		ui.Box().Key("notice-list").Style(s.Width(s.Fill), s.Height(float32(len(rows)*noticeRowHeight))).Children(func() {
+			ui.DynamicOn(func() [3]int {
+				w := windowMemo.Get()
+				extra := -1
+				if w.focusIdx >= 0 && (w.focusIdx < w.first || w.focusIdx >= w.end) {
+					extra = w.focusIdx
+				}
+				return [3]int{w.first, w.end, extra}
+			}, func(w [3]int) {
+				first, end, focusIdx := w[0], w[1], w[2]
+				for index := first; index < end; index++ {
+					p.notificationRow(rows[index], float32(index*noticeRowHeight))
+				}
+				if focusIdx >= 0 && (focusIdx < first || focusIdx >= end) {
+					p.notificationRow(rows[focusIdx], float32(focusIdx*noticeRowHeight))
+				}
+			})
 		})
 	}
 	activity, labels := p.host.Activity, p.Assets.Text
 	switch snapshot.Phase {
 	case app.CatalogIdle, app.CatalogLoading:
-		ui.Text(c, labels.LoadingTitle).FillWidth().Padding(22, 0).TextAlign(ui.Center).FontSize(19).
-			TextColor(paint(p.Theme.Colors.Text.Muted))
+		ui.Text(labels.LoadingTitle).Style(s.Width(s.Fill), s.Padding(22, 0), s.TextAlign(s.Center), s.FontSize(19), s.TextColor(paint(p.Theme.Colors.Text.Muted)))
 	case app.CatalogFailed, app.CatalogCanceled:
-		p.button(c, labels.Retry, noticeStatus, noticeFooter, func() { activity.Retry(query) }).Margin(20, 0, 0, 0)
+		p.button(labels.Retry, noticeStatus, noticeFooter, func() { activity.Retry(query) }).Style(s.Margin(20, 0, 0, 0))
 	default:
 		if len(rows) == 0 {
-			ui.Text(c, labels.EmptyTitle).FillWidth().Margin(85, 0, 0, 0).
-				TextAlign(ui.Center).FontSize(32).TextColor(paint(p.Theme.Colors.Text.Muted))
+			ui.Text(labels.EmptyTitle).Style(s.Width(s.Fill), s.Margin(85, 0, 0, 0), s.TextAlign(s.Center), s.FontSize(32), s.TextColor(paint(p.Theme.Colors.Text.Muted)))
 		}
 	}
 }
 
-func (p *PageContext) notificationRow(c *ui.Context, row provider.AccountRow, top float32) {
+func (p *PageContext) notificationRow(row provider.AccountRow, top float32) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	var action string
 	var unread bool
@@ -333,60 +382,83 @@ func (p *PageContext) notificationRow(c *ui.Context, row provider.AccountRow, to
 		unread = notice.Unread
 	}
 	id := noticeRowFocus(row.ID)
-	fill, date := ui.Transparent, paint(colors.Text.Muted)
-	if p.paintFocus() == id {
-		fill, date = paint(colors.Surface.Raised), paint(colors.Text.Secondary)
-	}
-	button := ui.Button(c.Key(row.ID), "").Label(row.Title+" "+action).Absolute().Top(top).Left(0).Right(0).
-		Height(noticeRowHeight).Padding(0).Radius(12).Border(0, ui.Transparent).Background(fill).OnClick(func() {
+	button := ui.Button("").Key(row.ID).Label(row.Title+" "+action).Style(
+		s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(0), s.Height(noticeRowHeight), s.Padding(0), s.Radius(12), s.BorderWidth(0), s.BorderColor(s.Transparent),
+		ui.Animate(&focusColorTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			fill := s.Transparent
+			if p.isFocused(id) {
+				fill = paint(th.Colors.Surface.Raised)
+			}
+			return s.Of(s.Background(fill), s.TextColor(paint(th.Colors.Text.Primary)))
+		}),
+	).OnClick(func() {
 		p.dispatch(func() { p.openNotification(row) })
 	})
-	p.animateFocus(button, fill, paint(colors.Text.Primary))
 	p.bind(button, id, noticeRows)
 	button.Children(func() {
-		ui.Row(c).Fill().Padding(0, 27).Gap(27).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(59, 59).Shrink(0).Radius(29.5).Clip().Center().Background(paint(colors.Surface.Raised)).
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 27), s.Gap(27), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(59), s.Height(59), s.NoShrink(true), s.Radius(29.5), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(paint(colors.Surface.Raised))).
 				Children(func() {
-					if avatar := p.accountRowImage(row.CreatorAvatarURL); avatar != nil {
-						ui.Image(c, avatar).Fill().Fit(ui.Cover)
-					} else {
-						ui.Icon(c, p.Assets.Icon("user")).Size(27, 27).TextColor(paint(colors.Text.Secondary))
-					}
+					avatar := p.coverImage(row.CreatorAvatarURL)
+					ui.Show(func() bool { return avatar() != nil }, func() {
+						ui.Image(avatar).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					}, func() {
+						ui.Icon(p.Assets.Icon("user")).Style(s.Width(27), s.Height(27), s.TextColor(paint(colors.Text.Secondary)))
+					})
 				})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
-				ui.Row(c).FillWidth().Height(32).Gap(16).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, row.Title).MaxWidth(610).MinWidth(0).FontSize(23).FontWeight(450).MaxLines(1)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Gap(16), s.Align(s.Center)).Children(func() {
+					ui.Text(row.Title).Style(s.MaxWidth(610), s.MinWidth(0), s.FontSize(23), s.FontWeight(450), s.MaxLines(1))
 					if action != "" {
-						ui.Text(c, action).Shrink(0).FontSize(19).TextColor(paint(colors.Text.Muted))
+						ui.Text(action).Style(s.NoShrink(true), s.FontSize(19), s.TextColor(paint(colors.Text.Muted)))
 					}
 				})
 				if row.Subtitle != "" {
-					ui.Text(c, row.Subtitle).FillWidth().Height(30).MaxLines(1).FontSize(22).
-						TextColor(paint(colors.Text.Secondary))
+					ui.Text(row.Subtitle).Style(s.Width(s.Fill), s.Height(30), s.MaxLines(1), s.FontSize(22), s.TextColor(paint(colors.Text.Secondary)))
 				}
 				if row.Time > 0 {
-					ui.Text(c, time.Unix(row.Time, 0).Local().Format("2006-01-02 15:04")).Height(22).
-						FontSize(16).TextColor(date)
+					ui.Text(time.Unix(row.Time, 0).Local().Format("2006-01-02 15:04")).Style(s.Height(22), s.FontSize(16), s.TextColor(func() s.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Text.Secondary)
+						}
+						return paint(th.Colors.Text.Muted)
+					}))
 				}
 			})
-			if image := p.accountRowImage(row.CoverURL); image != nil {
-				ui.Box(c).Size(164, 93).Shrink(0).Radius(10).Clip().Children(func() {
-					ui.Image(c, image).Fill().Fit(ui.Cover)
+			cover := p.coverImage(row.CoverURL)
+			ui.Show(func() bool { return cover() != nil }, func() {
+				ui.Box().Style(s.Width(164), s.Height(93), s.NoShrink(true), s.Radius(10), s.Overflow(s.Clip)).Children(func() {
+					ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
-			} else {
-				ui.Icon(c, p.Assets.Icon("info")).Size(29, 29).Shrink(0).TextColor(paint(colors.Accent.Soft))
-			}
+			}, func() {
+				ui.Icon(p.Assets.Icon("info")).Style(s.Width(29), s.Height(29), s.NoShrink(true), s.TextColor(paint(colors.Accent.Soft)))
+			})
 		})
 		if unread {
-			ui.Box(c).Absolute().Left(6).Top(79).Size(6, 6).Radius(3).Background(paint(colors.Accent.Primary))
+			ui.Box().Style(s.Position(s.Absolute), s.Left(6), s.Top(79), s.Radius(3), s.Background(paint(colors.Accent.Primary)), s.Width(6), s.Height(6))
 		}
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(d.subtleBorder)
+		ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(d.subtleBorder))
 	})
 }
 
 type accountNoticeDialog struct{}
 
-func (accountNoticeDialog) Render(c *ui.Context, p *PageContext) {
+func (accountNoticeDialog) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.activitySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderAccountNoticeDialog()
+	})
+}
+
+func (p *PageContext) renderAccountNoticeDialog() {
 	row, colors := p.host.openNotice, p.Theme.Colors
 	p.region(noticeFooter, nil)
 	var meta string
@@ -405,20 +477,20 @@ func (accountNoticeDialog) Render(c *ui.Context, p *PageContext) {
 	entry, _ := p.State.Current()
 	canJumpCreator := !canJumpItem && row.Notice != nil && row.Notice.ActorID != "" && row.Notice.Actor != "" &&
 		entry.Capabilities.Has(provider.ReadCreator)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "NOTIFICATION", "info", row.Title, meta)
-		ui.Scroll(c.Key("notice-content")).FillWidth().MaxHeight(360).Children(func() {
-			ui.Text(c, row.Subtitle).FontSize(22).LineHeight(1.85).TextColor(paint(colors.Text.Secondary))
+	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.framelessHeader("NOTIFICATION", "info", row.Title, meta)
+		ui.ScrollView().Key("notice-content").Style(s.Width(s.Fill), s.MaxHeight(360)).Children(func() {
+			ui.Text(row.Subtitle).Style(s.FontSize(22), s.LineHeight(1.85), s.TextColor(paint(colors.Text.Secondary)))
 		})
-		ui.Row(c).Margin(36, 0, 0, 0).Gap(16).Children(func() {
+		ui.Row().Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
 			if canJumpItem {
-				p.styledButton(c, p.Assets.Text.Activity.OpenNoticeTarget, "play", noticeOpenTarget, noticeFooter, func() {
+				p.styledButton(p.Assets.Text.Activity.OpenNoticeTarget, "play", noticeOpenTarget, noticeFooter, func() {
 					notice := row.Notice
 					p.State.Back()
 					p.jumpToNoticeItem(jumpItem, notice)
 				}, p.framelessButtonAppearance())
 			} else if canJumpCreator {
-				p.styledButton(c, p.Assets.Text.Activity.OpenNoticeCreator, "user", noticeOpenCreator, noticeFooter, func() {
+				p.styledButton(p.Assets.Text.Activity.OpenNoticeCreator, "user", noticeOpenCreator, noticeFooter, func() {
 					creator := provider.Creator{
 						ID:        row.Notice.ActorID,
 						Name:      row.Notice.Actor,
@@ -428,7 +500,7 @@ func (accountNoticeDialog) Render(c *ui.Context, p *PageContext) {
 					p.openCreator(creator)
 				}, p.framelessButtonAppearance())
 			}
-			p.styledButton(c, p.Assets.Text.Close, "", app.CloseModal, noticeFooter,
+			p.styledButton(p.Assets.Text.Close, "", app.CloseModal, noticeFooter,
 				func() { p.State.Back() }, p.framelessButtonAppearance())
 		})
 	})

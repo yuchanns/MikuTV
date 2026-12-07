@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/skip2/go-qrcode"
 	"github.com/yuchanns/MikuTV/internal/app"
@@ -48,76 +49,90 @@ func (p *PageContext) aboutPluginsSummary(info app.AboutInfo) string {
 	return fmt.Sprintf(about.PluginsMore, name, len(info.Plugins))
 }
 
-func (aboutPage) Render(c *ui.Context, p *PageContext) {
-	p.region("content", nil)
-	text, colors, d := p.Assets.Text, p.Theme.Colors, p.uiColors()
-	info := p.resolvedAboutInfo()
-	ui.Row(c).FillWidth().Padding(24, 0, 0, 0).Gap(65).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(320).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(176, 176).Center().Children(func() {
-				ui.Image(c, p.Assets.BrandMark(p.Theme.Dark)).Size(176, 176)
-			})
-			ui.Text(c, "MikuTV").FontSize(40).FontWeight(500).LetterSpacing(3).Margin(22, 0, 0, 0)
-			ui.Text(c, text.AboutNote).MaxWidth(300).TextAlign(ui.Center).FontSize(17).LineHeight(1.8).
-				Margin(26, 0, 0, 0).TextColor(paint(colors.Text.Muted))
-		})
-		ui.Column(c).Grow(1).Children(func() {
-			facts := [][2]string{
-				{text.Version, info.DisplayVersion()},
-				{text.Licenses, info.License},
-				{text.Platform, info.Platform},
-				{text.About.Plugins, p.aboutPluginsSummary(info)},
-			}
-			for _, row := range facts {
-				ui.Box(c).FillWidth().Height(76).Children(func() {
-					ui.Row(c).Fill().Padding(0, 19).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, row[0]).FontSize(21).TextColor(paint(colors.Text.Muted))
-						ui.Spacer(c).Grow(1)
-						ui.Text(c, row[1]).FontSize(20).TextColor(paint(colors.Text.Secondary))
-					})
-					ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(d.subtleBorder)
+func (aboutPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.entriesSig.Get()
+		v.pluginsSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		p.region("content", nil)
+		text, colors, d := p.Assets.Text, p.Theme.Colors, p.uiColors()
+		info := p.resolvedAboutInfo()
+		ui.Row().Style(s.Width(s.Fill), s.Padding(24, 0, 0, 0), s.Gap(65), s.Align(s.Start)).Children(func() {
+			ui.Column().Style(s.Width(320), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(176), s.Height(176), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Image(func() ui.ImageSource { return p.Assets.BrandMark(p.currentTheme().Dark) }).Style(s.Width(176), s.Height(176))
 				})
-			}
-			p.aboutActionRow(c, app.ShowLicenses, text.Licenses, func() {
-				p.State.Push(app.Route{Page: app.Licenses, Section: "about"})
+				ui.Text("MikuTV").Style(s.FontSize(40), s.FontWeight(500), s.LetterSpacing(3), s.Margin(22, 0, 0, 0))
+				ui.Text(text.AboutNote).Style(s.MaxWidth(300), s.TextAlign(s.Center), s.FontSize(17), s.LineHeight(1.8), s.Margin(26, 0, 0, 0), s.TextColor(paint(colors.Text.Muted)))
 			})
-			p.aboutActionRow(c, app.ShowPrivacyDetails, text.Privacy.DetailsTitle, func() {
-				p.State.Push(app.Route{Page: app.PrivacyDetails, Section: "about"})
-			})
-			p.aboutActionRow(c, app.ShowProjectHome, text.About.ProjectHome, func() {
-				p.State.Push(app.Route{Page: app.AboutProject, Section: "about"})
+			ui.Column().Style(s.Grow(1)).Children(func() {
+				facts := [][2]string{
+					{text.Version, info.DisplayVersion()},
+					{text.Licenses, info.License},
+					{text.Platform, info.Platform},
+					{text.About.Plugins, p.aboutPluginsSummary(info)},
+				}
+				for _, row := range facts {
+					ui.Box().Style(s.Width(s.Fill), s.Height(76)).Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 19), s.Align(s.Center)).Children(func() {
+							ui.Text(row[0]).Style(s.FontSize(21), s.TextColor(paint(colors.Text.Muted)))
+							ui.Spacer().Style(s.Grow(1))
+							ui.Text(row[1]).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
+						})
+						ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(d.subtleBorder))
+					})
+				}
+				p.aboutActionRow(app.ShowLicenses, text.Licenses, func() {
+					p.State.Push(app.Route{Page: app.Licenses, Section: "about"})
+				})
+				p.aboutActionRow(app.ShowPrivacyDetails, text.Privacy.DetailsTitle, func() {
+					p.State.Push(app.Route{Page: app.PrivacyDetails, Section: "about"})
+				})
+				p.aboutActionRow(app.ShowProjectHome, text.About.ProjectHome, func() {
+					p.State.Push(app.Route{Page: app.AboutProject, Section: "about"})
+				})
 			})
 		})
 	})
 }
 
-func (p *PageContext) aboutActionRow(c *ui.Context, id app.FocusID, label string, action func()) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	focused := p.paintFocus() == id
-	background, ink := ui.Transparent, d.secondaryText
-	borderW, borderColor := float32(0), ui.Transparent
-	if focused {
-		background, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-		if !p.Theme.Dark {
-			borderW, borderColor = 1, d.focusBorder
-		}
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(label).
-		FillWidth().Height(76).Radius(8).Border(borderW, borderColor).Padding(0).
+func (p *PageContext) aboutActionRow(id app.FocusID, label string, action func()) {
+	button := ui.Button("").Key(string(id)).Label(label).
+		Style(
+			s.Width(s.Fill), s.Height(76), s.Radius(8), s.Padding(0),
+			ui.Animate(&focusColorTransition),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				col, dd := th.Colors, deriveColors(th)
+				background, ink := s.Transparent, dd.secondaryText
+				borderW, borderColor := float32(0), s.Transparent
+				if p.isFocused(id) {
+					background, ink = paint(col.Focus.Background), paint(col.Focus.Foreground)
+					if !th.Dark {
+						borderW, borderColor = 1, dd.focusBorder
+					}
+				}
+				return s.Of(s.BorderWidth(borderW), s.BorderColor(borderColor), s.Background(background), s.TextColor(ink))
+			}),
+		).
 		OnClick(func() { p.dispatch(action) })
-	p.animateFocus(button, background, ink)
 	p.bind(button, id, "content")
 	button.Children(func() {
-		ui.Row(c).Fill().Padding(0, 19).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(21)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 19), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(21))
 		})
-		if !focused || p.Theme.Dark {
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(d.subtleBorder)
-		}
+		ui.Show(func() bool { return !p.isFocused(id) || p.currentTheme().Dark }, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(func() s.Color {
+				return deriveColors(p.currentTheme()).subtleBorder
+			}))
+		})
 	})
 }
 
-func (v *View) projectQRCode(payload string) ui.ImageSource {
+func (v *View) projectQRCode(payload string) *ui.Bitmap {
 	if payload == "" {
 		return nil
 	}
@@ -136,36 +151,39 @@ func (v *View) projectQRCode(payload string) ui.ImageSource {
 
 type aboutProjectPage struct{}
 
-func (aboutProjectPage) Render(c *ui.Context, p *PageContext) {
-	info := p.resolvedAboutInfo()
-	about, colors := p.Assets.Text.About, p.Theme.Colors
-	p.region("about-project", nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "ABOUT \u00b7 PROJECT", "info", about.ProjectHome, about.ProjectBody)
-		ui.Row(c).Margin(32, 0, 0, 0).Gap(34).AlignItems(ui.Center).Children(func() {
-			if qr := p.host.projectQRCode(info.ProjectURL); qr != nil {
-				ui.Box(c).Size(196, 196).Radius(18).Padding(10).Center().
-					Background(ui.Color{R: 255, G: 255, B: 255, A: 255}).
-					Shadow(0, 20, 56, 0, paint(colors.Overlay.Shadow)).Children(func() {
-					ui.Box(c).Size(176, 176).Radius(10).Clip().Children(func() {
-						ui.Image(c, qr).Size(176, 176).Label(about.ProjectHome)
+func (aboutProjectPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		info := p.resolvedAboutInfo()
+		about, colors := p.Assets.Text.About, p.Theme.Colors
+		p.region("about-project", nil)
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("ABOUT \u00b7 PROJECT", "info", about.ProjectHome, about.ProjectBody)
+			ui.Row().Style(s.Margin(32, 0, 0, 0), s.Gap(34), s.Align(s.Center)).Children(func() {
+				if qr := p.host.projectQRCode(info.ProjectURL); qr != nil {
+					ui.Box().Style(s.Width(196), s.Height(196), s.Radius(18), s.Padding(10), s.Align(s.Center), s.Justify(s.Center), s.Background(s.RGB(255, 255, 255)), s.Shadow(s.BoxShadow{X: 0, Y: 20, Blur: 56, Spread: 0, Color: paint(colors.Overlay.Shadow)})).Children(func() {
+						ui.Box().Style(s.Width(176), s.Height(176), s.Radius(10), s.Overflow(s.Clip)).Children(func() {
+							ui.Image(qr).Style(s.Width(176), s.Height(176)).Label(about.ProjectHome)
+						})
 					})
-				})
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(12).Children(func() {
-				ui.Text(c, info.ProjectURL).Font("monospace").FontSize(22).FontWeight(500).
-					TextColor(paint(colors.Accent.Soft)).LineHeight(1.5)
-				meta := "MikuTV " + info.DisplayVersion() + " \u00b7 " + info.License
-				if info.Commit != "" {
-					meta += " \u00b7 " + info.Commit
 				}
-				ui.Text(c, meta).FontSize(17).TextColor(paint(colors.Text.Muted)).LineHeight(1.6)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(12)).Children(func() {
+					ui.Text(info.ProjectURL).Style(s.Font("monospace"), s.FontSize(22), s.FontWeight(500), s.TextColor(paint(colors.Accent.Soft)), s.LineHeight(1.5))
+					meta := "MikuTV " + info.DisplayVersion() + " \u00b7 " + info.License
+					if info.Commit != "" {
+						meta += " \u00b7 " + info.Commit
+					}
+					ui.Text(meta).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)), s.LineHeight(1.6))
+				})
 			})
-		})
-		ui.Row(c).Margin(38, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, p.Assets.Text.Close, "", app.CloseModal, "about-project", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+			ui.Row().Style(s.Margin(38, 0, 0, 0), s.Gap(16)).Children(func() {
+				p.styledButton(p.Assets.Text.Close, "", app.CloseModal, "about-project", func() {
+					p.State.Back()
+				}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }

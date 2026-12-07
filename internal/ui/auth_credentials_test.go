@@ -73,11 +73,17 @@ func TestCredentialsSignInFlowMasksAndClearsPassword(t *testing.T) {
 	queued := make(chan func(), 16)
 	post := func(f func()) { queued <- f }
 	source := &uiCredentialsSource{}
-	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, func() {})
-	auth := app.NewAuth(uiTestKeychain{}, post, func() {}, catalog.Reload, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, notify)
+	auth := app.NewAuth(uiTestKeychain{}, post, notify, catalog.Reload, func() {})
 	defer auth.Close()
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		Auth: auth, Catalog: catalog, Assets: assets, Pages: pages, State: state, Theme: theme.Default(),
 	})
 	tester := ui.NewTester(view.Render, 1920, 1080)
@@ -136,6 +142,7 @@ func TestCredentialsSignInFlowMasksAndClearsPassword(t *testing.T) {
 	view.credDraft.serverURL = "192.168.1.50:8096"
 	view.credDraft.username = "alice"
 	view.credDraft.password = secretPass
+	view.Notify()
 	tester.Frame()
 	if _, leaked := tester.Find(secretPass); leaked {
 		t.Fatal("plaintext password leaked into rendered UI or accessibility label!")

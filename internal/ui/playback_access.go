@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -90,8 +91,8 @@ type playbackAccessAction struct {
 }
 
 type playbackAccessDialog struct {
-	title, body, work, instructions     string
-	actions                             []playbackAccessAction
+	title, body, work, instructions      string
+	actions                              []playbackAccessAction
 	workAccess, returnToDetail, purchase bool
 }
 
@@ -259,7 +260,7 @@ func (p *PageContext) playbackAccessDialogFor(state app.PlaybackState, item play
 		return playbackAccessDialog{title: labels.RegionTitle, body: labels.RegionBody, actions: []playbackAccessAction{
 			{labels.SeeRelated, "", func() {
 				if p.State.Navigate(app.Route{Page: app.Home}) {
-					v.notice = p.Assets.Text.Detail.Related
+					v.setNotice(p.Assets.Text.Detail.Related)
 				}
 			}},
 			{p.Assets.Text.Close, "", closeDialog},
@@ -303,7 +304,7 @@ func (p *PageContext) playbackAccessDialogFor(state app.PlaybackState, item play
 	}
 }
 
-func (p *PageContext) drawPlaybackAccess(c *ui.Context, state app.PlaybackState, item playbackItem) {
+func (p *PageContext) drawPlaybackAccess(state app.PlaybackState, item playbackItem) {
 	v := p.host
 	dialog := p.playbackAccessDialogFor(state, item)
 	colors := p.Theme.Colors
@@ -320,21 +321,20 @@ func (p *PageContext) drawPlaybackAccess(c *ui.Context, state app.PlaybackState,
 			eyebrow = "MEMBERSHIP \u00b7 " + dialog.work
 		}
 	}
-	p.renderPlayerFrameless(c, "playback-access", 860, func() {
-		p.framelessHeader(c, eyebrow, icon, dialog.title, dialog.body)
+	p.renderPlayerFrameless("playback-access", 860, func() {
+		p.framelessHeader(eyebrow, icon, dialog.title, dialog.body)
 		if dialog.instructions != "" {
-			ui.Box(c).Margin(24, 0, 0, 0).FillWidth().Height(1).Background(withAlpha(colors.Text.Primary, 0x1a))
-			ui.Text(c, dialog.instructions).FillWidth().Margin(18, 0, 0, 0).FontSize(20).LineHeight(1.7).
-				TextColor(paint(colors.Text.Secondary))
+			ui.Box().Style(mygostyle.Margin(24, 0, 0, 0), mygostyle.Width(mygostyle.Fill), mygostyle.Height(1), mygostyle.Background(withAlpha(colors.Text.Primary, 0x1a)))
+			ui.Text(dialog.instructions).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Margin(18, 0, 0, 0), mygostyle.FontSize(20), mygostyle.LineHeight(1.7), mygostyle.TextColor(paint(colors.Text.Secondary)))
 		}
-		ui.Row(c.Key("playback-access-actions")).FillWidth().Margin(42, 0, 0, 0).Gap(16).Wrap().Children(func() {
+		ui.Row().Key("playback-access-actions").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Margin(42, 0, 0, 0), mygostyle.Gap(16), mygostyle.Wrap(true)).Children(func() {
 			for i, action := range dialog.actions {
 				id := playerStatus
 				if i > 0 {
 					id = app.FocusID(fmt.Sprintf("%s/%d", playerStatus, i))
 				}
 				style := p.framelessButtonAppearance()
-				p.styledButton(c, action.label, action.icon, id, playerPanelGroup, action.activate, style)
+				p.styledButton(action.label, action.icon, id, playerPanelGroup, action.activate, style)
 			}
 		})
 		if dialog.returnToDetail {
@@ -342,32 +342,43 @@ func (p *PageContext) drawPlaybackAccess(c *ui.Context, state app.PlaybackState,
 				height: 46, padding: 12, radius: 10, fontSize: 19, iconSize: 19, iconGap: 10,
 				foreground: paint(colors.Text.Secondary),
 			}
-			p.styledButton(c, p.Assets.Text.Playback.Access.Return, "back", playerStatus+"/detail", playerPanelGroup,
-				p.playbackDetail, style).Margin(26, 0, 0, 0)
+			p.styledButton(p.Assets.Text.Playback.Access.Return, "back", playerStatus+"/detail", playerPanelGroup,
+				p.playbackDetail, style).Style(mygostyle.Margin(26, 0, 0, 0))
 		}
 	})
 }
 
-func (p *PageContext) playbackPreviewBanner(c *ui.Context, state app.PlaybackState) {
-	colors := p.Theme.Colors
-	text := p.Assets.Text.Playback.Access
-	ink := paint(colors.Accent.Soft)
-	rule := withAlpha(colors.Accent.Primary, 0x55)
-	ui.Row(c.Key("preview-remaining")).Absolute().Left(playerInset).Top(157).Height(39).Radius(9).
-		Padding(0, 15).Gap(12).AlignItems(ui.Center).
-		Background(withAlpha(colors.Overlay.PlayerBottom, 0xc8)).Border(1, rule).Children(func() {
-		trialState, trialLeft := text.TrialState, text.TrialLeft
-		if state.AudioOnly {
-			if text.AudioTrialState != "" {
-				trialState = text.AudioTrialState
+func (p *PageContext) playbackPreviewBanner(state app.PlaybackState) {
+	v := p.host
+	ink := func() mygostyle.Color { return paint(p.currentTheme().Colors.Accent.Soft) }
+	rule := func() mygostyle.Color { return withAlpha(p.currentTheme().Colors.Accent.Primary, 0x55) }
+	ui.Row().Key("preview-remaining").Style(
+		mygostyle.Position(mygostyle.Absolute), mygostyle.Left(playerInset), mygostyle.Top(157),
+		mygostyle.Height(39), mygostyle.Radius(9), mygostyle.Padding(0, 15), mygostyle.Gap(12), mygostyle.Align(mygostyle.Center),
+		mygostyle.Background(func() mygostyle.Color { return withAlpha(p.currentTheme().Colors.Overlay.PlayerBottom, 0xc8) }),
+		mygostyle.BorderWidth(1), mygostyle.BorderColor(rule),
+	).Children(func() {
+		ui.Icon(p.Assets.Icon("lock")).Style(mygostyle.Width(18), mygostyle.Height(18), mygostyle.TextColor(ink))
+		ui.Text(func() string {
+			text := p.text().Playback.Access
+			if v.pbMediaSig.Get().AudioOnly && text.AudioTrialState != "" {
+				return text.AudioTrialState
 			}
-			if text.AudioTrialLeft != "" {
+			return text.TrialState
+		}).Style(mygostyle.FontSize(16), mygostyle.TextColor(ink))
+		ui.Box().Style(mygostyle.Width(1), mygostyle.Height(15), mygostyle.Background(rule))
+		ui.Text(func() string {
+			text := p.text().Playback.Access
+			trialLeft := text.TrialLeft
+			if v.pbMediaSig.Get().AudioOnly && text.AudioTrialLeft != "" {
 				trialLeft = text.AudioTrialLeft
 			}
-		}
-		ui.Icon(c, p.Assets.Icon("lock")).Size(18, 18).TextColor(ink)
-		ui.Text(c, trialState).FontSize(16).TextColor(ink)
-		ui.Box(c).Size(1, 15).Background(rule)
-		ui.Text(c, trialLeft+" "+playbackTime(state.Duration-state.Position)).FontSize(16).TextColor(ink)
+			clk := v.pbClockSig.Get()
+			dur, pos := clk.Duration, clk.Position
+			if dur == 0 && state.Duration > 0 {
+				dur, pos = state.Duration, state.Position
+			}
+			return trialLeft + " " + playbackTime(dur-pos)
+		}).Style(mygostyle.FontSize(16), mygostyle.TextColor(ink))
 	})
 }

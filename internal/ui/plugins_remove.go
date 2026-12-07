@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/plugin"
@@ -108,85 +109,97 @@ func (v *View) confirmRemovePlugin() {
 
 type pluginDisableDialogPage struct{}
 
-func (pluginDisableDialogPage) Render(c *ui.Context, p *PageContext) {
+func (pluginDisableDialogPage) Render(p *PageContext) {
 	v := p.host
-	item := v.pluginsUI.pendingAction
-	l, colors := p.Assets.Text.Plugins, p.Theme.Colors
+	ui.Dynamic(func() {
+		v.pluginsSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		item := v.pluginsUI.pendingAction
+		l, colors := p.Assets.Text.Plugins, p.Theme.Colors
 
-	p.region("plugin-disable-actions", nil)
+		p.region("plugin-disable-actions", nil)
 
-	ctxLine := item.Name
-	if item.Version != "" {
-		ctxLine += " \u00b7 " + item.Version
-	}
-	body := l.DisableDialogBody
-	icon := "plug"
-	if item.Kind == plugin.ThemeKind {
-		body = l.ThemeDisableActiveBody
-		icon = "palette"
-	} else if item.Kind == plugin.LocaleKind {
-		body = l.LocaleDisableActiveBody
-		icon = "globe"
-	} else if p.State != nil && strings.EqualFold(p.State.CurrentEntry, item.ID) {
-		body += "\n" + l.DisableCurrentNote
-	}
+		ctxLine := item.Name
+		if item.Version != "" {
+			ctxLine += " \u00b7 " + item.Version
+		}
+		body := l.DisableDialogBody
+		icon := "plug"
+		if item.Kind == plugin.ThemeKind {
+			body = l.ThemeDisableActiveBody
+			icon = "palette"
+		} else if item.Kind == plugin.LocaleKind {
+			body = l.LocaleDisableActiveBody
+			icon = "globe"
+		} else if p.State != nil && strings.EqualFold(p.State.CurrentEntry, item.ID) {
+			body += "\n" + l.DisableCurrentNote
+		}
 
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "PLUGINS \u00b7 DISABLE", icon, l.DisableDialogTitle, ctxLine)
-		ui.Text(c, body).FillWidth().Margin(22, 0, 0, 0).
-			FontSize(20).LineHeight(1.75).TextColor(paint(colors.Text.Secondary))
-		ui.Row(c.Key("plugin-disable-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, l.DisableConfirmAction, "", pluginDisableConfirmBtn, "plugin-disable-actions", func() {
-				v.confirmDisablePlugin()
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "plugin-disable-actions", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("PLUGINS \u00b7 DISABLE", icon, l.DisableDialogTitle, ctxLine)
+			ui.Text(body).Style(s.Width(s.Fill), s.Margin(22, 0, 0, 0), s.FontSize(20), s.LineHeight(1.75), s.TextColor(paint(colors.Text.Secondary)))
+			ui.Row().Key("plugin-disable-actions").Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
+				p.styledButton(l.DisableConfirmAction, "", pluginDisableConfirmBtn, "plugin-disable-actions", func() {
+					v.confirmDisablePlugin()
+				}, p.framelessButtonAppearance())
+				p.styledButton(p.Assets.Text.Cancel, "", app.CloseModal, "plugin-disable-actions", func() {
+					p.State.Back()
+				}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }
 
 type pluginRemoveDialogPage struct{}
 
-func (pluginRemoveDialogPage) Render(c *ui.Context, p *PageContext) {
+func (pluginRemoveDialogPage) Render(p *PageContext) {
 	v := p.host
-	item := v.pluginsUI.pendingAction
-	l, colors := p.Assets.Text.Plugins, p.Theme.Colors
+	ui.Dynamic(func() {
+		v.pluginsSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		item := v.pluginsUI.pendingAction
+		l, colors := p.Assets.Text.Plugins, p.Theme.Colors
 
-	p.region("plugin-remove-actions", nil)
+		p.region("plugin-remove-actions", nil)
 
-	ctxLine := item.Name
-	if item.Version != "" {
-		ctxLine += " \u00b7 " + item.Version
-	}
-	body := l.RemoveDialogBody
-	if item.Kind == plugin.ThemeKind {
-		if item.Enabled {
-			body = l.ThemeRemoveActiveBody
-		} else {
-			body = l.ThemeRemoveInactiveBody
+		ctxLine := item.Name
+		if item.Version != "" {
+			ctxLine += " \u00b7 " + item.Version
 		}
-	} else if item.Kind == plugin.LocaleKind {
-		if item.Enabled {
-			body = l.LocaleRemoveActiveBody
-		} else {
-			body = l.LocaleRemoveInactiveBody
+		body := l.RemoveDialogBody
+		if item.Kind == plugin.ThemeKind {
+			if item.Enabled {
+				body = l.ThemeRemoveActiveBody
+			} else {
+				body = l.ThemeRemoveInactiveBody
+			}
+		} else if item.Kind == plugin.LocaleKind {
+			if item.Enabled {
+				body = l.LocaleRemoveActiveBody
+			} else {
+				body = l.LocaleRemoveInactiveBody
+			}
+		} else if p.State != nil && strings.EqualFold(p.State.CurrentEntry, item.ID) {
+			body += "\n" + l.DisableCurrentNote
 		}
-	} else if p.State != nil && strings.EqualFold(p.State.CurrentEntry, item.ID) {
-		body += "\n" + l.DisableCurrentNote
-	}
 
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "PLUGINS \u00b7 REMOVE", "trash", l.RemoveDialogTitle, ctxLine)
-		ui.Text(c, body).FillWidth().Margin(22, 0, 0, 0).
-			FontSize(20).LineHeight(1.75).TextColor(paint(colors.Text.Secondary))
-		ui.Row(c.Key("plugin-remove-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, l.RemoveConfirmAction, "", pluginRemoveConfirmBtn, "plugin-remove-actions", func() {
-				v.confirmRemovePlugin()
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, p.Assets.Text.Cancel, "", app.CloseModal, "plugin-remove-actions", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+		ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("PLUGINS \u00b7 REMOVE", "trash", l.RemoveDialogTitle, ctxLine)
+			ui.Text(body).Style(s.Width(s.Fill), s.Margin(22, 0, 0, 0), s.FontSize(20), s.LineHeight(1.75), s.TextColor(paint(colors.Text.Secondary)))
+			ui.Row().Key("plugin-remove-actions").Style(s.Margin(36, 0, 0, 0), s.Gap(16)).Children(func() {
+				p.styledButton(l.RemoveConfirmAction, "", pluginRemoveConfirmBtn, "plugin-remove-actions", func() {
+					v.confirmRemovePlugin()
+				}, p.framelessButtonAppearance())
+				p.styledButton(p.Assets.Text.Cancel, "", app.CloseModal, "plugin-remove-actions", func() {
+					p.State.Back()
+				}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }

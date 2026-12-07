@@ -185,22 +185,32 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	auth := app.NewAuth(uiTestKeychain{data: []byte(`{"selected":"owner","accounts":[{"account":{"id":"owner","name":"Owner"},"data":"e30="}]}`)},
-		post, func() {}, func() {}, func() {})
+		post, notify, notify, notify)
 	t.Cleanup(auth.Close)
 	preferences := &memoryPreferences{}
-	activity := app.NewAccountActivity(preferences, post, func() {})
+	activity := app.NewAccountActivity(preferences, post, notify)
 	t.Cleanup(activity.Close)
 	clock := player.Status{HasFrame: true, Duration: 600}
 	playback := app.NewPlayback(catalog, player.Engine{
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	t.Cleanup(playback.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Auth: auth, Catalog: catalog, Activity: activity, Preferences: preferences,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -230,6 +240,7 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 
 	state.Focus = libraryCardFocus(provider.AccountQuery{Section: provider.AccountCourses}, sess.rows[0])
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for view.videoDetail.loading {
@@ -247,6 +258,7 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 
 	// 2. Clicking Play starts the unlocked preview lesson 2 with full playback and Course drawer items.
 	state.Focus = videoDetailPlay
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for playback.State().Loading {
@@ -275,9 +287,11 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 
 	// 3. Switch to Episodes tab: clicking upcoming shows toast; clicking locked opens frameless Purchase Permission Overlay!
 	view.videoDetail.tab = videoDetailEpisodes
+	view.Notify()
 	tester.Frame()
 
 	state.Focus = videoSegmentFocus(3)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -286,6 +300,7 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 	}
 
 	state.Focus = videoSegmentFocus(2)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for playback.State().Loading {
@@ -301,7 +316,7 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 	}
 
 	// Verify Purchase Permission Overlay has Return-to-Detail button and purchase eyebrow flag.
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	dialog := page.playbackAccessDialogFor(playback.State(), view.player.current())
 	if !dialog.purchase || !dialog.returnToDetail {
 		t.Fatalf("expected purchase dialog to set purchase=true and returnToDetail=true, got %+v", dialog)
@@ -336,6 +351,7 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 		t.Fatal("expected restricted overlay for locked lesson 0")
 	}
 	state.Focus = playerStatus + "/detail"
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
