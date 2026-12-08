@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -74,7 +75,7 @@ type videoDetailState struct {
 	discussion    *videoDiscussionState
 	creatorScroll *ui.ScrollState
 	relatedScroll *ui.ScrollState
-	segmentRows   *ui.ListState
+	segmentScroll *ui.ScrollState
 	draft         videoCommentDraft
 	feedback      videoDetailFeedback
 	signInAction  func()
@@ -97,7 +98,7 @@ type videoDetailLocation struct {
 	discussion    *videoDiscussionState
 	creatorScroll *ui.ScrollState
 	relatedScroll *ui.ScrollState
-	segmentRows   *ui.ListState
+	segmentScroll *ui.ScrollState
 	queue         []playbackItem
 	queueIndex    int
 }
@@ -226,21 +227,26 @@ func (v *View) leaveVideoDetail() {
 	}
 }
 
-func (v *View) renderPageEntrance(c *ui.Context, entrance *videoDetailEntrance, width, height float32) {
+func (v *View) renderPageEntrance(entrance *videoDetailEntrance, width, height float32) {
+	c := ui.Current()
 	if entrance == nil || entrance.from.Page == "" {
 		return
 	}
-	if c.Preferences().ReduceMotion {
+	if v.reduceMotionEnabled() {
 		*entrance = videoDetailEntrance{}
 		return
 	}
 	now := c.Now()
 	if entrance.until.IsZero() {
-		entrance.until = now.Add(videoDetailTransition.Duration)
+		entrance.until = now.Add(videoDetailTransition.transition.Animation.Duration)
 	}
 	if remaining := entrance.until.Sub(now); remaining > 0 {
-		v.renderRootPage(c, entrance.from, false, width, height)
-		c.After(remaining)
+		v.renderUnderlayPage(entrance.from, width, height)
+		cancel := c.After(remaining, func() {
+			*entrance = videoDetailEntrance{}
+			v.Notify()
+		})
+		ui.OnCleanup(cancel)
 		return
 	}
 	*entrance = videoDetailEntrance{}
@@ -267,19 +273,19 @@ func (p *PageContext) openRelatedVideoDetail(item provider.MediaItem, queue []pl
 	detail.discussion.cancelLoad()
 	detail.previous = append(detail.previous, videoDetailLocation{
 		seed: detail.seed, item: detail.item, tab: detail.tab, part: detail.part, expanded: detail.expanded, position: view.State.Position,
-		discussion: detail.discussion, creatorScroll: detail.creatorScroll, relatedScroll: detail.relatedScroll, segmentRows: detail.segmentRows,
+		discussion: detail.discussion, creatorScroll: detail.creatorScroll, relatedScroll: detail.relatedScroll, segmentScroll: detail.segmentScroll,
 		queue: detail.queue, queueIndex: detail.queueIndex,
 	})
 	detail.seed, detail.tab, detail.part = item, videoDetailOverview, 0
 	detail.expanded = false
-	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentRows = nil, nil, nil, nil
+	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll = nil, nil, nil, nil
 	if len(queue) > 1 && queueIndex >= 0 && queueIndex < len(queue) {
 		detail.queue, detail.queueIndex = queue, queueIndex
 	} else {
 		detail.queue, detail.queueIndex = nil, 0
 	}
 	view.State.RecordPosition(app.Position{Focus: videoDetailPlay})
-	scroll.ScrollTo(0, 0, ui.Animation{})
+	scroll.ScrollTo(0, 0)
 	view.reveal = true
 	view.loadVideoDetail()
 }
@@ -309,12 +315,12 @@ func (v *View) backFromVideoDetail() bool {
 	detail.previous = detail.previous[:last]
 	detail.seed, detail.item, detail.tab = parent.seed, parent.item, parent.tab
 	detail.expanded, detail.part = parent.expanded, parent.part
-	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentRows = parent.discussion, parent.creatorScroll, parent.relatedScroll, parent.segmentRows
+	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll = parent.discussion, parent.creatorScroll, parent.relatedScroll, parent.segmentScroll
 	detail.queue, detail.queueIndex = parent.queue, parent.queueIndex
 	detail.cancel, detail.loading, detail.failure = nil, false, ""
 	v.State.RecordPosition(parent.position)
 	if scroll := v.activeScroll; scroll != nil {
-		scroll.ScrollTo(parent.position.X, parent.position.Y, ui.Animation{})
+		scroll.ScrollTo(parent.position.X, parent.position.Y)
 	}
 	v.reveal = true
 	return true
@@ -335,6 +341,7 @@ func (v *View) loadVideoDetail() {
 		detail.loading, detail.cancel = false, nil
 		if err != nil {
 			detail.failure, detail.afterLoad = provider.CodeOf(err), nil
+			v.NotifyVideoDetail()
 			return
 		}
 		if item.CoverURL == "" {
@@ -363,18 +370,34 @@ func (v *View) loadVideoDetail() {
 			// The loaded title can move the focused control below the viewport.
 			v.reveal = true
 			if detail.tab == videoDetailComments {
-				v.context(v.State.Location, true, 1920, 1080).ensureVideoDiscussionHot(detail)
+				v.context(v.State.Location, v.focus.currentScope(), true, 1920, 1080).ensureVideoDiscussionHot(detail)
 			}
 		}
 		resume := detail.afterLoad
 		detail.afterLoad = nil
 		if resume != nil && v.State.Page == app.VideoDetail {
 			v.dispatch(resume)
+		} else {
+			v.NotifyVideoDetail()
 		}
 	})
 }
 
-func (videoDetailPage) Render(c *ui.Context, p *PageContext) {
+func (videoDetailPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.videoDetailSig.Get()
+		v.authSig.Get()
+		v.entriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderVideoDetail()
+	})
+}
+
+func (p *PageContext) renderVideoDetail() {
 	detail := &p.host.videoDetail
 	item := detail.item
 	catalog := p.host.Catalog
@@ -409,46 +432,54 @@ func (videoDetailPage) Render(c *ui.Context, p *PageContext) {
 	if detail.tab == videoDetailOverview && !detail.loading && detail.failure == "" && !detail.expanded {
 		synopsis = detail.cachedSynopsisLocalized(item.Subtitle, videoSynopsisWidth(p.Width), p.langTag(), p.uiFont())
 	}
-	ui.Box(c.Key("video-detail")).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.videoDetailArtwork(c, item)
-		ui.Column(c).FillWidth().Padding(0, videoDetailInset, 0, videoDetailInset).ZIndex(1).Children(func() {
-			p.videoDetailSummary(c, detail)
-			p.videoDetailTabs(c, detail, synopsis.truncated)
-			ui.Column(c).FillWidth().Margin(58, 0, 0, 0).Children(func() {
-				p.videoDetailSection(c, detail, synopsis)
+	ui.Box().Key("video-detail").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.videoDetailArtwork(item)
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, videoDetailInset, 0, videoDetailInset), mygostyle.ZIndex(1)).Children(func() {
+			p.videoDetailSummary(detail)
+			p.videoDetailTabs(detail, synopsis.truncated)
+			ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Margin(58, 0, 0, 0)).Children(func() {
+				p.videoDetailSection(detail, synopsis)
 			})
 		})
 	})
 }
 
-func (p *PageContext) videoDetailArtwork(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) videoDetailArtwork(item provider.MediaItem) {
 	canvas := p.Theme.Colors.Surface.Canvas
-	source := p.catalogBitmap(catalogImageKey{location: item.BackdropURL, backdrop: true})
-	if source == nil {
-		source = p.catalogCover(item.CoverURL)
-	}
-	ui.Box(c.Key("video-detail-art")).Absolute().Top(0).Left(0).Right(0).Height(videoDetailArtHeight).Clip().Children(func() {
-		if source != nil {
-			ui.Image(c, source).Fill().Fit(ui.Cover).ObjectPosition(0.5, 0.3)
+	artMemo := ui.NewMemo(func() ui.ImageSource {
+		p.host.catalogSig.Get()
+		if item.BackdropURL != "" {
+			if img := p.catalogBitmap(catalogImageKey{location: item.BackdropURL, backdrop: true}); img != nil {
+				return img
+			}
 		}
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		if img := p.catalogCover(item.CoverURL); img != nil {
+			return img
+		}
+		return nil
+	})
+	ui.Box().Key("video-detail-art").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Right(0), mygostyle.Height(videoDetailArtHeight), mygostyle.Overflow(mygostyle.Clip)).Children(func() {
+		ui.Show(func() bool { return artMemo.Get() != nil }, func() {
+			ui.Image(artMemo).Fit(ui.Cover).ObjectPosition(0.5, 0.3).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
+		})
+		ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 90, Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0xf5)},
 				{Color: withAlpha(canvas, 0x99), At: 0.44},
 				{Color: withAlpha(canvas, 0x22), At: 1},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 180, Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0)},
 				{Color: withAlpha(canvas, 0), At: 0.15},
 				{Color: paint(canvas), At: 1},
 			},
-		})
+		}))
 	})
 }
 
-func (p *PageContext) videoDetailSummary(c *ui.Context, detail *videoDetailState) {
+func (p *PageContext) videoDetailSummary(detail *videoDetailState) {
 	const (
 		kickerTop       = 115
 		kickerHeight    = 23
@@ -460,9 +491,11 @@ func (p *PageContext) videoDetailSummary(c *ui.Context, detail *videoDetailState
 	)
 	item := detail.item
 	firstParagraph, _, _ := strings.Cut(item.Title, "\n")
-	_, firstLineHeight := c.MeasureText(0, ui.Span{
-		Text: firstParagraph, Font: p.uiFont(), Size: titleFontSize, Weight: titleWeight, Lang: p.langTag(),
-	})
+	firstLineHeight := ui.ShapeText(firstParagraph, mygostyle.Of(
+		mygostyle.Font(p.uiFont()),
+		mygostyle.FontSize(titleFontSize),
+		mygostyle.FontWeight(mygostyle.Weight(titleWeight)),
+	), 0).Height
 	// Native fallback fonts can exceed the designed height of a single line.
 	titleGap := max(0, videoDetailMetadataTop-titleTop-max(titleHeight, firstLineHeight))
 	if episode := detail.episodeIndex(); episode >= 0 {
@@ -471,10 +504,9 @@ func (p *PageContext) videoDetailSummary(c *ui.Context, detail *videoDetailState
 		}
 	}
 	colors := p.Theme.Colors
-	ui.Column(c.Key("video-detail-summary")).FillWidth().MaxWidth(900).Children(func() {
-		ui.Row(c).Margin(kickerTop, 0, titleTop-kickerTop-kickerHeight, 0).Height(kickerHeight).Gap(15).
-			AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
+	ui.Column().Key("video-detail-summary").Style(mygostyle.Width(mygostyle.Fill), mygostyle.MaxWidth(900)).Children(func() {
+		ui.Row().Style(mygostyle.Margin(kickerTop, 0, titleTop-kickerTop-kickerHeight, 0), mygostyle.Height(kickerHeight), mygostyle.Gap(15), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Box().Style(mygostyle.Width(24), mygostyle.Height(1), mygostyle.Background(paint(colors.Accent.Soft)))
 			kicker := p.Assets.Text.Detail.Kicker
 			switch item.Ref.Kind {
 			case provider.Series:
@@ -485,35 +517,33 @@ func (p *PageContext) videoDetailSummary(c *ui.Context, detail *videoDetailState
 			if item.Category != "" {
 				kicker = item.Category + " / " + kicker
 			}
-			ui.Text(c, kicker).FontSize(16).FontWeight(500).
-				LetterSpacing(5).TextColor(paint(colors.Text.Secondary))
+			ui.Text(kicker).Style(mygostyle.FontSize(16), mygostyle.FontWeight(500), mygostyle.LetterSpacing(5), mygostyle.TextColor(paint(colors.Text.Secondary)))
 		})
-		ui.Text(c, item.Title).FillWidth().MinHeight(titleHeight).Margin(0, 0, titleGap, 0).
-			FontSize(titleFontSize).FontWeight(titleWeight).LetterSpacing(2).LineHeight(titleLineHeight).
+		ui.Text(item.Title).Style(mygostyle.Width(mygostyle.Fill), mygostyle.MinHeight(titleHeight), mygostyle.Margin(0, 0, titleGap, 0), mygostyle.FontSize(titleFontSize), mygostyle.FontWeight(mygostyle.Weight(
+			titleWeight)), mygostyle.LetterSpacing(2), mygostyle.LineHeight(titleLineHeight)).
 			Role(ui.RoleHeading).Level(1)
-		ui.Box(c).FillWidth().Height(videoDetailTabsTop - videoDetailMetadataTop).Children(func() {
-			ui.Box(c).Absolute().Top(0).Left(0).Height(26).Center().Children(func() {
-				p.catalogHeroMetadata(c, item)
+		ui.Box().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(videoDetailTabsTop-videoDetailMetadataTop)).Children(func() {
+			ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Left(0), mygostyle.Height(26), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center)).Children(func() {
+				p.catalogHeroMetadata(item)
 			})
 			if creators := item.DetailCreators(); len(creators) > 0 {
-				p.videoDetailCreators(c, detail, creators)
+				p.videoDetailCreators(detail, creators)
 			}
 			if item.Subtitle != "" {
-				ui.Text(c, item.Subtitle).Absolute().Top(392 - videoDetailMetadataTop).Left(0).Width(min(690, p.Width-2*videoDetailInset)).
-					FontSize(21).LineHeight(1.8).MaxLines(2).TextColor(paint(colors.Text.Secondary))
+				ui.Text(item.Subtitle).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(392-videoDetailMetadataTop), mygostyle.Left(0), mygostyle.Width(min(690, p.Width-2*videoDetailInset)), mygostyle.FontSize(21), mygostyle.LineHeight(1.8), mygostyle.MaxLines(2), mygostyle.TextColor(paint(colors.Text.Secondary)))
 			}
-			p.videoDetailActions(c, item)
-			p.videoDetailStats(c, item)
+			p.videoDetailActions(item)
+			p.videoDetailStats(item)
 		})
 	})
 }
 
-func (p *PageContext) videoDetailCreators(c *ui.Context, detail *videoDetailState, creators []provider.Creator) {
+func (p *PageContext) videoDetailCreators(detail *videoDetailState, creators []provider.Creator) {
 	text, colors, d := p.Assets.Text.Detail, p.Theme.Colors, p.uiColors()
 	entry, _ := p.State.Current()
 	item := detail.item
 	if detail.creatorScroll == nil {
-		detail.creatorScroll = &ui.ScrollState{}
+		detail.creatorScroll = ui.NewScrollState()
 	}
 
 	primary := item.PrimaryCreator()
@@ -569,12 +599,12 @@ func (p *PageContext) videoDetailCreators(c *ui.Context, detail *videoDetailStat
 		}
 		followStyle := buttonAppearance{
 			height: 34, padding: 15, radius: 20, fontSize: 16, focusShadow: true,
-			background: ui.Transparent, foreground: paint(colors.Text.Secondary), border: d.strongBorder,
+			background: mygostyle.Transparent, foreground: paint(colors.Text.Secondary), border: d.strongBorder,
 			direction: rowDirection(videoDetailFollow),
 		}
-		p.styledButton(c, follow, "", videoDetailFollow, videoDetailControls, func() {
+		p.styledButton(follow, "", videoDetailFollow, videoDetailControls, func() {
 			p.runVideoDetailAction(videoDetailFollow, follow)
-		}, followStyle).Shrink(0).AlignSelf(ui.Center)
+		}, followStyle).Style(mygostyle.NoShrink(true), mygostyle.AlignSelf(mygostyle.Center))
 	}
 
 	rowGap := float32(14)
@@ -582,55 +612,73 @@ func (p *PageContext) videoDetailCreators(c *ui.Context, detail *videoDetailStat
 		rowGap = 18
 	}
 	rowWidth := min(float32(908), p.Width-2*videoDetailInset+8)
-	ui.Box(c.Key("video-detail-creators")).Absolute().Top(314-videoDetailMetadataTop).Left(-4).Width(rowWidth).Height(58).Children(func() {
-		ui.ScrollHorizontal(c.Key("video-detail-creators-scroll")).Fill().TrackScroll(detail.creatorScroll).Children(func() {
-			ui.Row(c).Height(58).Padding(4, 4, 4, 4).Gap(rowGap).AlignItems(ui.Center).Children(func() {
+	ui.Box().Key("video-detail-creators").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(314-videoDetailMetadataTop), mygostyle.Left(-4), mygostyle.Width(rowWidth), mygostyle.Height(58)).Children(func() {
+		ui.ScrollView().Style(mygostyle.Direction(mygostyle.Horizontal), mygostyle.Overflow(mygostyle.ScrollX), mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Key("video-detail-creators-scroll").TrackScroll(detail.creatorScroll).Children(func() {
+			ui.Row().Style(mygostyle.Height(58), mygostyle.Padding(4, 4, 4, 4), mygostyle.Gap(rowGap), mygostyle.Align(mygostyle.Center)).Children(func() {
 				for i := range creators {
 					creator := creators[i]
 					id := videoDetailCreatorFocus(i)
 					canOpen := p.canOpenCreator(&creator)
-					focused := canOpen && p.paintFocus() == id
 					showName := !creator.HideName && strings.TrimSpace(creator.Name) != ""
 
 					drawPortrait := func() {
-						ui.Box(c).Size(42, 42).Radius(21).Clip().Center().Background(paint(colors.Surface.Raised)).Children(func() {
-							if portrait := p.catalogCover(creator.AvatarURL); portrait != nil {
-								ui.Image(c, portrait).Fill().Fit(ui.Cover).ObjectPosition(0.5, 0.25)
-							} else if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(creator.Name)); r != utf8.RuneError {
-								ui.Text(c, string(r)).FontSize(18).FontWeight(500).TextColor(paint(colors.Text.Primary))
-							} else {
-								ui.Icon(c, p.Assets.Icon("user")).Size(20, 20).TextColor(paint(colors.Text.Secondary))
-							}
+						ui.Box().Style(mygostyle.Width(42), mygostyle.Height(42), mygostyle.Radius(21), mygostyle.Overflow(mygostyle.Clip), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(paint(colors.Surface.Raised))).Children(func() {
+							portrait := p.coverImage(creator.AvatarURL)
+							ui.Show(func() bool { return portrait() != nil }, func() {
+								ui.Image(portrait).Fit(ui.Cover).ObjectPosition(0.5, 0.25).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
+							}, func() {
+								if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(creator.Name)); r != utf8.RuneError {
+									ui.Text(string(r)).Style(mygostyle.FontSize(18), mygostyle.FontWeight(500), mygostyle.TextColor(paint(colors.Text.Primary)))
+								} else {
+									ui.Icon(p.Assets.Icon("user")).Style(mygostyle.Width(20), mygostyle.Height(20), mygostyle.TextColor(paint(colors.Text.Secondary)))
+								}
+							})
 						})
 					}
 
-					ui.Row(c.Key(fmt.Sprintf("video-detail-creator-slot/%d/%s", i, creator.ID))).Gap(10).Shrink(0).AlignItems(ui.Center).Children(func() {
+					ui.Row().Key(fmt.Sprintf("video-detail-creator-slot/%d/%s", i, creator.ID)).Style(mygostyle.Gap(10), mygostyle.NoShrink(true), mygostyle.Align(mygostyle.Center)).Children(func() {
 						if canOpen {
 							selected := creator
 							label := strings.TrimSpace(creator.Name)
 							if label == "" {
 								label = p.Assets.Text.Creator.Eyebrow
 							}
-							ringWidth, ringColor := float32(2), withAlpha(colors.Text.Primary, 0x1a)
-							if focused {
-								ringWidth, ringColor = 3, paint(colors.Focus.Ring)
-							}
-							button := ui.Button(c.Key(string(id)), "").Label(label).Size(50, 50).Padding(0, 0).
-								Radius(25).Background(ui.Transparent).Center().Shrink(0).
-								OnClick(func() { p.dispatch(func() { p.openCreator(selected) }) })
-							button.Border(ringWidth, button.AnimateColor("focus-ring", ringColor, ui.Animation{Duration: focusDuration, NonMotion: true}))
-							p.addVideoFocusShadow(button, focused)
+							button := ui.Button("").Key(string(id)).Label(label).Style(
+								mygostyle.Width(50), mygostyle.Height(50), mygostyle.Padding(0, 0),
+								mygostyle.Radius(25), mygostyle.Background(mygostyle.Transparent),
+								mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.NoShrink(true),
+								ui.Animate(&focusColorShadowTransition),
+								mygostyle.Dynamic(func() mygostyle.Attr {
+									th := p.currentTheme()
+									isFoc := p.isFocused(id)
+									ringWidth, ringColor := float32(2), withAlpha(th.Colors.Text.Primary, 0x1a)
+									if isFoc {
+										ringWidth, ringColor = 3, paint(th.Colors.Focus.Ring)
+									}
+									attrs := []mygostyle.Attr{mygostyle.BorderWidth(ringWidth), mygostyle.BorderColor(ringColor)}
+									if th.Dark {
+										sc := mygostyle.Transparent
+										if isFoc {
+											sc = withAlpha(th.Colors.Overlay.Shadow, 0x55)
+										}
+										attrs = append(attrs, mygostyle.Shadow(mygostyle.BoxShadow{Y: 8, Blur: 36, Color: sc}))
+									}
+									return mygostyle.Of(attrs...)
+								}),
+							).OnClick(func() { p.dispatch(func() { p.openCreator(selected) }) })
 							p.bindDirection(button, id, videoDetailControls, rowDirection(id))
 							button.Children(drawPortrait)
 						} else {
 							drawPortrait()
 						}
 						if showName {
-							nameColor := paint(colors.Text.Secondary)
-							if focused {
-								nameColor = paint(colors.Text.Primary)
-							}
-							ui.Text(c, creator.Name).FontSize(19).FontWeight(500).SingleLine().MaxWidth(220).TextColor(nameColor)
+							ui.Text(creator.Name).Style(mygostyle.FontSize(19), mygostyle.FontWeight(500), mygostyle.SingleLine(true), mygostyle.MaxWidth(220), mygostyle.TextColor(func() mygostyle.Color {
+								th := p.currentTheme()
+								if canOpen && p.isFocused(id) {
+									return paint(th.Colors.Text.Primary)
+								}
+								return paint(th.Colors.Text.Secondary)
+							}))
 						}
 					})
 
@@ -646,7 +694,7 @@ func (p *PageContext) videoDetailCreators(c *ui.Context, detail *videoDetailStat
 	})
 }
 
-func (p *PageContext) videoDetailActions(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) videoDetailActions(item provider.MediaItem) {
 	text := p.Assets.Text
 	entry, _ := p.State.Current()
 	play, icon := text.Home.Play, "play-filled"
@@ -658,7 +706,7 @@ func (p *PageContext) videoDetailActions(c *ui.Context, item provider.MediaItem)
 			play, icon = p.sourceDetailAccessAction(), "lock"
 		}
 	}
-	ui.Row(c).Absolute().Top(492 - videoDetailMetadataTop).Left(0).Gap(16).Children(func() {
+	ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(492-videoDetailMetadataTop), mygostyle.Left(0), mygostyle.Gap(16)).Children(func() {
 		if entry.Capabilities.Has(provider.ResolvePlayback) {
 			style := p.playButtonAppearance()
 			style.focusShadow = true
@@ -669,11 +717,11 @@ func (p *PageContext) videoDetailActions(c *ui.Context, item provider.MediaItem)
 				}
 				return false
 			}
-			p.styledButton(c, play, icon, videoDetailPlay, videoDetailControls, func() {
+			p.styledButton(play, icon, videoDetailPlay, videoDetailControls, func() {
 				if p.canPlay(item.Ref) {
 					p.startDetailPlayback(item, nil)
 				}
-			}, style).Width(179).Center()
+			}, style).Style(mygostyle.Width(179), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
 		if entry.Capabilities.Has(provider.EditVideo) {
 			if p.canEditWatchLater(entry) {
@@ -681,12 +729,12 @@ func (p *PageContext) videoDetailActions(c *ui.Context, item provider.MediaItem)
 				if item.VideoDetails != nil && item.VideoDetails.Engagement.WatchLater {
 					laterIcon = "detail/check"
 				}
-				p.videoDetailButton(c, text.Home.Later, laterIcon, videoDetailLater, 185)
+				p.videoDetailButton(text.Home.Later, laterIcon, videoDetailLater, 185)
 			}
 			if item.VideoDetails != nil {
 				for _, action := range item.VideoDetails.Actions {
 					if action.Slot == provider.ActionSlotHero {
-						p.videoDetailActionButton(c, action, 185)
+						p.videoDetailActionButton(action, 185)
 					}
 				}
 			}
@@ -698,17 +746,17 @@ func (p *PageContext) videoDetailActions(c *ui.Context, item provider.MediaItem)
 				trackIcon = "detail/check"
 			}
 			d := p.uiColors()
-			p.styledButton(c, p.sourceSeriesTrackLabel(tracked), trackIcon, videoDetailTrack, videoDetailControls, func() {
+			p.styledButton(p.sourceSeriesTrackLabel(tracked), trackIcon, videoDetailTrack, videoDetailControls, func() {
 				p.toggleSeriesTrack(provider.SeriesEntry{Item: item, Tracked: tracked})
 			}, buttonAppearance{
 				height: 62, minWidth: 165, padding: 24, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 28, iconGap: 13, focusShadow: true,
 				background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
-			}).Center()
+			}).Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
 	})
 }
 
-func (p *PageContext) videoDetailButton(c *ui.Context, label, icon string, id app.FocusID, width float32) {
+func (p *PageContext) videoDetailButton(label, icon string, id app.FocusID, width float32) {
 	d := p.uiColors()
 	foreground := d.secondaryText
 	if info := p.host.videoDetail.item.VideoDetails; info != nil {
@@ -720,53 +768,41 @@ func (p *PageContext) videoDetailButton(c *ui.Context, label, icon string, id ap
 			icon = "star-filled"
 		}
 	}
-	p.styledButton(c, label, icon, id, videoDetailControls, func() { p.runVideoDetailAction(id, label) }, buttonAppearance{
+	p.styledButton(label, icon, id, videoDetailControls, func() { p.runVideoDetailAction(id, label) }, buttonAppearance{
 		height: 62, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 28, iconGap: 13, focusShadow: true,
 		background: d.secondaryFill, foreground: foreground, border: d.secondaryBorder,
-	}).Width(width).Center()
+	}).Style(mygostyle.Width(width), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 }
 
-func (p *PageContext) videoDetailActionButton(c *ui.Context, action provider.ActionSpec, width float32) {
+func (p *PageContext) videoDetailActionButton(action provider.ActionSpec, width float32) {
 	d := p.uiColors()
 	icon := action.Icon
 	if action.Active && action.ActiveIcon != "" {
 		icon = action.ActiveIcon
 	}
 	id := videoDetailActionFocus(action.ID)
-	p.styledButton(c, action.Label, icon, id, videoDetailControls, func() { p.runVideoCustomAction(action) }, buttonAppearance{
+	p.styledButton(action.Label, icon, id, videoDetailControls, func() { p.runVideoCustomAction(action) }, buttonAppearance{
 		height: 62, minWidth: width, padding: 20, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 28, iconGap: 13, focusShadow: true,
 		background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
-	}).Center()
+	}).Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 }
 
-func (p *PageContext) videoDetailStats(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) videoDetailStats(item provider.MediaItem) {
 	text, colors := p.Assets.Text, p.Theme.Colors
-	ui.Row(c).Absolute().Left(0).Top(577 - videoDetailMetadataTop).Height(26).Gap(25).AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(577-videoDetailMetadataTop), mygostyle.Height(26), mygostyle.Gap(25), mygostyle.Align(mygostyle.Center)).Children(func() {
 		if item.Views != nil {
-			ui.Text(c, catalogViews(*item.Views, text.Home)+text.Home.Plays).FontSize(17).TextColor(paint(colors.Text.Muted))
+			ui.Text(catalogViews(*item.Views, text.Home)+text.Home.Plays).Style(mygostyle.FontSize(17), mygostyle.TextColor(paint(colors.Text.Muted)))
 		}
 		if info := item.VideoDetails; info != nil {
 			if info.Comments != nil {
-				ui.Text(c, videoDetailNumbers.Sprintf("%d", *info.Comments)+text.Detail.CommentCount).
-					FontSize(17).TextColor(paint(colors.Text.Muted))
+				ui.Text(videoDetailNumbers.Sprintf("%d", *info.Comments)+text.Detail.CommentCount).
+					Style(mygostyle.FontSize(17), mygostyle.TextColor(paint(colors.Text.Muted)))
 			}
 			if info.PublishedAt > 0 {
-				ui.Text(c, time.Unix(info.PublishedAt, 0).Local().Format("2006.01.02")).FontSize(17).TextColor(paint(colors.Text.Muted))
+				ui.Text(time.Unix(info.PublishedAt, 0).Local().Format("2006.01.02")).Style(mygostyle.FontSize(17), mygostyle.TextColor(paint(colors.Text.Muted)))
 			}
 		}
 	})
-}
-
-func (p *PageContext) addVideoFocusShadow(element ui.Element, focused bool) {
-	if !p.Theme.Dark {
-		return
-	}
-	color := ui.Transparent
-	if focused {
-		color = withAlpha(p.Theme.Colors.Overlay.Shadow, 0x55)
-	}
-	ink := element.AnimateColor("video-focus-shadow", color, ui.Animation{Duration: 250 * time.Millisecond})
-	element.Shadow(0, 8, 36, 0, ink)
 }
 
 func (p *PageContext) videoDetailFailure(code provider.ErrorCode) string {

@@ -183,8 +183,8 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 			},
 		},
 		messages: map[string][]provider.PrivateMessage{
-			"p1": {{ID: "m1", Seq: "10", SenderID: "p1", Body: "Alice latest message", SentAt: 1763850100}},
-			"p2": {{ID: "m2", Seq: "20", SenderID: "p2", Body: "Bob latest message", SentAt: 1763850200}},
+			"p1":  {{ID: "m1", Seq: "10", SenderID: "p1", Body: "Alice latest message", SentAt: 1763850100}},
+			"p2":  {{ID: "m2", Seq: "20", SenderID: "p2", Body: "Bob latest message", SentAt: 1763850200}},
 			"pb1": {{ID: "mb1", Seq: "1", SenderID: "pb1", Body: "Beta exclusive message", SentAt: 1763850300}},
 		},
 		olderMessages: map[string][]provider.PrivateMessage{
@@ -221,21 +221,26 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, notify)
 	defer catalog.Close()
-	activity := app.NewAccountActivity(nil, post, func() {})
+	activity := app.NewAccountActivity(nil, post, notify)
 	defer activity.Close()
-	pm := app.NewPrivateMessages(post, func() {})
+	pm := app.NewPrivateMessages(post, notify)
 	defer pm.Close()
 	store := uiTestKeychain{data: []byte(`{"selected":"ownerA","accounts":[{"account":{"id":"ownerA","name":"ViewerA"},"data":"e30="},{"account":{"id":"ownerB","name":"ViewerB"},"data":"e30="}]}`)}
-	var view *View
-	auth := app.NewAuth(store, post, func() {}, func() {
+	auth := app.NewAuth(store, post, notify, func() {
 		activity.Close()
 		pm.Close()
 		if view != nil {
 			view.SyncAccountActivity()
 		}
-	}, func() {})
+	}, notify)
 	defer auth.Close()
 
 	state.Navigate(app.Route{Page: app.Account})
@@ -258,11 +263,14 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 
 	// 2. Open Messages -> Right moves to Private tab and loads conversations & Alice's thread.
 	state.Focus = app.AccountInbox
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	tester.Key(0, ui.KeyRight) // switches from noticeTab -> privateTab
-	drain(func() bool { return pm.Conversations().Phase == app.CatalogReady && pm.Thread("p1").Phase == app.CatalogReady })
+	drain(func() bool {
+		return pm.Conversations().Phase == app.CatalogReady && pm.Thread("p1").Phase == app.CatalogReady
+	})
 	drainPending()
 	tester.Frame()
 	if state.Focus != privateTab || view.messagesTab != messagesTabPrivate {
@@ -274,6 +282,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 
 	// 3. Pressing Up at top of Alice's thread automatically loads older messages (no manual click needed).
 	state.Focus = privateHistoryFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyUp)
 	drain(func() bool { return len(pm.Thread("p1").Messages) == 2 })
@@ -289,6 +298,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 		t.Fatal("virtualized conversation auto-pagination did not reveal Charlie")
 	}
 	state.Focus = privateContactFocus("p2")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return pm.ActiveConversationID() == "p2" && pm.Thread("p2").Phase == app.CatalogReady })
@@ -299,6 +309,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 
 	// 5. Open compose modal -> fail send preserves draft -> retry send succeeds and appends bubble.
 	state.Focus = privateComposeFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -308,6 +319,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 	view.privateUI.draft.body = "Dev test hello"
 	view.privateUI.draft.editing = false
 	state.Focus = privateComposeSend
+	view.Notify()
 	source.mu.Lock()
 	source.failSend = true
 	source.mu.Unlock()
@@ -334,6 +346,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 
 	// 6. Mark all private messages read via ReadAll button on Private tab.
 	state.Focus = noticeReadAll
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return !pm.MarkingRead() })
@@ -343,7 +356,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 	}
 
 	// 7. Creator page "私信" button opens Private tab with that creator selected, and Back restores creator focus.
-	pageCtx := view.context(state.Location, true, 1920, 1080)
+	pageCtx := view.context(state.Location, nil, true, 1920, 1080)
 	pageCtx.openCreator(provider.Creator{ID: "246649", Name: "CreatorDM"})
 	drain(func() bool { return view.creator != nil && view.creator.profileLoaded })
 	tester.Frame()
@@ -351,6 +364,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 		t.Fatalf("creator page missing Private button: page=%s", state.Page)
 	}
 	state.Focus = creatorPrivateFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return pm.ActiveConversationID() == "246649" })
@@ -366,11 +380,13 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 
 	// 8. Account switching clears active draft and isolates conversations.
 	state.Focus = creatorPrivateFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.privateUI.draft = privateMessageDraft{conversationID: "246649", body: "Unsent secret for A"}
 	state.Push(app.Route{Page: app.PrivateMessageCompose})
+	view.Notify()
 	auth.SelectAccount("ownerB", nil)
 	drain(func() bool { return auth.Accounts().CurrentID == "ownerB" })
 	drainPending()
@@ -391,6 +407,7 @@ func TestPrivateMessagesUIWorkflowDraftRetentionCreatorEntryAndCapabilityHiding(
 	view.messagesTab = messagesTabPrivate
 	state.Navigate(app.Route{Page: app.AccountMessages})
 	view.SyncEntry()
+	view.Notify()
 	drain(func() bool { return pm.Conversations().Phase == app.CatalogReady })
 	tester.Frame()
 	if tester.HasText(assets.Text.Activity.WritePrivateMessage) || tester.HasText(assets.Text.Activity.ReadAllNotices) {

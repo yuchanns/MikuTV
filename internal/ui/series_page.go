@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -50,15 +51,36 @@ const (
 )
 
 type seriesViewState struct {
-	picksScroll   ui.ScrollState
-	trackedScroll ui.ScrollState
+	picksScroll   *ui.ScrollState
+	trackedScroll *ui.ScrollState
 	featuredRef   provider.MediaRef
 	allSection    seriesAllKind
 	filterKey     string
-	filterList    ui.ListState
+	filterScroll  *ui.ScrollState
 	trackPending  context.CancelFunc
 	signInAction  func()
 	feedback      videoDetailFeedback
+}
+
+func (s *seriesViewState) picksScrollState() *ui.ScrollState {
+	if s.picksScroll == nil {
+		s.picksScroll = ui.NewScrollState()
+	}
+	return s.picksScroll
+}
+
+func (s *seriesViewState) trackedScrollState() *ui.ScrollState {
+	if s.trackedScroll == nil {
+		s.trackedScroll = ui.NewScrollState()
+	}
+	return s.trackedScroll
+}
+
+func (s *seriesViewState) filterScrollState() *ui.ScrollState {
+	if s.filterScroll == nil {
+		s.filterScroll = ui.NewScrollState()
+	}
+	return s.filterScroll
 }
 
 func seriesGenreFocus(value string) app.FocusID {
@@ -86,10 +108,11 @@ func (v *View) selectSeriesGenre(genre string) {
 	if v.Series == nil {
 		return
 	}
-	v.series.picksScroll = ui.ScrollState{}
-	v.series.featuredRef = provider.MediaRef{}
+	v.series.picksScroll = ui.NewScrollState()
 	v.setCatalogFocus(v.activeScroll, seriesGenreFocus(genre), true)
+	v.series.featuredRef = provider.MediaRef{}
 	v.Series.SelectGenre(genre)
+	v.Notify()
 }
 
 func (v *View) backFromSeries() bool {
@@ -106,10 +129,10 @@ func (v *View) backFromSeries() bool {
 		return false
 	}
 	onTab := v.State.Focus == tab
-	if onTab && scroll.Y == 0 {
+	if onTab && scroll.Y() == 0 {
 		return false
 	}
-	if scroll.Y > 0 && (!onTab || !scroll.Scrolling()) {
+	if scroll.Y() > 0 && (!onTab || !scroll.Scrolling()) {
 		scroll.ScrollTo(0, 0, homeReturnScroll)
 	}
 	if !onTab {
@@ -120,15 +143,29 @@ func (v *View) backFromSeries() bool {
 
 type seriesPage struct{}
 
-func (seriesPage) Render(c *ui.Context, p *PageContext) {
+func (seriesPage) Render(p *PageContext) {
 	if p.Location.Page != app.Series {
-		p.Outlet(c)
+		p.Outlet()
 		return
 	}
+	v := p.host
+	ui.Dynamic(func() {
+		v.seriesSig.Get()
+		v.entrySig.Get()
+		v.entriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSeriesHub()
+	})
+}
+
+func (p *PageContext) renderSeriesHub() {
 	catalog := p.host.Series
 	entry, _ := p.State.Current()
 	if catalog == nil || !entry.Capabilities.Has(provider.BrowseSeries) {
-		p.renderUnavailableContent(c)
+		p.renderUnavailableContent()
 		return
 	}
 	snap := catalog.Hub()
@@ -137,36 +174,56 @@ func (seriesPage) Render(c *ui.Context, p *PageContext) {
 	p.prepareSeriesHubArtwork(snap, featured)
 	p.seriesHubRegions(snap, featured != nil)
 
-	ui.Box(c.Key("series-page")).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		if featured != nil && p.scroll().Y < seriesArtHeight {
-			p.seriesBackdrop(c, *featured)
+	featuredRef := ui.NewMemo(func() provider.MediaRef {
+		focus := p.host.focusSig.Get()
+		entry := p.seriesFeaturedEntryFor(focus, snap)
+		if entry == nil {
+			return provider.MediaRef{}
 		}
-		ui.Column(c.Key("series-content")).FillWidth().Padding(0, 0, screenBottomInset, 0).ZIndex(1).Children(func() {
-			p.seriesHeader(c, snap)
+		return entry.Item.Ref
+	})
+	ui.Watch(featuredRef.Get, func(_, _ provider.MediaRef) {
+		p.prepareSeriesHubArtwork(snap, p.seriesFeaturedEntryFor(p.host.focusSig.Peek(), snap))
+	})
+
+	ui.Box().Key("series-page").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		ui.Show(func() bool {
+			return featuredRef.Get().ID != "" && p.scroll().Y() < seriesArtHeight
+		}, func() {
+			ui.DynamicOn(featuredRef.Get, func(_ provider.MediaRef) {
+				if cur := p.seriesFeaturedEntryFor(p.host.focusSig.Peek(), snap); cur != nil {
+					p.seriesBackdrop(*cur)
+				}
+			})
+		})
+		ui.Column().Key("series-content").Style(s.Width(s.Fill), s.Padding(0, 0, screenBottomInset, 0), s.ZIndex(1)).Children(func() {
+			p.seriesHeader(snap)
 			switch {
 			case snap.Phase == app.CatalogIdle || (snap.Phase == app.CatalogLoading && !snap.Loaded):
-				p.seriesStateBlock(c, "series", p.Assets.Text.Series.Loading, "", "", "", "", seriesStatusRegion, nil)
+				p.seriesStateBlock("series", p.Assets.Text.Series.Loading, "", "", "", "", seriesStatusRegion, nil)
 				return
 			case snap.Phase == app.CatalogFailed && !snap.Loaded:
-				p.seriesStateBlock(c, "series", p.Assets.Text.Series.LoadFailed, p.requestError(snap.Error), p.Assets.Text.Retry, "refresh", seriesRetryFocus, seriesStatusRegion, func() {
+				p.seriesStateBlock("series", p.Assets.Text.Series.LoadFailed, p.requestError(snap.Error), p.Assets.Text.Retry, "refresh", seriesRetryFocus, seriesStatusRegion, func() {
 					catalog.RetryHub()
 				})
 				return
 			case snap.Phase == app.CatalogCanceled && !snap.Loaded:
-				p.seriesStateBlock(c, "series", p.Assets.Text.CanceledTitle, "", p.Assets.Text.Retry, "refresh", seriesRetryFocus, seriesStatusRegion, func() {
+				p.seriesStateBlock("series", p.Assets.Text.CanceledTitle, "", p.Assets.Text.Retry, "refresh", seriesRetryFocus, seriesStatusRegion, func() {
 					catalog.RetryHub()
 				})
 				return
 			}
-			if featured != nil {
-				p.seriesHero(c, *featured)
-			}
-			p.seriesPosterShelf(c, "picks", p.Assets.Text.Series.PicksTitle, p.Assets.Text.Series.PicksNote,
-				snap.Items, &p.host.series.picksScroll, seriesPicksAllFocus, seriesPicksRegion,
+			ui.DynamicOn(featuredRef.Get, func(_ provider.MediaRef) {
+				if cur := p.seriesFeaturedEntryFor(p.host.focusSig.Peek(), snap); cur != nil {
+					p.seriesHero(*cur)
+				}
+			})
+			p.seriesPosterShelf("picks", p.Assets.Text.Series.PicksTitle, p.Assets.Text.Series.PicksNote,
+				snap.Items, p.host.series.picksScrollState(), seriesPicksAllFocus, seriesPicksRegion,
 				snap.CanLoadMore(), catalog.LoadMoreHub, func() { p.openSeriesAll(seriesAllPicks) })
 			if len(snap.Tracked) != 0 {
-				p.seriesPosterShelf(c, "tracked", p.Assets.Text.Series.TrackedTitle, p.Assets.Text.Series.TrackedNote,
-					snap.Tracked, &p.host.series.trackedScroll, seriesTrackedAllFocus, seriesTrackedRegion,
+				p.seriesPosterShelf("tracked", p.Assets.Text.Series.TrackedTitle, p.Assets.Text.Series.TrackedNote,
+					snap.Tracked, p.host.series.trackedScrollState(), seriesTrackedAllFocus, seriesTrackedRegion,
 					false, nil, func() { p.openSeriesAll(seriesAllTracked) })
 			}
 		})
@@ -246,7 +303,7 @@ func (p *PageContext) seriesHubRegions(snap app.SeriesHubSnapshot, hasHero bool)
 	}
 
 	picksDest := focusDestination{Region: seriesPicksRegion}
-	if target := visibleSeriesCard("picks", snap.Items, p.host.series.picksScroll.X); target != "" {
+	if target := visibleSeriesCard("picks", snap.Items, p.host.series.picksScrollState().X()); target != "" {
 		picksDest.Focus = target
 	}
 	belowHeader := picksDest
@@ -274,7 +331,7 @@ func (p *PageContext) seriesHubRegions(snap app.SeriesHubSnapshot, hasHero bool)
 	picksEdges := focusEdges{app.Up: abovePicks}
 	if len(snap.Tracked) != 0 {
 		trackedDest := focusDestination{Region: seriesTrackedRegion}
-		if target := visibleSeriesCard("tracked", snap.Tracked, p.host.series.trackedScroll.X); target != "" {
+		if target := visibleSeriesCard("tracked", snap.Tracked, p.host.series.trackedScrollState().X()); target != "" {
 			trackedDest.Focus = target
 		}
 		picksEdges[app.Down] = trackedDest
@@ -284,7 +341,10 @@ func (p *PageContext) seriesHubRegions(snap app.SeriesHubSnapshot, hasHero bool)
 }
 
 func (p *PageContext) seriesFeaturedEntry(snap app.SeriesHubSnapshot) *provider.SeriesEntry {
-	focus := p.State.Focus
+	return p.seriesFeaturedEntryFor(p.State.Focus, snap)
+}
+
+func (p *PageContext) seriesFeaturedEntryFor(focus app.FocusID, snap app.SeriesHubSnapshot) *provider.SeriesEntry {
 	find := func(ref provider.MediaRef) *provider.SeriesEntry {
 		if ref.ID == "" {
 			return nil
@@ -396,7 +456,7 @@ func (p *PageContext) prepareSeriesHubArtwork(snap app.SeriesHubSnapshot, featur
 	}
 	viewport := p.Width - 103
 	if len(snap.Items) != 0 {
-		first, end := visibleItemRange(p.host.series.picksScroll.X, viewport, seriesPosterStride, len(snap.Items), 2)
+		first, end := visibleItemRange(p.host.series.picksScrollState().X(), viewport, seriesPosterStride, len(snap.Items), 2)
 		for i := first; i < end; i++ {
 			if u := snap.Items[i].Item.CoverURL; u != "" {
 				urls = append(urls, u)
@@ -404,7 +464,7 @@ func (p *PageContext) prepareSeriesHubArtwork(snap app.SeriesHubSnapshot, featur
 		}
 	}
 	if len(snap.Tracked) != 0 {
-		first, end := visibleItemRange(p.host.series.trackedScroll.X, viewport, seriesPosterStride, len(snap.Tracked), 2)
+		first, end := visibleItemRange(p.host.series.trackedScrollState().X(), viewport, seriesPosterStride, len(snap.Tracked), 2)
 		for i := first; i < end; i++ {
 			if u := snap.Tracked[i].Item.CoverURL; u != "" {
 				urls = append(urls, u)
@@ -414,46 +474,53 @@ func (p *PageContext) prepareSeriesHubArtwork(snap app.SeriesHubSnapshot, featur
 	p.host.Catalog.PrepareArtwork(urls)
 }
 
-func (p *PageContext) seriesBackdrop(c *ui.Context, hero provider.SeriesEntry) {
+func (p *PageContext) seriesBackdrop(hero provider.SeriesEntry) {
 	canvas := p.Theme.Colors.Surface.Canvas
-	var art ui.ImageSource
 	backdropLoc := hero.Item.BackdropURL
 	if backdropLoc == "" {
 		backdropLoc = hero.Item.CoverURL
 	}
-	if backdropLoc != "" {
-		art = p.catalogBitmap(catalogImageKey{location: backdropLoc, backdrop: true})
-	}
-	if art == nil && hero.Item.CoverURL != "" {
-		art = p.catalogCover(hero.Item.CoverURL)
-	}
-	ui.Box(c.Key("series-backdrop")).Absolute().Top(0).Left(0).Right(0).Height(seriesArtHeight).Clip().Children(func() {
-		if art != nil {
-			ui.Image(c.Key("series-backdrop-img"), art).Fill().Fit(ui.Cover).ObjectPosition(0.6, 0.4).Opacity(0.88)
+	artMemo := ui.NewMemo(func() ui.ImageSource {
+		p.host.catalogSig.Get()
+		if backdropLoc != "" {
+			if img := p.catalogBitmap(catalogImageKey{location: backdropLoc, backdrop: true}); img != nil {
+				return img
+			}
 		}
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		if hero.Item.CoverURL != "" {
+			if img := p.catalogCover(hero.Item.CoverURL); img != nil {
+				return img
+			}
+		}
+		return nil
+	})
+	ui.Box().Key("series-backdrop").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(seriesArtHeight), s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool { return artMemo.Get() != nil }, func() {
+			ui.Image(artMemo).Fit(ui.Cover).ObjectPosition(0.6, 0.4).Key("series-backdrop-img").Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.88))
+		})
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 90,
 			Stops: []ui.GradientStop{
 				{Color: paint(canvas), At: 0},
 				{Color: withAlpha(canvas, 0xdd), At: 0.28},
 				{Color: withAlpha(canvas, 0x22), At: 0.70},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 0,
 			Stops: []ui.GradientStop{
 				{Color: paint(canvas), At: 0},
 				{Color: withAlpha(canvas, 0xee), At: 0.12},
-				{Color: ui.Transparent, At: 0.65},
+				{Color: s.Transparent, At: 0.65},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0x80), At: 0},
-				{Color: ui.Transparent, At: 0.24},
+				{Color: s.Transparent, At: 0.24},
 			},
-		})
+		}))
 	})
 }
 
@@ -469,57 +536,67 @@ func seriesGenreWidth(label string) float32 {
 	}
 }
 
-func (p *PageContext) seriesHeader(c *ui.Context, snap app.SeriesHubSnapshot) {
+func (p *PageContext) seriesHeader(snap app.SeriesHubSnapshot) {
 	colors, text := p.Theme.Colors, p.Assets.Text.Series
 	genres := snap.Genres
 	if len(genres) == 0 {
 		genres = []provider.SeriesFilterOption{{Value: "", Label: p.Assets.Text.Search.KindAll}}
 	}
-	ui.Box(c.Key("series-header")).FillWidth().Height(seriesHeaderHeight).Children(func() {
-		ui.Row(c).Absolute().Top(45).Left(78).Height(61).Gap(18).AlignItems(ui.Center).Children(func() {
+	ui.Box().Key("series-header").Style(s.Width(s.Fill), s.Height(seriesHeaderHeight)).Children(func() {
+		ui.Row().Style(s.Position(s.Absolute), s.Top(45), s.Left(78), s.Height(61), s.Gap(18), s.Align(s.Center)).Children(func() {
 			d := p.uiColors()
 			for _, genre := range genres {
+				genre := genre
 				id := seriesGenreFocus(genre.Value)
 				selected := genre.Value == snap.Genre
-				focused := p.paintFocus() == id
-				background, ink := ui.Transparent, paint(colors.Text.Muted)
-				borderW, borderColor := float32(0), ui.Transparent
+				baseBg, baseInk := s.Transparent, paint(colors.Text.Muted)
 				if selected {
-					background, ink = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-				}
-				if focused {
-					background, ink = d.tabSubtleFocusFill, paint(colors.Text.Primary)
-					if !p.Theme.Dark {
-						borderW, borderColor = 1, d.focusBorder
-					}
+					baseBg, baseInk = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
 				}
 				w := seriesGenreWidth(genre.Label)
 				val := genre.Value
-				btn := ui.Button(c.Key(string(id)), "").Label(genre.Label).Size(w, 61).Padding(0, 0).
-					Radius(30).Border(borderW, borderColor).Background(background).TextColor(ink).Center().Role(ui.RoleTab).AccessSelected(selected).
+				btn := ui.Button("").Key(string(id)).Label(genre.Label).Style(
+					s.Width(w), s.Height(61), s.Padding(0, 0), s.Radius(30),
+					s.Align(s.Center), s.Justify(s.Center),
+					s.Dynamic(func() s.Attr {
+						if p.isFocused(id) {
+							bw, bc := float32(0), s.Transparent
+							if !p.Theme.Dark {
+								bw, bc = 1, d.focusBorder
+							}
+							return s.Of(s.Background(d.tabSubtleFocusFill), s.TextColor(paint(colors.Text.Primary)), s.BorderWidth(bw), s.BorderColor(bc))
+						}
+						return s.Of(s.Background(baseBg), s.TextColor(baseInk), s.BorderWidth(0), s.BorderColor(s.Transparent))
+					}),
+					ui.Animate(&focusColorTransition),
+				).Role(ui.RoleTab).AccessSelected(selected).
 					OnClick(func() { p.dispatch(func() { p.host.selectSeriesGenre(val) }) })
-				p.animateFocus(btn, background, ink)
 				p.bind(btn, id, seriesHeaderRegion)
 				btn.Children(func() {
-					ui.Text(c, genre.Label).FontSize(24).LetterSpacing(1)
-					if selected || focused {
-						ui.Box(c).Absolute().Bottom(2).Left((w-15)/2).Size(15, 3).
-							Radius(2).Background(paint(colors.Accent.Primary))
-					}
+					ui.Text(genre.Label).Style(s.FontSize(24), s.LetterSpacing(1))
+					ui.Box().Style(
+						s.Position(s.Absolute), s.Bottom(2), s.Left((w-15)/2), s.Radius(2), s.Width(15), s.Height(3),
+						s.Background(func() s.Color {
+							if selected || p.isFocused(id) {
+								return paint(colors.Accent.Primary)
+							}
+							return s.Transparent
+						}),
+					)
 				})
 			}
 		})
 		showIndex := snap.Loaded && snap.SupportsIndex
 		showCalendar := snap.Loaded && snap.SupportsCalendar
 		if showIndex || showCalendar {
-			ui.Row(c).Absolute().Top(51).Right(69).Height(44).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Position(s.Absolute), s.Top(51), s.Right(69), s.Height(44), s.Gap(6), s.Align(s.Center)).Children(func() {
 				if showIndex {
-					p.seriesToolButton(c, text.Index, "search", seriesToolIndexFocus, func() {
+					p.seriesToolButton(text.Index, "search", seriesToolIndexFocus, func() {
 						p.State.Push(app.Route{Page: app.SeriesIndex})
 					})
 				}
 				if showCalendar {
-					p.seriesToolButton(c, text.Calendar, "history", seriesToolCalendarFocus, func() {
+					p.seriesToolButton(text.Calendar, "history", seriesToolCalendarFocus, func() {
 						p.State.Push(app.Route{Page: app.SeriesCalendar})
 					})
 				}
@@ -528,87 +605,87 @@ func (p *PageContext) seriesHeader(c *ui.Context, snap app.SeriesHubSnapshot) {
 	})
 }
 
-func (p *PageContext) seriesToolButton(c *ui.Context, label, icon string, id app.FocusID, action func()) {
+func (p *PageContext) seriesToolButton(label, icon string, id app.FocusID, action func()) {
 	colors := p.Theme.Colors
-	focused := p.paintFocus() == id
-	bg, fg := ui.Transparent, paint(colors.Accent.Soft)
-	if focused {
-		bg, fg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	btn := ui.Button(c.Key(string(id)), "").Label(label).Height(44).Padding(0, 14).Radius(10).
-		Border(0, ui.Transparent).Background(bg).TextColor(fg).Center().
+	btn := ui.Button("").Key(string(id)).Label(label).Style(
+		s.Height(44), s.Padding(0, 14), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Dynamic(func() s.Attr {
+			if p.isFocused(id) {
+				return s.Of(s.Background(paint(colors.Focus.Background)), s.TextColor(paint(colors.Focus.Foreground)))
+			}
+			return s.Of(s.Background(s.Transparent), s.TextColor(paint(colors.Accent.Soft)))
+		}),
+		ui.Animate(&focusColorTransition),
+	).
 		OnClick(func() { p.dispatch(action) })
-	p.animateFocus(btn, bg, fg)
 	p.bind(btn, id, seriesToolsRegion)
 	btn.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon(icon)).Size(20, 20)
-			ui.Text(c, label).FontSize(19).FontWeight(450).SingleLine()
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon(icon)).Style(s.Width(20), s.Height(20))
+			ui.Text(label).Style(s.FontSize(19), s.FontWeight(450), s.SingleLine(true))
 		})
 	})
 }
 
-func (p *PageContext) seriesHero(c *ui.Context, hero provider.SeriesEntry) {
+func (p *PageContext) seriesHero(hero provider.SeriesEntry) {
 	colors, text, d := p.Theme.Colors, p.Assets.Text, p.uiColors()
 	eyebrow := hero.Eyebrow
 	if eyebrow == "" {
 		eyebrow = text.Series.Eyebrow
 	}
-	ui.Box(c.Key("series-hero")).FillWidth().Height(seriesHeroHeight).Children(func() {
-		ui.Column(c).Absolute().Top(46).Left(103).Width(860).Children(func() {
-			ui.Row(c).Height(22).Gap(15).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
-				ui.Text(c, eyebrow).FontSize(16).FontWeight(500).LetterSpacing(4).TextColor(paint(colors.Text.Secondary))
+	ui.Box().Key("series-hero").Style(s.Width(s.Fill), s.Height(seriesHeroHeight)).Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Top(46), s.Left(103), s.Width(860)).Children(func() {
+			ui.Row().Style(s.Height(22), s.Gap(15), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(24), s.Height(1), s.Background(paint(colors.Accent.Soft)))
+				ui.Text(eyebrow).Style(s.FontSize(16), s.FontWeight(500), s.LetterSpacing(4), s.TextColor(paint(colors.Text.Secondary)))
 			})
-			ui.Text(c, hero.Item.Title).Margin(14, 0, 14, 0).FontSize(72).FontWeight(650).LetterSpacing(2).
-				LineHeight(1.18).SingleLine()
-			ui.Row(c).Height(30).Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Text(hero.Item.Title).Style(s.Margin(14, 0, 14, 0), s.FontSize(72), s.FontWeight(650), s.LetterSpacing(2), s.LineHeight(1.18), s.SingleLine(true))
+			ui.Row().Style(s.Height(30), s.Gap(16), s.Align(s.Center)).Children(func() {
 				badge := hero.Status
 				if badge == "" {
 					badge = hero.Badge
 				}
 				if badge != "" {
-					ui.Text(c, badge).Padding(3, 8).Radius(4).Border(1, withAlpha(colors.Text.Primary, 0x40)).
-						FontSize(13).FontWeight(600).LetterSpacing(1).TextColor(paint(colors.Text.Primary))
+					ui.Text(badge).Style(s.Padding(3, 8), s.Radius(4), s.BorderWidth(1), s.BorderColor(withAlpha(colors.Text.Primary, 0x40)), s.FontSize(13), s.FontWeight(600), s.LetterSpacing(1), s.TextColor(paint(colors.Text.Primary)))
 				}
 				if hero.Item.Category != "" {
-					ui.Text(c, hero.Item.Category).FontSize(19).TextColor(d.secondaryText)
+					ui.Text(hero.Item.Category).Style(s.FontSize(19), s.TextColor(d.secondaryText))
 				}
 				if hero.Score != "" {
 					if hero.Item.Category != "" {
-						ui.Box(c).Size(3, 3).Radius(1.5).Background(d.secondaryText)
+						ui.Box().Style(s.Width(3), s.Height(3), s.Radius(1.5), s.Background(d.secondaryText))
 					}
-					ui.Text(c, hero.Score+text.Series.RatingSuffix).FontSize(19).TextColor(d.secondaryText)
+					ui.Text(hero.Score+text.Series.RatingSuffix).Style(s.FontSize(19), s.TextColor(d.secondaryText))
 				}
 			})
 			if hero.Item.Subtitle != "" {
-				ui.Text(c, hero.Item.Subtitle).Margin(16, 0, 24, 0).MaxWidth(690).
-					FontSize(21).LineHeight(1.7).MaxLines(2).TextColor(paint(colors.Text.Secondary))
+				ui.Text(hero.Item.Subtitle).Style(s.Margin(16, 0, 24, 0), s.MaxWidth(690), s.FontSize(21), s.LineHeight(1.7), s.MaxLines(2), s.TextColor(paint(colors.Text.Secondary)))
 			} else {
-				ui.Box(c).Height(24)
+				ui.Box().Style(s.Height(24))
 			}
-			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 				primaryStyle := p.playButtonAppearance()
 				primaryStyle.padding = 27
 				secondaryStyle := buttonAppearance{
 					height: 62, padding: 27, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 22, iconGap: 13,
 					background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
 				}
-				p.styledButton(c, text.Home.Play, "play", seriesHeroPlayFocus, seriesHeroRegion, func() {
+				p.styledButton(text.Home.Play, "play", seriesHeroPlayFocus, seriesHeroRegion, func() {
 					if p.canPlay(hero.Item.Ref) {
 						p.startDetailPlayback(hero.Item, nil)
 					} else {
 						p.openVideoDetail(hero.Item)
 					}
 				}, primaryStyle)
-				p.styledButton(c, text.Home.Details, "info", seriesHeroDetailFocus, seriesHeroRegion, func() {
+				p.styledButton(text.Home.Details, "info", seriesHeroDetailFocus, seriesHeroRegion, func() {
 					p.openVideoDetail(hero.Item)
 				}, secondaryStyle)
 				trackIcon := "plus"
 				if hero.Tracked {
 					trackIcon = "check"
 				}
-				p.styledButton(c, p.sourceSeriesTrackLabel(hero.Tracked), trackIcon, seriesHeroTrackFocus, seriesHeroRegion, func() {
+				p.styledButton(p.sourceSeriesTrackLabel(hero.Tracked), trackIcon, seriesHeroTrackFocus, seriesHeroRegion, func() {
 					p.toggleSeriesTrack(hero)
 				}, secondaryStyle)
 			})
@@ -616,100 +693,118 @@ func (p *PageContext) seriesHero(c *ui.Context, hero provider.SeriesEntry) {
 	})
 }
 
-func (p *PageContext) seriesPosterShelf(c *ui.Context, key, title, note string, items []provider.SeriesEntry, scroll *ui.ScrollState, seeAllFocus app.FocusID, region string, canLoadMore bool, loadMore, onSeeAll func()) {
+func (p *PageContext) seriesPosterShelf(key, title, note string, items []provider.SeriesEntry, scroll *ui.ScrollState, seeAllFocus app.FocusID, region string, canLoadMore bool, loadMore, onSeeAll func()) {
 	colors, text := p.Theme.Colors, p.Assets.Text
-	ui.Column(c.Key("series-shelf/"+key)).FillWidth().Padding(25, 0, 34, 103).Children(func() {
-		ui.Row(c).FillWidth().Padding(0, 79, 0, 0).Height(seriesShelfHeaderH).Gap(18).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(27).FontWeight(550).LetterSpacing(1.5)
+	ui.Column().Key("series-shelf/"+key).Style(s.Width(s.Fill), s.Padding(25, 0, 34, 103)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 79, 0, 0), s.Height(seriesShelfHeaderH), s.Gap(18), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(27), s.FontWeight(550), s.LetterSpacing(1.5))
 			if note != "" {
-				ui.Text(c, note).FontSize(15).LetterSpacing(0.5).Translate(0, 5).TextColor(paint(colors.Text.Secondary))
+				ui.Text(note).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(paint(colors.Text.Secondary)), s.Y(5))
 			}
-			ui.Spacer(c).Grow(1)
-			p.styledButton(c, text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
+			ui.Spacer().Style(s.Grow(1))
+			p.styledButton(text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
 				height: 40, radius: 8, fontSize: 17,
-				background: ui.Transparent, foreground: paint(colors.Text.Muted),
-			}).Width(92).Center()
+				background: s.Transparent, foreground: paint(colors.Text.Muted),
+			}).Style(s.Width(92), s.Align(s.Center), s.Justify(s.Center))
 		})
-		ui.Box(c).Height(seriesShelfHeaderGap)
+		ui.Box().Style(s.Height(seriesShelfHeaderGap))
 		if len(items) == 0 {
-			ui.Text(c, text.EmptyTitle).Margin(20, 0, 0, 4).FontSize(22).TextColor(paint(colors.Text.Secondary))
+			ui.Text(text.EmptyTitle).Style(s.Margin(20, 0, 0, 4), s.FontSize(22), s.TextColor(paint(colors.Text.Secondary)))
 			return
 		}
 		viewport := p.Width - 103
-		first, end := visibleItemRange(scroll.X-4, viewport, seriesPosterStride, len(items), 2)
-		focused := -1
-		for i, entry := range items {
-			if p.State.Focus == seriesCardFocus(key, entry.Item.Ref) {
-				focused = i
-				break
-			}
-		}
-		if p.active && canLoadMore && loadMore != nil {
-			nearEnd := (focused >= 0 && focused >= len(items)-4) ||
-				(scroll.X+viewport >= float32(len(items))*seriesPosterStride-2*seriesPosterStride)
-			if nearEnd {
-				loadMore()
-			}
-		}
 		totalWidth := float32(4) + float32(len(items))*seriesPosterStride - seriesPosterGap + 83
-		ui.ScrollHorizontal(c.Key("series-strip/"+key)).FillWidth().Height(seriesPosterHeight+6).
+
+		type shelfWindowKey struct {
+			first   int
+			end     int
+			focused int
+		}
+		windowKey := func() shelfWindowKey {
+			first, end := visibleItemRange(scroll.X()-4, viewport, seriesPosterStride, len(items), 2)
+			focused := -1
+			focus := p.host.focusSig.Get()
+			for i, entry := range items {
+				if focus == seriesCardFocus(key, entry.Item.Ref) {
+					focused = i
+					break
+				}
+			}
+			return shelfWindowKey{first: first, end: end, focused: focused}
+		}
+		ui.Watch(windowKey, func(k shelfWindowKey, _ shelfWindowKey) {
+			if p.host.Series != nil {
+				snap := p.host.Series.Hub()
+				p.prepareSeriesHubArtwork(snap, p.seriesFeaturedEntryFor(p.host.focusSig.Peek(), snap))
+			}
+			if p.active && canLoadMore && loadMore != nil {
+				nearEnd := (k.focused >= 0 && k.focused >= len(items)-4) ||
+					(scroll.X()+viewport >= float32(len(items))*seriesPosterStride-2*seriesPosterStride)
+				if nearEnd {
+					loadMore()
+				}
+			}
+		})
+
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(seriesPosterHeight+6)).Key("series-strip/" + key).
 			TrackScroll(scroll).Children(func() {
-			ui.Box(c).Width(max(totalWidth, viewport)).Height(seriesPosterHeight + 6).Children(func() {
-				draw := func(i int) {
-					entry := items[i]
-					id := seriesCardFocus(key, entry.Item.Ref)
-					ui.Box(c.Key("series-slot/"+string(id))).Absolute().
-						Top(6).Left(4+float32(i)*seriesPosterStride).
-						Size(seriesPosterWidth, seriesPosterHeight).Children(func() {
-						p.seriesCard(c, id, region, entry, seriesPosterWidth, seriesPosterCoverH, seriesPosterHeight, 23, 16)
-					})
-				}
-				for i := first; i < end; i++ {
-					draw(i)
-				}
-				if focused >= 0 {
-					for i := max(0, focused-1); i < min(len(items), focused+2); i++ {
-						if i < first || i >= end {
-							draw(i)
+			ui.Box().Style(s.Width(max(totalWidth, viewport)), s.Height(seriesPosterHeight+6)).Children(func() {
+				ui.DynamicOn(windowKey, func(k shelfWindowKey) {
+					draw := func(i int) {
+						entry := items[i]
+						id := seriesCardFocus(key, entry.Item.Ref)
+						ui.Box().Key("series-slot/"+string(id)).
+							Style(s.Position(s.Absolute), s.Top(6), s.Left(4+float32(i)*seriesPosterStride), s.Width(seriesPosterWidth), s.Height(seriesPosterHeight)).Children(func() {
+							p.seriesCard(id, region, entry, seriesPosterWidth, seriesPosterCoverH, seriesPosterHeight, 23, 16)
+						})
+					}
+					for i := k.first; i < k.end; i++ {
+						draw(i)
+					}
+					if k.focused >= 0 {
+						for i := max(0, k.focused-1); i < min(len(items), k.focused+2); i++ {
+							if i < k.first || i >= k.end {
+								draw(i)
+							}
 						}
 					}
-				}
+				})
 			})
 		})
 	})
 }
 
-func (p *PageContext) seriesCard(c *ui.Context, id app.FocusID, region string, entry provider.SeriesEntry, width, coverH, height, titleSize, metaSize float32) {
+func (p *PageContext) seriesCard(id app.FocusID, region string, entry provider.SeriesEntry, width, coverH, height, titleSize, metaSize float32) {
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Series
-	card := ui.Button(c.Key(string(id)), "").Size(width, height).Shrink(0).Padding(0, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).Label(entry.Item.Title).
+	card := ui.Button("").Key(string(id)).Style(s.Width(width), s.Height(height), s.NoShrink(true), s.Padding(0, 0), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent)).Label(entry.Item.Title).
 		OnClick(func() { p.dispatch(func() { p.openVideoDetail(entry.Item) }) })
 	p.bind(card, id, region)
 	card.Children(func() {
-		ui.Column(c).Fill().Children(func() {
-			scale, stroke := float32(1), ui.Transparent
-			if p.paintFocus() == id {
-				scale, stroke = 1.035, paint(colors.Focus.Ring)
-			}
-			coverBox := ui.Box(c.Key("series-cover")).FillWidth().Height(coverH).Radius(13).Clip().
-				Background(d.coverFill)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			coverBox := ui.Box().Key("series-cover").Style(s.Width(s.Fill), s.Height(coverH), s.Radius(13), s.Overflow(s.Clip), s.Background(d.coverFill))
 			coverBox.Children(func() {
-				if img := p.catalogCover(entry.Item.CoverURL); img != nil {
-					photo := ui.Image(c.Key("series-photo"), img).Fill().Fit(ui.Cover)
-					zoom := photo.AnimateTo("focus-zoom", scale, ui.Animation{Duration: focusDuration})
-					photo.Scale(zoom, zoom)
-					ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: ui.Transparent, At: 0.55}},
-					})
-				}
+				coverImg := p.coverImage(entry.Item.CoverURL)
+				ui.Show(func() bool { return coverImg() != nil }, func() {
+					zoom := ui.AnimateTo(func() float32 {
+						if p.isFocused(id) {
+							return 1.035
+						}
+						return 1
+					}, ui.Animation{Duration: focusDuration})
+					ui.Image(coverImg).Fit(ui.Cover).Key("series-photo").Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Scale(zoom.Get),
+					)
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: s.Transparent, At: 0.55}},
+					}))
+				})
 				tag := entry.Badge
 				if tag == "" {
 					tag = entry.Status
 				}
 				if tag != "" {
-					ui.Text(c, tag).Absolute().Left(12).Top(12).ZIndex(1).Padding(4, 7).
-						FontSize(11).LetterSpacing(1).Radius(4).Border(1, d.badgeBorder).
-						Background(d.badgeFill).TextColor(paint(colors.Playback.Foreground))
+					ui.Text(tag).Style(s.Position(s.Absolute), s.Left(12), s.Top(12), s.ZIndex(1), s.Padding(4, 7), s.FontSize(11), s.LetterSpacing(1), s.Radius(4), s.BorderWidth(1), s.BorderColor(d.badgeBorder), s.Background(d.badgeFill), s.TextColor(paint(colors.Playback.Foreground)))
 				}
 				corner := entry.Status
 				if corner == "" || corner == tag {
@@ -720,20 +815,26 @@ func (p *PageContext) seriesCard(c *ui.Context, id app.FocusID, region string, e
 					}
 				}
 				if corner != "" {
-					ui.Text(c, corner).Absolute().Right(13).Bottom(12).ZIndex(1).
-						FontSize(14).LetterSpacing(0.5).TextColor(paint(colors.Playback.Foreground))
+					ui.Text(corner).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.5), s.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ring := ui.Box(c.Key("series-focus")).Absolute().Left(0).Top(0).Fill().ZIndex(1).Radius(13)
-				ring.Border(4, ring.AnimateColor("focus-ring", stroke, ui.Animation{Duration: focusDuration, NonMotion: true}))
+				ringColor := ui.AnimateColorTo(func() s.Color {
+					if p.isFocused(id) {
+						return paint(colors.Focus.Ring)
+					}
+					return s.Transparent
+				}, ui.Animation{Duration: focusDuration, NonMotion: true})
+				ui.Box().Key("series-focus").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Radius(13),
+					s.BorderWidth(4), s.BorderColor(ringColor.Get),
+				)
 			})
-			ui.Text(c, entry.Item.Title).FillWidth().Margin(16, 0, 9, 0).
-				FontSize(titleSize).FontWeight(500).LetterSpacing(0.3).SingleLine()
-			p.seriesCardMeta(c, entry, metaSize)
+			ui.Text(entry.Item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(titleSize), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))
+			p.seriesCardMeta(entry, metaSize)
 		})
 	})
 }
 
-func (p *PageContext) seriesCardMeta(c *ui.Context, entry provider.SeriesEntry, fontSize float32) {
+func (p *PageContext) seriesCardMeta(entry provider.SeriesEntry, fontSize float32) {
 	ink := paint(p.Theme.Colors.Text.Secondary)
 	var parts []string
 	if entry.Item.Category != "" {
@@ -747,23 +848,23 @@ func (p *PageContext) seriesCardMeta(c *ui.Context, entry provider.SeriesEntry, 
 	if len(parts) == 0 {
 		return
 	}
-	ui.Text(c, strings.Join(parts, " \u00b7 ")).FillWidth().FontSize(fontSize).SingleLine().TextColor(ink)
+	ui.Text(strings.Join(parts, " \u00b7 ")).Style(s.Width(s.Fill), s.FontSize(fontSize), s.SingleLine(true), s.TextColor(ink))
 }
 
-func (p *PageContext) seriesStateBlock(c *ui.Context, icon, title, note, action, actionIcon string, focus app.FocusID, region string, run func()) {
+func (p *PageContext) seriesStateBlock(icon, title, note, action, actionIcon string, focus app.FocusID, region string, run func()) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	style := buttonAppearance{
 		height: 62, padding: 27, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 22, iconGap: 13,
 		background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
 	}
-	ui.Column(c).FillWidth().Padding(110, 83, 40, 103).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-		ui.Text(c, title).Margin(28, 0, 16, 0).FontSize(36).FontWeight(450).LineHeight(1.39)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(110, 83, 40, 103), s.Align(s.Center)).Children(func() {
+		ui.Icon(p.Assets.Icon(icon)).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
+		ui.Text(title).Style(s.Margin(28, 0, 16, 0), s.FontSize(36), s.FontWeight(450), s.LineHeight(1.39))
 		if note != "" {
-			ui.Text(c, note).Margin(0, 0, 32, 0).FontSize(21).LineHeight(1.5).TextColor(paint(colors.Text.Muted))
+			ui.Text(note).Style(s.Margin(0, 0, 32, 0), s.FontSize(21), s.LineHeight(1.5), s.TextColor(paint(colors.Text.Muted)))
 		}
 		if action != "" && run != nil {
-			p.styledButton(c, action, actionIcon, focus, region, run, style).AlignSelf(ui.Center)
+			p.styledButton(action, actionIcon, focus, region, run, style).Style(s.AlignSelf(s.Center))
 		}
 	})
 }
@@ -787,7 +888,19 @@ func (p *PageContext) openSeriesAll(kind seriesAllKind) {
 
 type seriesAllPage struct{}
 
-func (seriesAllPage) Render(c *ui.Context, p *PageContext) {
+func (seriesAllPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.seriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSeriesAll()
+	})
+}
+
+func (p *PageContext) renderSeriesAll() {
 	catalog := p.host.Series
 	text := p.Assets.Text
 	kind := p.host.series.allSection
@@ -814,7 +927,7 @@ func (seriesAllPage) Render(c *ui.Context, p *PageContext) {
 			retryMore = catalog.RetryHub
 		}
 	}
-	p.renderShelfCollection(c, shelfCollectionSpec{
+	p.renderShelfCollection(shelfCollectionSpec{
 		key:         "series-all/" + string(kind),
 		title:       title,
 		countFormat: text.Series.WorksCount,
@@ -829,8 +942,8 @@ func (seriesAllPage) Render(c *ui.Context, p *PageContext) {
 		artworkURLs: func(index int) []string {
 			return []string{items[index].Item.CoverURL}
 		},
-		renderCard: func(c *ui.Context, index int, id app.FocusID, region string, cardWidth float32) {
-			p.seriesCard(c, id, region, items[index], cardWidth, shelfPosterGrid.coverH, shelfPosterGrid.cardH, 21, 15)
+		renderCard: func(index int, id app.FocusID, region string, cardWidth float32) {
+			p.seriesCard(id, region, items[index], cardWidth, shelfPosterGrid.coverH, shelfPosterGrid.cardH, 21, 15)
 		},
 		emptyIcon:   "series",
 		emptyNote:   text.EmptyNote,

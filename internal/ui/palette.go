@@ -1,6 +1,7 @@
 package tvui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/theme"
 )
@@ -20,70 +21,69 @@ func nativeTheme(palette theme.Theme) ui.Theme {
 	}
 }
 
-func paint(color theme.Color) ui.Color {
+func paint(color theme.Color) s.Color {
 	c := color.NRGBA()
-	return ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}
+	return s.RGBA(c.R, c.G, c.B, float32(c.A)/255)
 }
 
-func withAlpha(color theme.Color, alpha uint8) ui.Color {
-	c := paint(color)
-	c.A = alpha
-	return c
+func withAlpha(color theme.Color, alpha uint8) s.Color {
+	c := color.NRGBA()
+	return s.RGBA(c.R, c.G, c.B, float32(alpha)/255)
 }
 
 // uiColors derives deterministic component tints from the 46 canonical §7.1 theme tokens,
 // preserving MikuTV Dark parity while adapting all surfaces cleanly to light or custom themes.
 type uiColors struct {
-	secondaryFill   ui.Color
-	secondaryText   ui.Color
-	secondaryBorder ui.Color
-	subtleFill      ui.Color
-	subtleHoverFill ui.Color
-	subtleBorder          ui.Color
-	strongBorder          ui.Color
-	focusSubtext          ui.Color
-	focusBorder           ui.Color
-	tabFocusFill          ui.Color
-	tabSubtleFocusFill    ui.Color
-	lightFocusShadow      ui.Color
-	dialogStart           ui.Color
-	dialogEnd             ui.Color
-	dialogBorder          ui.Color
-	drawerStart           ui.Color
-	drawerEnd             ui.Color
-	drawerBorder          ui.Color
-	drawerAccentRim       ui.Color
-	drawerHairlineStart   ui.Color
-	drawerHairlineEnd     ui.Color
-	drawerScrimLeft       ui.Color
-	drawerScrimMid        ui.Color
-	drawerScrimRight      ui.Color
-	framelessScrim        ui.Color
-	framelessGlow         ui.Color
-	framelessButtonFill   ui.Color
-	framelessButtonBorder ui.Color
-	toastFill             ui.Color
-	toastText       ui.Color
-	toastBorder     ui.Color
-	coverFill       ui.Color
-	coverShade      ui.Color
-	badgeFill       ui.Color
-	badgeBorder     ui.Color
-	switchOff       ui.Color
-	playbackMenu    ui.Color
-	sliderTrack     theme.Color
-	sliderEdge      theme.Color
-	sliderFillEdge  theme.Color
-	spinnerTrack    ui.Color
-	avatarStart     ui.Color
-	avatarEnd       ui.Color
-	avatarBorder    ui.Color
-	accountCardFrom     ui.Color
-	accountCardTo       ui.Color
-	profileGlow         ui.Color
-	privateOwnBubble    ui.Color
-	privateOwnBorder    ui.Color
-	privateSelectedFill ui.Color
+	secondaryFill         s.Color
+	secondaryText         s.Color
+	secondaryBorder       s.Color
+	subtleFill            s.Color
+	subtleHoverFill       s.Color
+	subtleBorder          s.Color
+	strongBorder          s.Color
+	focusSubtext          s.Color
+	focusBorder           s.Color
+	tabFocusFill          s.Color
+	tabSubtleFocusFill    s.Color
+	lightFocusShadow      s.Color
+	dialogStart           s.Color
+	dialogEnd             s.Color
+	dialogBorder          s.Color
+	drawerStart           s.Color
+	drawerEnd             s.Color
+	drawerBorder          s.Color
+	drawerAccentRim       s.Color
+	drawerHairlineStart   s.Color
+	drawerHairlineEnd     s.Color
+	drawerScrimLeft       s.Color
+	drawerScrimMid        s.Color
+	drawerScrimRight      s.Color
+	framelessScrim        s.Color
+	framelessGlow         s.Color
+	framelessButtonFill   s.Color
+	framelessButtonBorder s.Color
+	toastFill             s.Color
+	toastText             s.Color
+	toastBorder           s.Color
+	coverFill             s.Color
+	coverShade            s.Color
+	badgeFill             s.Color
+	badgeBorder           s.Color
+	switchOff             s.Color
+	playbackMenu          s.Color
+	sliderTrack           theme.Color
+	sliderEdge            theme.Color
+	sliderFillEdge        theme.Color
+	spinnerTrack          s.Color
+	avatarStart           s.Color
+	avatarEnd             s.Color
+	avatarBorder          s.Color
+	accountCardFrom       s.Color
+	accountCardTo         s.Color
+	profileGlow           s.Color
+	privateOwnBubble      s.Color
+	privateOwnBorder      s.Color
+	privateSelectedFill   s.Color
 }
 
 func deriveColors(t theme.Theme) uiColors {
@@ -106,7 +106,7 @@ func deriveColors(t theme.Theme) uiColors {
 	drawerScrimMid := withAlpha(c.Surface.Canvas, 0x8c)
 	drawerScrimRight := withAlpha(c.Surface.Canvas, 0xe8)
 	framelessScrim := withAlpha(c.Surface.Canvas, 0xd8)
-	focusBorder := ui.Transparent
+	focusBorder := s.Transparent
 	tabFocusFill := withAlpha(c.Focus.Background, 0x20)
 	tabSubtleFocusFill := withAlpha(c.Focus.Background, 0x13)
 	toastFill := withAlpha(c.Focus.Background, 0xee)
@@ -118,7 +118,7 @@ func deriveColors(t theme.Theme) uiColors {
 		drawerStart = c.Surface.Raised.WithAlpha(0xbf)
 		drawerEnd = c.Surface.Canvas.WithAlpha(0xd4)
 		drawerBorder = withAlpha(c.Text.Primary, 0x1a)
-		drawerAccentRim = ui.Color{R: 255, G: 255, B: 255, A: 0xb8}
+		drawerAccentRim = s.RGBA(255, 255, 255, float32(0xb8)/255)
 		drawerScrimLeft = withAlpha(c.Surface.Canvas, 0x12)
 		drawerScrimMid = withAlpha(c.Surface.Canvas, 0x32)
 		drawerScrimRight = withAlpha(c.Surface.Canvas, 0x56)
@@ -142,7 +142,7 @@ func deriveColors(t theme.Theme) uiColors {
 		focusBorder:           focusBorder,
 		tabFocusFill:          tabFocusFill,
 		tabSubtleFocusFill:    tabSubtleFocusFill,
-		lightFocusShadow:      ui.Transparent,
+		lightFocusShadow:      s.Transparent,
 		dialogStart:           paint(dialogStart),
 		dialogEnd:             paint(dialogEnd),
 		dialogBorder:          paint(theme.Blend(c.Border.Subtle, c.Border.Strong, 0.25)),
@@ -162,25 +162,25 @@ func deriveColors(t theme.Theme) uiColors {
 		toastFill:             toastFill,
 		toastText:             toastText,
 		toastBorder:           toastBorder,
-		coverFill:       paint(theme.Blend(c.Surface.Panel, c.Surface.Raised, 0.35)),
-		coverShade:      withAlpha(c.Overlay.PlayerBottom, 0xcc),
-		badgeFill:       withAlpha(c.Overlay.PlayerBottom, 0xb8),
-		badgeBorder:     withAlpha(c.Playback.Foreground, 0x26),
-		switchOff:       paint(theme.Blend(c.Surface.Raised, c.Text.Muted, 0.45)),
-		playbackMenu:    withAlpha(theme.Blend(c.Overlay.PlayerBottom.WithAlpha(0xff), c.Playback.Foreground, 0.08), 0xf6),
-		sliderTrack:     sliderTrack,
-		sliderEdge:      sliderEdge,
-		sliderFillEdge:  sliderFillEdge,
-		spinnerTrack:    withAlpha(c.Accent.Soft, 0x28),
-		avatarStart:     paint(theme.Blend(c.Surface.Raised, c.Text.Secondary, 0.32)),
-		avatarEnd:       paint(theme.Blend(c.Surface.Panel, c.Surface.Raised, 0.65)),
-		avatarBorder:    withAlpha(c.Text.Secondary, 0x45),
-		accountCardFrom:     paint(theme.Blend(c.Decoration.CardStart, c.Surface.Raised, 0.22)),
-		accountCardTo:       paint(theme.Blend(c.Decoration.CardEnd, c.Surface.Panel, 0.35)),
-		profileGlow:         withAlpha(c.Decoration.Ambient, 0x28),
-		privateOwnBubble:    paint(theme.Blend(c.Surface.Panel, c.Accent.Primary, 0.22)),
-		privateOwnBorder:    withAlpha(c.Accent.Primary, 0x38),
-		privateSelectedFill: withAlpha(c.Accent.Primary, 0x14),
+		coverFill:             paint(theme.Blend(c.Surface.Panel, c.Surface.Raised, 0.35)),
+		coverShade:            withAlpha(c.Overlay.PlayerBottom, 0xcc),
+		badgeFill:             withAlpha(c.Overlay.PlayerBottom, 0xb8),
+		badgeBorder:           withAlpha(c.Playback.Foreground, 0x26),
+		switchOff:             paint(theme.Blend(c.Surface.Raised, c.Text.Muted, 0.45)),
+		playbackMenu:          withAlpha(theme.Blend(c.Overlay.PlayerBottom.WithAlpha(0xff), c.Playback.Foreground, 0.08), 0xf6),
+		sliderTrack:           sliderTrack,
+		sliderEdge:            sliderEdge,
+		sliderFillEdge:        sliderFillEdge,
+		spinnerTrack:          withAlpha(c.Accent.Soft, 0x28),
+		avatarStart:           paint(theme.Blend(c.Surface.Raised, c.Text.Secondary, 0.32)),
+		avatarEnd:             paint(theme.Blend(c.Surface.Panel, c.Surface.Raised, 0.65)),
+		avatarBorder:          withAlpha(c.Text.Secondary, 0x45),
+		accountCardFrom:       paint(theme.Blend(c.Decoration.CardStart, c.Surface.Raised, 0.22)),
+		accountCardTo:         paint(theme.Blend(c.Decoration.CardEnd, c.Surface.Panel, 0.35)),
+		profileGlow:           withAlpha(c.Decoration.Ambient, 0x28),
+		privateOwnBubble:      paint(theme.Blend(c.Surface.Panel, c.Accent.Primary, 0.22)),
+		privateOwnBorder:      withAlpha(c.Accent.Primary, 0x38),
+		privateSelectedFill:   withAlpha(c.Accent.Primary, 0x14),
 	}
 }
 

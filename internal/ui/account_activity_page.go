@@ -3,6 +3,7 @@ package tvui
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -77,6 +78,7 @@ func (v *View) selectLibraryTab(next app.FocusID) {
 			if v.State.Navigate(libraryRoute(section)) {
 				v.favorites.management = favoriteManagement{}
 				v.State.Focus, v.State.Area, v.reveal = next, app.ContentArea, true
+				v.Notify()
 			}
 			return
 		}
@@ -163,33 +165,51 @@ func syncAccountMessages(v *View) {
 
 type libraryPage struct{}
 
-func (libraryPage) Render(c *ui.Context, p *PageContext) {
+func (libraryPage) Render(p *PageContext) {
 	if p.Location.Section != "" {
-		p.Outlet(c)
+		p.Outlet()
 		return
 	}
-	p.renderLibrary(c, libraryQueryFor(p.host, p.Location.Section))
+	v := p.host
+	ui.Dynamic(func() {
+		v.activitySig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderLibrary(libraryQueryFor(v, p.Location.Section))
+	})
 }
 
 type libraryContent struct{}
 
-func (libraryContent) Render(c *ui.Context, p *PageContext) {
-	p.renderLibrary(c, libraryQueryFor(p.host, p.Location.Section))
+func (libraryContent) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.activitySig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderLibrary(libraryQueryFor(v, p.Location.Section))
+	})
 }
 
-func (p *PageContext) preferenceSwitch(c *ui.Context, enabled bool) {
+func (p *PageContext) preferenceSwitch(enabled bool) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	fill := d.switchOff
 	if enabled {
 		fill = paint(colors.Accent.Strong)
 	}
-	ui.Box(c).Size(49, 27).Shrink(0).Radius(18).Background(fill).
-		Border(1, withAlpha(colors.Selected.FocusForeground, 0x38)).Children(func() {
-		dot := ui.Box(c).Absolute().Top(3).Size(21, 21).Radius(10.5).Background(paint(colors.Selected.FocusForeground))
+	ui.Box().Style(s.Width(49), s.Height(27), s.NoShrink(true), s.Radius(18), s.Background(fill), s.BorderWidth(1), s.BorderColor(withAlpha(colors.Selected.FocusForeground, 0x38))).Children(func() {
+		pos := s.Left(3)
 		if enabled {
-			dot.Right(3)
-		} else {
-			dot.Left(3)
+			pos = s.Right(3)
 		}
+		ui.Box().Style(s.Position(s.Absolute), s.Top(3), pos, s.Radius(10.5), s.Background(paint(colors.Selected.FocusForeground)), s.Width(21), s.Height(21))
 	})
 }

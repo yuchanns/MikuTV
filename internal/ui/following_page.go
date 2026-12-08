@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -24,15 +25,15 @@ const (
 )
 
 const (
-	followingTabAll         app.FocusID = app.ContentAction
-	followingTabLive        app.FocusID = "following/tab/live"
-	followingSignInFocus    app.FocusID = "following/sign-in"
-	followingRetryFocus     app.FocusID = "following/retry"
-	followingDiscoverFocus  app.FocusID = "following/discover"
-	followingUpdatesAll     app.FocusID = "following/all/updates"
-	followingLiveAll        app.FocusID = "following/all/live"
-	followingAllBackFocus   app.FocusID = "following-all/back"
-	followingAllRetryFocus  app.FocusID = "following-all/retry"
+	followingTabAll        app.FocusID = app.ContentAction
+	followingTabLive       app.FocusID = "following/tab/live"
+	followingSignInFocus   app.FocusID = "following/sign-in"
+	followingRetryFocus    app.FocusID = "following/retry"
+	followingDiscoverFocus app.FocusID = "following/discover"
+	followingUpdatesAll    app.FocusID = "following/all/updates"
+	followingLiveAll       app.FocusID = "following/all/live"
+	followingAllBackFocus  app.FocusID = "following-all/back"
+	followingAllRetryFocus app.FocusID = "following-all/retry"
 
 	followingHeaderRegion   = "following/header"
 	followingCreatorsRegion = "following/creators"
@@ -40,28 +41,49 @@ const (
 	followingLiveRegion     = "following/live"
 	followingStatusRegion   = "following/status"
 
-	followingHeaderHeight     float32 = 102
-	followingTitleHeight      float32 = 256
-	followingCreatorsHeight   float32 = 230
-	followingAvatarWidth      float32 = 138
-	followingAvatarHeight     float32 = 151
-	followingAvatarGap        float32 = 40
-	followingAvatarStride     float32 = followingAvatarWidth + followingAvatarGap
-	followingAvatarCircle     float32 = 92
-	followingAvatarInner      float32 = 76
-	followingShelfHeaderH     float32 = 40
-	followingShelfHeaderGap   float32 = 25
-	followingShelfBottomGap   float32 = 65
-	followingShelfCardTopPad  float32 = 6
+	followingHeaderHeight    float32 = 102
+	followingTitleHeight     float32 = 256
+	followingCreatorsHeight  float32 = 230
+	followingAvatarWidth     float32 = 138
+	followingAvatarHeight    float32 = 151
+	followingAvatarGap       float32 = 40
+	followingAvatarStride    float32 = followingAvatarWidth + followingAvatarGap
+	followingAvatarCircle    float32 = 92
+	followingAvatarInner     float32 = 76
+	followingShelfHeaderH    float32 = 40
+	followingShelfHeaderGap  float32 = 25
+	followingShelfBottomGap  float32 = 65
+	followingShelfCardTopPad float32 = 6
 )
 
 type followingViewState struct {
 	tab              followingTab
-	creatorScroll    ui.ScrollState
-	updatesScroll    ui.ScrollState
-	liveScroll       ui.ScrollState
+	creatorScroll    *ui.ScrollState
+	updatesScroll    *ui.ScrollState
+	liveScroll       *ui.ScrollState
 	lastCreatorIndex int
 	allSection       followingAllKind
+}
+
+func (s *followingViewState) creatorScrollState() *ui.ScrollState {
+	if s.creatorScroll == nil {
+		s.creatorScroll = ui.NewScrollState()
+	}
+	return s.creatorScroll
+}
+
+func (s *followingViewState) updatesScrollState() *ui.ScrollState {
+	if s.updatesScroll == nil {
+		s.updatesScroll = ui.NewScrollState()
+	}
+	return s.updatesScroll
+}
+
+func (s *followingViewState) liveScrollState() *ui.ScrollState {
+	if s.liveScroll == nil {
+		s.liveScroll = ui.NewScrollState()
+	}
+	return s.liveScroll
 }
 
 func (s *followingViewState) activeTab(supportsLive bool) followingTab {
@@ -119,6 +141,7 @@ func (v *View) showFollowingTab(tab followingTab) {
 	}
 	v.following.tab = tab
 	v.setCatalogFocus(v.activeScroll, followingTabFocus(tab), true)
+	v.Notify()
 }
 
 func (v *View) backFromFollowing() bool {
@@ -137,10 +160,10 @@ func (v *View) backFromFollowing() bool {
 		return false
 	}
 	onTab := v.State.Focus == tab
-	if onTab && scroll.Y == 0 {
+	if onTab && scroll.Y() == 0 {
 		return false
 	}
-	if scroll.Y > 0 && (!onTab || !scroll.Scrolling()) {
+	if scroll.Y() > 0 && (!onTab || !scroll.Scrolling()) {
 		scroll.ScrollTo(0, 0, homeReturnScroll)
 	}
 	if !onTab {
@@ -151,15 +174,30 @@ func (v *View) backFromFollowing() bool {
 
 type followingPage struct{}
 
-func (followingPage) Render(c *ui.Context, p *PageContext) {
+func (followingPage) Render(p *PageContext) {
 	if p.Location.Page != app.Following {
-		p.Outlet(c)
+		p.Outlet()
 		return
 	}
+	v := p.host
+	ui.Dynamic(func() {
+		v.followingSig.Get()
+		v.authSig.Get()
+		v.entrySig.Get()
+		v.entriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderFollowing()
+	})
+}
+
+func (p *PageContext) renderFollowing() {
 	feed := p.host.Following
 	entry, _ := p.State.Current()
 	if feed == nil || !entry.Capabilities.Has(provider.BrowseFollowing) {
-		p.renderUnavailableContent(c)
+		p.renderUnavailableContent()
 		return
 	}
 	snapshot := feed.Snapshot()
@@ -175,38 +213,37 @@ func (followingPage) Render(c *ui.Context, p *PageContext) {
 	p.prepareFollowingArtwork(snapshot)
 	p.followingRegions(snapshot, signedIn, activeTab, supportsLive)
 
-	ui.Column(c.Key("following-page")).FillWidth().Padding(0, 0, screenBottomInset, 0).
-		Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.followingHeader(c, activeTab, supportsLive)
+	ui.Column().Key("following-page").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, screenBottomInset, 0), mygostyle.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.followingHeader(activeTab, supportsLive)
 		if !signedIn {
-			p.followingGuestState(c)
+			p.followingGuestState()
 			return
 		}
-		p.followingTitle(c)
+		p.followingTitle()
 		switch {
 		case snapshot.Phase == app.CatalogIdle || (snapshot.Phase == app.CatalogLoading && !snapshot.Loaded):
-			p.followingLoadingState(c)
+			p.followingLoadingState()
 			return
 		case snapshot.Phase == app.CatalogFailed && !snapshot.Loaded:
-			p.followingFailedState(c, snapshot.Error)
+			p.followingFailedState(snapshot.Error)
 			return
 		case snapshot.Phase == app.CatalogCanceled && !snapshot.Loaded:
-			p.followingCanceledState(c)
+			p.followingCanceledState()
 			return
 		case len(snapshot.Creators) == 0 && len(snapshot.Updates) == 0 && len(snapshot.LiveRooms) == 0:
-			p.followingEmptyCreators(c)
+			p.followingEmptyCreators()
 			return
 		}
 		if len(snapshot.Creators) != 0 {
-			p.followingAvatarStrip(c, snapshot)
+			p.followingAvatarStrip(snapshot)
 		}
 		if activeTab == followingViewLive {
-			p.followingLiveShelf(c, snapshot)
+			p.followingLiveShelf(snapshot)
 			return
 		}
-		p.followingUpdatesShelf(c, snapshot)
+		p.followingUpdatesShelf(snapshot)
 		if supportsLive {
-			p.followingLiveShelf(c, snapshot)
+			p.followingLiveShelf(snapshot)
 		}
 	})
 }
@@ -324,13 +361,13 @@ func (p *PageContext) followingRegions(snapshot app.FollowingSnapshot, signedIn 
 	}
 	var firstShelf focusDestination
 	if activeTab == followingViewLive {
-		if target := visibleCard(snapshot.LiveRooms, p.host.following.liveScroll.X, followingLiveFocus); target != "" {
+		if target := visibleCard(snapshot.LiveRooms, p.host.following.liveScrollState().X(), followingLiveFocus); target != "" {
 			firstShelf = focusDestination{Focus: target, Region: followingLiveRegion}
 		} else {
 			firstShelf = focusDestination{Region: followingLiveRegion}
 		}
 	} else {
-		if target := visibleCard(snapshot.Updates, p.host.following.updatesScroll.X, followingUpdateFocus); target != "" {
+		if target := visibleCard(snapshot.Updates, p.host.following.updatesScrollState().X(), followingUpdateFocus); target != "" {
 			firstShelf = focusDestination{Focus: target, Region: followingUpdatesRegion}
 		} else {
 			firstShelf = focusDestination{Region: followingUpdatesRegion}
@@ -355,7 +392,7 @@ func (p *PageContext) followingRegions(snapshot app.FollowingSnapshot, signedIn 
 	}
 	updatesEdges := focusEdges{app.Up: aboveFirstShelf}
 	if supportsLive {
-		if target := visibleCard(snapshot.LiveRooms, p.host.following.liveScroll.X, followingLiveFocus); target != "" {
+		if target := visibleCard(snapshot.LiveRooms, p.host.following.liveScrollState().X(), followingLiveFocus); target != "" {
 			updatesEdges[app.Down] = focusDestination{Focus: target, Region: followingLiveRegion}
 		} else {
 			updatesEdges[app.Down] = focusDestination{Region: followingLiveRegion}
@@ -374,7 +411,7 @@ func (p *PageContext) prepareFollowingArtwork(snapshot app.FollowingSnapshot) {
 	urls := make([]string, 0, 48)
 	var cardAvatars []string
 	if len(snapshot.Creators) != 0 {
-		first, end := visibleItemRange(view.creatorScroll.X, viewport, followingAvatarStride, len(snapshot.Creators), 3)
+		first, end := visibleItemRange(view.creatorScrollState().X(), viewport, followingAvatarStride, len(snapshot.Creators), 3)
 		for i := first; i < end; i++ {
 			if u := snapshot.Creators[i].Creator.AvatarURL; u != "" {
 				urls = append(urls, u)
@@ -383,7 +420,7 @@ func (p *PageContext) prepareFollowingArtwork(snapshot app.FollowingSnapshot) {
 	}
 	stride := homeShelfCardSize.width + homeShelfGap
 	if len(snapshot.Updates) != 0 {
-		first, end := visibleItemRange(view.updatesScroll.X, viewport, stride, len(snapshot.Updates), 2)
+		first, end := visibleItemRange(view.updatesScrollState().X(), viewport, stride, len(snapshot.Updates), 2)
 		for i := first; i < end; i++ {
 			item := snapshot.Updates[i]
 			if item.CoverURL != "" {
@@ -395,7 +432,7 @@ func (p *PageContext) prepareFollowingArtwork(snapshot app.FollowingSnapshot) {
 		}
 	}
 	if len(snapshot.LiveRooms) != 0 {
-		first, end := visibleItemRange(view.liveScroll.X, viewport, stride, len(snapshot.LiveRooms), 2)
+		first, end := visibleItemRange(view.liveScrollState().X(), viewport, stride, len(snapshot.LiveRooms), 2)
 		for i := first; i < end; i++ {
 			room := snapshot.LiveRooms[i]
 			if room.CoverURL != "" {
@@ -407,7 +444,7 @@ func (p *PageContext) prepareFollowingArtwork(snapshot app.FollowingSnapshot) {
 	p.host.Catalog.PrepareArtwork(urls)
 }
 
-func (p *PageContext) followingHeader(c *ui.Context, activeTab followingTab, supportsLive bool) {
+func (p *PageContext) followingHeader(activeTab followingTab, supportsLive bool) {
 	text, colors := p.Assets.Text.Following, p.Theme.Colors
 	type tabEntry struct {
 		tab   followingTab
@@ -418,94 +455,311 @@ func (p *PageContext) followingHeader(c *ui.Context, activeTab followingTab, sup
 	if supportsLive {
 		tabs = append(tabs, tabEntry{followingViewLive, followingTabLive, text.TabLive})
 	}
-	ui.Box(c.Key("following-header")).FillWidth().Height(followingHeaderHeight).Children(func() {
-		ui.Row(c).Absolute().Top(45).Left(78).Height(61).Gap(18).AlignItems(ui.Center).Children(func() {
+	ui.Box().Key("following-header").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(followingHeaderHeight)).Children(func() {
+		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(45), mygostyle.Left(78), mygostyle.Height(61), mygostyle.Gap(18), mygostyle.Align(mygostyle.Center)).Children(func() {
 			d := p.uiColors()
 			for _, item := range tabs {
+				item := item
 				selected := item.tab == activeTab
-				focused := p.paintFocus() == item.id
-				background, ink := ui.Transparent, paint(colors.Text.Muted)
-				borderW, borderColor := float32(0), ui.Transparent
+				baseBg, baseInk := mygostyle.Transparent, paint(colors.Text.Muted)
 				if selected {
-					background, ink = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-				}
-				if focused {
-					background, ink = d.tabSubtleFocusFill, paint(colors.Text.Primary)
-					if !p.Theme.Dark {
-						borderW, borderColor = 1, d.focusBorder
-					}
+					baseBg, baseInk = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
 				}
 				const tabWidth float32 = 148
-				button := ui.Button(c.Key(string(item.id)), "").Label(item.label).Size(tabWidth, 61).Padding(0, 0).
-					Radius(30).Border(borderW, borderColor).Background(background).TextColor(ink).Center().Role(ui.RoleTab).AccessSelected(selected).
+				button := ui.Button("").Key(string(item.id)).Label(item.label).Style(
+					mygostyle.Width(tabWidth), mygostyle.Height(61), mygostyle.Padding(0, 0), mygostyle.Radius(30),
+					mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+					mygostyle.Dynamic(func() mygostyle.Attr {
+						if p.isFocused(item.id) {
+							bw, bc := float32(0), mygostyle.Transparent
+							if !p.Theme.Dark {
+								bw, bc = 1, d.focusBorder
+							}
+							return mygostyle.Of(
+								mygostyle.Background(d.tabSubtleFocusFill),
+								mygostyle.TextColor(paint(colors.Text.Primary)),
+								mygostyle.BorderWidth(bw),
+								mygostyle.BorderColor(bc),
+							)
+						}
+						return mygostyle.Of(
+							mygostyle.Background(baseBg),
+							mygostyle.TextColor(baseInk),
+							mygostyle.BorderWidth(0),
+							mygostyle.BorderColor(mygostyle.Transparent),
+						)
+					}),
+					ui.Animate(&focusColorTransition),
+				).Role(ui.RoleTab).AccessSelected(selected).
 					OnClick(func() { p.dispatch(func() { p.host.showFollowingTab(item.tab) }) })
-				p.animateFocus(button, background, ink)
 				p.bind(button, item.id, followingHeaderRegion)
 				button.Children(func() {
-					ui.Text(c, item.label).FontSize(24).LetterSpacing(1)
-					if selected || focused {
-						ui.Box(c).Absolute().Bottom(2).Left((tabWidth-15)/2).Size(15, 3).
-							Radius(2).Background(paint(colors.Accent.Primary))
-					}
+					ui.Text(item.label).Style(mygostyle.FontSize(24), mygostyle.LetterSpacing(1))
+					ui.Box().Style(
+						mygostyle.Position(mygostyle.Absolute), mygostyle.Bottom(2), mygostyle.Left((tabWidth-15)/2),
+						mygostyle.Radius(2), mygostyle.Width(15), mygostyle.Height(3),
+						mygostyle.Background(func() mygostyle.Color {
+							if selected || p.isFocused(item.id) {
+								return paint(colors.Accent.Primary)
+							}
+							return mygostyle.Transparent
+						}),
+					)
 				})
 			}
 		})
 	})
 }
 
-func (p *PageContext) followingTitle(c *ui.Context) {
+func (p *PageContext) followingTitle() {
 	text, colors := p.Assets.Text.Following, p.Theme.Colors
-	ui.Box(c.Key("following-title")).FillWidth().Height(followingTitleHeight).Children(func() {
-		ui.Row(c).Absolute().Top(67).Left(103).Height(22).Gap(15).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
-			ui.Text(c, text.Eyebrow).FontSize(16).FontWeight(500).LetterSpacing(3).TextColor(paint(colors.Text.Secondary))
+	ui.Box().Key("following-title").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(followingTitleHeight)).Children(func() {
+		ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(67), mygostyle.Left(103), mygostyle.Height(22), mygostyle.Gap(15), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ui.Box().Style(mygostyle.Width(24), mygostyle.Height(1), mygostyle.Background(paint(colors.Accent.Soft)))
+			ui.Text(text.Eyebrow).Style(mygostyle.FontSize(16), mygostyle.FontWeight(500), mygostyle.LetterSpacing(3), mygostyle.TextColor(paint(colors.Text.Secondary)))
 		})
-		ui.Text(c, text.Title).Absolute().Top(112).Left(103).FontSize(54).FontWeight(550).LetterSpacing(2)
-		ui.Text(c, text.Subtitle).Absolute().Top(208).Left(103).FontSize(23).TextColor(paint(colors.Text.Muted))
+		ui.Text(text.Title).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(112), mygostyle.Left(103), mygostyle.FontSize(54), mygostyle.FontWeight(550), mygostyle.LetterSpacing(2))
+		ui.Text(text.Subtitle).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(208), mygostyle.Left(103), mygostyle.FontSize(23), mygostyle.TextColor(paint(colors.Text.Muted)))
 	})
 }
 
-func (p *PageContext) followingAvatarStrip(c *ui.Context, snapshot app.FollowingSnapshot) {
+func (p *PageContext) followingAvatarStrip(snapshot app.FollowingSnapshot) {
 	view := &p.host.following
 	creators := snapshot.Creators
 	viewport := p.Width - 103
-	scroll := &view.creatorScroll
-	first, end := visibleItemRange(scroll.X-6, viewport, followingAvatarStride, len(creators), 2)
-	focusedIndex := -1
-	for i, entry := range creators {
-		if p.State.Focus == followingCreatorFocus(entry.Creator.ID) {
-			focusedIndex = i
-			view.lastCreatorIndex = i
-			break
-		}
-	}
-	if p.active && snapshot.CanLoadMoreCreators() {
-		nearEnd := (focusedIndex >= 0 && focusedIndex >= len(creators)-5) ||
-			(scroll.X+viewport >= float32(len(creators))*followingAvatarStride-2*followingAvatarStride)
-		if nearEnd {
-			p.host.Following.LoadMoreCreators()
-		}
-	}
+	scroll := view.creatorScrollState()
 	totalWidth := float32(6) + float32(len(creators))*followingAvatarStride - followingAvatarGap + 83
-	ui.Box(c.Key("following-creators")).FillWidth().Height(followingCreatorsHeight).Children(func() {
-		ui.ScrollHorizontal(c.Key("following-avatar-strip")).Absolute().Top(27).Left(103).Right(0).Height(177).
+
+	type stripWindowKey struct {
+		first   int
+		end     int
+		focused int
+	}
+	windowKey := func() stripWindowKey {
+		first, end := visibleItemRange(scroll.X()-6, viewport, followingAvatarStride, len(creators), 2)
+		focusedIndex := -1
+		focus := p.host.focusSig.Get()
+		for i, entry := range creators {
+			if focus == followingCreatorFocus(entry.Creator.ID) {
+				focusedIndex = i
+				break
+			}
+		}
+		return stripWindowKey{first: first, end: end, focused: focusedIndex}
+	}
+	ui.Watch(windowKey, func(k stripWindowKey, _ stripWindowKey) {
+		if k.focused >= 0 {
+			view.lastCreatorIndex = k.focused
+		}
+		p.prepareFollowingArtwork(snapshot)
+		if p.active && snapshot.CanLoadMoreCreators() {
+			nearEnd := (k.focused >= 0 && k.focused >= len(creators)-5) ||
+				(scroll.X()+viewport >= float32(len(creators))*followingAvatarStride-2*followingAvatarStride)
+			if nearEnd {
+				p.host.Following.LoadMoreCreators()
+			}
+		}
+	})
+
+	ui.Box().Key("following-creators").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(followingCreatorsHeight)).Children(func() {
+		ui.ScrollView().Style(mygostyle.Direction(mygostyle.Horizontal), mygostyle.Overflow(mygostyle.ScrollX), mygostyle.Position(mygostyle.Absolute), mygostyle.Top(27), mygostyle.Left(103), mygostyle.Right(0), mygostyle.Height(177)).Key("following-avatar-strip").
 			TrackScroll(scroll).Children(func() {
-			ui.Box(c).Width(max(totalWidth, viewport)).Height(177).Children(func() {
+			ui.Box().Style(mygostyle.Width(max(totalWidth, viewport)), mygostyle.Height(177)).Children(func() {
+				ui.DynamicOn(windowKey, func(k stripWindowKey) {
+					draw := func(i int) {
+						entry := creators[i]
+						id := followingCreatorFocus(entry.Creator.ID)
+						ui.Box().Key("following-avatar-slot/"+entry.Creator.ID).
+							Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(7), mygostyle.Left(6+float32(i)*followingAvatarStride), mygostyle.Width(followingAvatarWidth), mygostyle.Height(followingAvatarHeight)).Children(func() {
+							p.followingAvatarButton(id, entry)
+						})
+					}
+					for i := k.first; i < k.end; i++ {
+						draw(i)
+					}
+					if k.focused >= 0 {
+						for i := max(0, k.focused-1); i < min(len(creators), k.focused+2); i++ {
+							if i < k.first || i >= k.end {
+								draw(i)
+							}
+						}
+					}
+				})
+			})
+		})
+	})
+}
+
+func (p *PageContext) followingAvatarButton(id app.FocusID, entry provider.FollowingCreator) {
+	colors, d := p.Theme.Colors, p.uiColors()
+	creator := entry.Creator
+	creator.Following = true
+	button := ui.Button("").Key(string(id)).Label(creator.Name).
+		Style(mygostyle.Width(followingAvatarWidth), mygostyle.Height(followingAvatarHeight), mygostyle.Padding(6, 0, 13, 0), mygostyle.BorderWidth(0), mygostyle.BorderColor(mygostyle.Transparent), mygostyle.Background(mygostyle.Transparent)).
+		OnClick(func() { p.dispatch(func() { p.openCreator(creator) }) })
+	p.bind(button, id, followingCreatorsRegion)
+	button.Children(func() {
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center)).Children(func() {
+			ringColor := ui.AnimateColorTo(func() mygostyle.Color {
+				if p.isFocused(id) {
+					return paint(colors.Focus.Ring)
+				}
+				return withAlpha(colors.Text.Primary, 0x15)
+			}, ui.Animation{Duration: focusDuration, NonMotion: true})
+			ring := ui.Box().Key("avatar-ring/"+creator.ID).
+				Style(
+					mygostyle.Width(followingAvatarCircle), mygostyle.Height(followingAvatarCircle),
+					mygostyle.Radius(followingAvatarCircle/2), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
+					mygostyle.Margin(0, 0, 15, 0),
+					mygostyle.BorderWidth(func() float32 {
+						if p.isFocused(id) {
+							return 4
+						}
+						return 3
+					}),
+					mygostyle.BorderColor(ringColor.Get),
+				)
+			ring.Children(func() {
+				ui.Box().Style(mygostyle.Width(followingAvatarInner), mygostyle.Height(followingAvatarInner), mygostyle.Radius(followingAvatarInner/2), mygostyle.Overflow(mygostyle.Clip), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(d.avatarStart)).Children(func() {
+					portrait := p.coverImage(creator.AvatarURL)
+					ui.Show(func() bool { return portrait() != nil }, func() {
+						ui.Image(portrait).Fit(ui.Cover).Key("following-avatar-img/"+creator.ID).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
+					}, func() {
+						ui.Icon(p.Assets.Icon("user")).Style(mygostyle.Width(34), mygostyle.Height(34), mygostyle.TextColor(paint(colors.Text.Secondary)))
+					})
+				})
+			})
+			ui.Text(creator.Name).Style(mygostyle.Width(mygostyle.Fill), mygostyle.TextAlign(mygostyle.Center), mygostyle.SingleLine(true), mygostyle.FontSize(18), mygostyle.TextColor(func() mygostyle.Color {
+				if p.isFocused(id) {
+					return paint(colors.Text.Primary)
+				}
+				return d.secondaryText
+			}))
+		})
+	})
+}
+
+func (p *PageContext) followingUpdatesShelf(snapshot app.FollowingSnapshot) {
+	text, colors := p.Assets.Text, p.Theme.Colors
+	updates := snapshot.Updates
+	scroll := p.host.following.updatesScrollState()
+	ui.Column().Key("following-updates-shelf").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, followingShelfBottomGap, 103)).Children(func() {
+		p.followingShelfHeader(text.Following.UpdatesTitle, p.sourceCreatorGroupTitle(), followingUpdatesAll, followingUpdatesRegion, func() {
+			p.openFollowingAll(followingAllUpdates)
+		})
+		ui.Box().Style(mygostyle.Height(followingShelfHeaderGap))
+		if len(updates) == 0 {
+			ui.Text(text.Following.EmptyUpdates).Style(mygostyle.Margin(20, 0, 0, 4), mygostyle.FontSize(22), mygostyle.TextColor(paint(colors.Text.Secondary)))
+			return
+		}
+		p.followingMediaStrip("updates", followingUpdatesRegion, updates, scroll, false, snapshot.CanLoadMoreUpdates(), func() {
+			p.host.Following.LoadMoreUpdates()
+		})
+		if snapshot.UpdatesError != "" {
+			ui.Text(text.Following.MoreFailed).Style(mygostyle.Margin(8, 0, 0, 4), mygostyle.FontSize(18), mygostyle.TextColor(paint(colors.Status.Error.Foreground)))
+		}
+	})
+}
+
+func (p *PageContext) followingLiveShelf(snapshot app.FollowingSnapshot) {
+	text, colors := p.Assets.Text, p.Theme.Colors
+	rooms := snapshot.LiveRooms
+	scroll := p.host.following.liveScrollState()
+	ui.Column().Key("following-live-shelf").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, followingShelfBottomGap, 103)).Children(func() {
+		p.followingShelfHeader(text.Following.LiveTitle, text.Following.LiveNote, followingLiveAll, followingLiveRegion, func() {
+			p.openFollowingAll(followingAllLive)
+		})
+		ui.Box().Style(mygostyle.Height(followingShelfHeaderGap))
+		if len(rooms) == 0 {
+			ui.Text(text.Following.EmptyLive).Style(mygostyle.Margin(20, 0, 0, 4), mygostyle.FontSize(22), mygostyle.TextColor(paint(colors.Text.Secondary)))
+			return
+		}
+		p.followingMediaStrip("live", followingLiveRegion, rooms, scroll, true, snapshot.CanLoadMoreLive(), func() {
+			p.host.Following.LoadMoreLive()
+		})
+		if snapshot.LiveError != "" {
+			ui.Text(text.Following.MoreFailed).Style(mygostyle.Margin(8, 0, 0, 4), mygostyle.FontSize(18), mygostyle.TextColor(paint(colors.Status.Error.Foreground)))
+		}
+	})
+}
+
+func (p *PageContext) followingShelfHeader(title, note string, seeAllFocus app.FocusID, region string, onSeeAll func()) {
+	colors, text := p.Theme.Colors, p.Assets.Text
+	ui.Row().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 79, 0, 0), mygostyle.Height(followingShelfHeaderH), mygostyle.Gap(18), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Text(title).Style(mygostyle.FontSize(27), mygostyle.FontWeight(550), mygostyle.LetterSpacing(1.5))
+		if note != "" {
+			ui.Text(note).Style(mygostyle.FontSize(15), mygostyle.LetterSpacing(0.5), mygostyle.TextColor(paint(colors.Text.Secondary)), mygostyle.Y(5))
+		}
+		ui.Spacer().Style(mygostyle.Grow(1))
+		p.styledButton(text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
+			height: 40, radius: 8, fontSize: 17,
+			background: mygostyle.Transparent, foreground: paint(colors.Text.Muted),
+		}).Style(mygostyle.Width(92), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
+	})
+}
+
+func (p *PageContext) followingMediaStrip(key, region string, items []provider.MediaItem, scroll *ui.ScrollState, live, canLoadMore bool, loadMore func()) {
+	cardWidth := homeShelfCardSize.width
+	viewport := p.Width - 103
+	stride := cardWidth + homeShelfGap
+	focusOf := followingUpdateFocus
+	if live {
+		focusOf = followingLiveFocus
+	}
+	totalWidth := float32(4) + float32(len(items))*stride - homeShelfGap + 83
+
+	type mediaWindowKey struct {
+		first   int
+		end     int
+		focused int
+	}
+	windowKey := func() mediaWindowKey {
+		first, end := visibleItemRange(scroll.X()-4, viewport, stride, len(items), 2)
+		focused := -1
+		focus := p.host.focusSig.Get()
+		for i, item := range items {
+			if focus == focusOf(item.Ref) {
+				focused = i
+				break
+			}
+		}
+		return mediaWindowKey{first: first, end: end, focused: focused}
+	}
+	ui.Watch(windowKey, func(k mediaWindowKey, _ mediaWindowKey) {
+		if p.host.Following != nil {
+			p.prepareFollowingArtwork(p.host.Following.Snapshot())
+		}
+		if p.active && canLoadMore && loadMore != nil {
+			nearEnd := (k.focused >= 0 && k.focused >= len(items)-3) ||
+				(scroll.X()+viewport >= float32(len(items))*stride-2*stride)
+			if nearEnd {
+				loadMore()
+			}
+		}
+	})
+
+	ui.ScrollView().Style(mygostyle.Direction(mygostyle.Horizontal), mygostyle.Overflow(mygostyle.ScrollX), mygostyle.Width(mygostyle.Fill), mygostyle.Height(homeCardHeight+followingShelfCardTopPad)).Key("following-strip/" + key).
+		TrackScroll(scroll).Children(func() {
+		ui.Box().Style(mygostyle.Width(max(totalWidth, viewport)), mygostyle.Height(homeCardHeight+followingShelfCardTopPad)).Children(func() {
+			ui.DynamicOn(windowKey, func(k mediaWindowKey) {
 				draw := func(i int) {
-					entry := creators[i]
-					id := followingCreatorFocus(entry.Creator.ID)
-					ui.Box(c.Key("following-avatar-slot/"+entry.Creator.ID)).Absolute().
-						Top(7).Left(6+float32(i)*followingAvatarStride).
-						Size(followingAvatarWidth, followingAvatarHeight).Children(func() {
-						p.followingAvatarButton(c, id, entry)
+					item := items[i]
+					id := focusOf(item.Ref)
+					ui.Box().Key("following-card/"+string(id)).
+						Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(followingShelfCardTopPad), mygostyle.Left(4+float32(i)*stride), mygostyle.Width(cardWidth), mygostyle.Height(homeCardHeight)).Children(func() {
+						if live {
+							p.followingLiveCard(id, region, item, homeShelfCardSize)
+						} else {
+							p.catalogCardInList(id, region, item, items, i, homeShelfCardSize, nil)
+						}
 					})
 				}
-				for i := first; i < end; i++ {
+				for i := k.first; i < k.end; i++ {
 					draw(i)
 				}
-				if focusedIndex >= 0 {
-					for i := max(0, focusedIndex-1); i < min(len(creators), focusedIndex+2); i++ {
-						if i < first || i >= end {
+				if k.focused >= 0 {
+					for i := max(0, k.focused-1); i < min(len(items), k.focused+2); i++ {
+						if i < k.first || i >= k.end {
 							draw(i)
 						}
 					}
@@ -515,208 +769,65 @@ func (p *PageContext) followingAvatarStrip(c *ui.Context, snapshot app.Following
 	})
 }
 
-func (p *PageContext) followingAvatarButton(c *ui.Context, id app.FocusID, entry provider.FollowingCreator) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	focused := p.paintFocus() == id
-	ringWidth, ringColor := float32(3), withAlpha(colors.Text.Primary, 0x15)
-	nameColor := d.secondaryText
-	if focused {
-		ringWidth, ringColor = 4, paint(colors.Focus.Ring)
-		nameColor = paint(colors.Text.Primary)
-	}
-	creator := entry.Creator
-	creator.Following = true
-	button := ui.Button(c.Key(string(id)), "").Label(creator.Name).
-		Size(followingAvatarWidth, followingAvatarHeight).Padding(6, 0, 13, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).
-		OnClick(func() { p.dispatch(func() { p.openCreator(creator) }) })
-	p.bind(button, id, followingCreatorsRegion)
-	button.Children(func() {
-		ui.Column(c).Fill().AlignItems(ui.Center).Children(func() {
-			ring := ui.Box(c.Key("avatar-ring/"+creator.ID)).Size(followingAvatarCircle, followingAvatarCircle).
-				Radius(followingAvatarCircle/2).Center().Margin(0, 0, 15, 0)
-			ring.Border(ringWidth, ring.AnimateColor("focus-ring", ringColor, ui.Animation{Duration: focusDuration, NonMotion: true}))
-			ring.Children(func() {
-				ui.Box(c).Size(followingAvatarInner, followingAvatarInner).Radius(followingAvatarInner/2).
-					Clip().Center().Background(d.avatarStart).Children(func() {
-					if portrait := p.catalogCover(creator.AvatarURL); portrait != nil {
-						ui.Image(c.Key("following-avatar-img/"+creator.ID), portrait).Fill().Fit(ui.Cover)
-					} else {
-						ui.Icon(c, p.Assets.Icon("user")).Size(34, 34).TextColor(paint(colors.Text.Secondary))
-					}
-				})
-			})
-			ui.Text(c, creator.Name).FillWidth().TextAlign(ui.Center).SingleLine().
-				FontSize(18).TextColor(nameColor)
-		})
-	})
-}
-
-func (p *PageContext) followingUpdatesShelf(c *ui.Context, snapshot app.FollowingSnapshot) {
-	text, colors := p.Assets.Text, p.Theme.Colors
-	updates := snapshot.Updates
-	scroll := &p.host.following.updatesScroll
-	ui.Column(c.Key("following-updates-shelf")).FillWidth().Padding(0, 0, followingShelfBottomGap, 103).Children(func() {
-		p.followingShelfHeader(c, text.Following.UpdatesTitle, p.sourceCreatorGroupTitle(), followingUpdatesAll, followingUpdatesRegion, func() {
-			p.openFollowingAll(followingAllUpdates)
-		})
-		ui.Box(c).Height(followingShelfHeaderGap)
-		if len(updates) == 0 {
-			ui.Text(c, text.Following.EmptyUpdates).Margin(20, 0, 0, 4).FontSize(22).TextColor(paint(colors.Text.Secondary))
-			return
-		}
-		p.followingMediaStrip(c, "updates", followingUpdatesRegion, updates, scroll, false, snapshot.CanLoadMoreUpdates(), func() {
-			p.host.Following.LoadMoreUpdates()
-		})
-		if snapshot.UpdatesError != "" {
-			ui.Text(c, text.Following.MoreFailed).Margin(8, 0, 0, 4).FontSize(18).TextColor(paint(colors.Status.Error.Foreground))
-		}
-	})
-}
-
-func (p *PageContext) followingLiveShelf(c *ui.Context, snapshot app.FollowingSnapshot) {
-	text, colors := p.Assets.Text, p.Theme.Colors
-	rooms := snapshot.LiveRooms
-	scroll := &p.host.following.liveScroll
-	ui.Column(c.Key("following-live-shelf")).FillWidth().Padding(0, 0, followingShelfBottomGap, 103).Children(func() {
-		p.followingShelfHeader(c, text.Following.LiveTitle, text.Following.LiveNote, followingLiveAll, followingLiveRegion, func() {
-			p.openFollowingAll(followingAllLive)
-		})
-		ui.Box(c).Height(followingShelfHeaderGap)
-		if len(rooms) == 0 {
-			ui.Text(c, text.Following.EmptyLive).Margin(20, 0, 0, 4).FontSize(22).TextColor(paint(colors.Text.Secondary))
-			return
-		}
-		p.followingMediaStrip(c, "live", followingLiveRegion, rooms, scroll, true, snapshot.CanLoadMoreLive(), func() {
-			p.host.Following.LoadMoreLive()
-		})
-		if snapshot.LiveError != "" {
-			ui.Text(c, text.Following.MoreFailed).Margin(8, 0, 0, 4).FontSize(18).TextColor(paint(colors.Status.Error.Foreground))
-		}
-	})
-}
-
-func (p *PageContext) followingShelfHeader(c *ui.Context, title, note string, seeAllFocus app.FocusID, region string, onSeeAll func()) {
-	colors, text := p.Theme.Colors, p.Assets.Text
-	ui.Row(c).FillWidth().Padding(0, 79, 0, 0).Height(followingShelfHeaderH).Gap(18).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(27).FontWeight(550).LetterSpacing(1.5)
-		if note != "" {
-			ui.Text(c, note).FontSize(15).LetterSpacing(0.5).Translate(0, 5).TextColor(paint(colors.Text.Secondary))
-		}
-		ui.Spacer(c).Grow(1)
-		p.styledButton(c, text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
-			height: 40, radius: 8, fontSize: 17,
-			background: ui.Transparent, foreground: paint(colors.Text.Muted),
-		}).Width(92).Center()
-	})
-}
-
-func (p *PageContext) followingMediaStrip(c *ui.Context, key, region string, items []provider.MediaItem, scroll *ui.ScrollState, live, canLoadMore bool, loadMore func()) {
-	cardWidth := homeShelfCardSize.width
-	viewport := p.Width - 103
-	stride := cardWidth + homeShelfGap
-	first, end := visibleItemRange(scroll.X-4, viewport, stride, len(items), 2)
-	focused := -1
-	focusOf := followingUpdateFocus
-	if live {
-		focusOf = followingLiveFocus
-	}
-	for i, item := range items {
-		if p.State.Focus == focusOf(item.Ref) {
-			focused = i
-			break
-		}
-	}
-	if p.active && canLoadMore && loadMore != nil {
-		nearEnd := (focused >= 0 && focused >= len(items)-3) ||
-			(scroll.X+viewport >= float32(len(items))*stride-2*stride)
-		if nearEnd {
-			loadMore()
-		}
-	}
-	totalWidth := float32(4) + float32(len(items))*stride - homeShelfGap + 83
-	ui.ScrollHorizontal(c.Key("following-strip/"+key)).FillWidth().Height(homeCardHeight+followingShelfCardTopPad).
-		TrackScroll(scroll).Children(func() {
-		ui.Box(c).Width(max(totalWidth, viewport)).Height(homeCardHeight + followingShelfCardTopPad).Children(func() {
-			draw := func(i int) {
-				item := items[i]
-				id := focusOf(item.Ref)
-				ui.Box(c.Key("following-card/"+string(id))).Absolute().
-					Top(followingShelfCardTopPad).Left(4+float32(i)*stride).
-					Size(cardWidth, homeCardHeight).Children(func() {
-					if live {
-						p.followingLiveCard(c, id, region, item, homeShelfCardSize)
-					} else {
-						p.catalogCardInList(c, id, region, item, items, i, homeShelfCardSize, nil)
-					}
-				})
-			}
-			for i := first; i < end; i++ {
-				draw(i)
-			}
-			if focused >= 0 {
-				for i := max(0, focused-1); i < min(len(items), focused+2); i++ {
-					if i < first || i >= end {
-						draw(i)
-					}
-				}
-			}
-		})
-	})
-}
-
-func (p *PageContext) followingLiveCard(c *ui.Context, id app.FocusID, region string, item provider.MediaItem, size catalogCardSize) {
+func (p *PageContext) followingLiveCard(id app.FocusID, region string, item provider.MediaItem, size catalogCardSize) {
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text
-	card := ui.Button(c.Key(string(id)), "").Size(size.width, size.height).Shrink(0).Padding(0, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).Label(item.Title).
+	card := ui.Button("").Key(string(id)).Style(mygostyle.Width(size.width), mygostyle.Height(size.height), mygostyle.NoShrink(true), mygostyle.Padding(0, 0), mygostyle.BorderWidth(0), mygostyle.BorderColor(mygostyle.Transparent), mygostyle.Background(mygostyle.Transparent)).Label(item.Title).
 		OnClick(func() {
 			p.dispatch(func() {
 				if p.canPlay(item.Ref) {
 					p.openLivePlayback(item, false)
 					return
 				}
-				p.host.notice = text.Search.DetailPending
+				p.host.setNotice(text.Search.DetailPending)
 			})
 		})
 	p.bind(card, id, region)
 	card.Children(func() {
-		ui.Column(c).Fill().Children(func() {
-			scale, stroke := float32(1), ui.Transparent
-			if p.paintFocus() == id {
-				scale, stroke = 1.035, paint(colors.Focus.Ring)
-			}
-			cover := ui.Box(c.Key("live-cover")).FillWidth().Height(size.cover).Radius(13).Clip().
-				Background(d.coverFill)
+		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill)).Children(func() {
+			cover := ui.Box().Key("live-cover").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(size.cover), mygostyle.Radius(13), mygostyle.Overflow(mygostyle.Clip), mygostyle.Background(d.coverFill))
 			cover.Children(func() {
-				if image := p.catalogCover(item.CoverURL); image != nil {
-					photo := ui.Image(c.Key("live-photo"), image).Fill().Fit(ui.Cover)
-					zoom := photo.AnimateTo("focus-zoom", scale, ui.Animation{Duration: focusDuration})
-					photo.Scale(zoom, zoom)
-					ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: ui.Transparent, At: 0.55}},
-					})
-				}
-				ui.Row(c).Absolute().Left(12).Top(12).ZIndex(1).Padding(4, 8).Gap(6).AlignItems(ui.Center).
-					Radius(4).Background(paint(colors.Accent.Primary)).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(paint(colors.Accent.Foreground))
-					ui.Text(c, text.Following.LiveBadge).FontSize(11).FontWeight(650).LetterSpacing(1).
-						TextColor(paint(colors.Accent.Foreground))
+				coverImg := p.coverImage(item.CoverURL)
+				ui.Show(func() bool { return coverImg() != nil }, func() {
+					zoom := ui.AnimateTo(func() float32 {
+						if p.isFocused(id) {
+							return 1.035
+						}
+						return 1
+					}, ui.Animation{Duration: focusDuration})
+					ui.Image(coverImg).Fit(ui.Cover).Key("live-photo").Style(
+						mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill),
+						mygostyle.Scale(zoom.Get),
+					)
+					ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0), mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: mygostyle.Transparent, At: 0.55}},
+					}))
+				})
+				ui.Row().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(12), mygostyle.Top(12), mygostyle.ZIndex(1), mygostyle.Padding(4, 8), mygostyle.Gap(6), mygostyle.Align(mygostyle.Center), mygostyle.Radius(4), mygostyle.Background(paint(colors.Accent.Primary))).Children(func() {
+					ui.Box().Style(mygostyle.Width(6), mygostyle.Height(6), mygostyle.Radius(3), mygostyle.Background(paint(colors.Accent.Foreground)))
+					ui.Text(text.Following.LiveBadge).Style(mygostyle.FontSize(11), mygostyle.FontWeight(650), mygostyle.LetterSpacing(1), mygostyle.TextColor(paint(colors.Accent.Foreground)))
 				})
 				if item.Views != nil {
-					ui.Text(c, catalogViews(*item.Views, text.Home)).Absolute().Right(13).Bottom(12).
-						ZIndex(1).FontSize(14).LetterSpacing(0.7).TextColor(paint(colors.Playback.Foreground))
+					ui.Text(catalogViews(*item.Views, text.Home)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(13), mygostyle.Bottom(12), mygostyle.ZIndex(1), mygostyle.FontSize(14), mygostyle.LetterSpacing(0.7), mygostyle.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ring := ui.Box(c.Key("live-focus")).Absolute().Left(0).Top(0).Fill().ZIndex(1).Radius(13)
-				ring.Border(4, ring.AnimateColor("focus-ring", stroke, ui.Animation{Duration: focusDuration, NonMotion: true}))
+				ringColor := ui.AnimateColorTo(func() mygostyle.Color {
+					if p.isFocused(id) {
+						return paint(colors.Focus.Ring)
+					}
+					return mygostyle.Transparent
+				}, ui.Animation{Duration: focusDuration, NonMotion: true})
+				ui.Box().Key("live-focus").Style(
+					mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0),
+					mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.ZIndex(1), mygostyle.Radius(13),
+					mygostyle.BorderWidth(4), mygostyle.BorderColor(ringColor.Get),
+				)
 			})
-			ui.Text(c, item.Title).FillWidth().Margin(16, 0, 9, 0).FontSize(size.title).FontWeight(500).
-				LetterSpacing(0.3).SingleLine()
-			p.followingLiveMetadata(c, item)
+			ui.Text(item.Title).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Margin(16, 0, 9, 0), mygostyle.FontSize(size.title), mygostyle.FontWeight(500), mygostyle.LetterSpacing(0.3), mygostyle.SingleLine(true))
+			p.followingLiveMetadata(item)
 		})
 	})
 }
 
-func (p *PageContext) followingLiveMetadata(c *ui.Context, item provider.MediaItem) {
+func (p *PageContext) followingLiveMetadata(item provider.MediaItem) {
 	ink := paint(p.Theme.Colors.Text.Secondary)
 	var parts []string
 	if item.Creator != nil && strings.TrimSpace(item.Creator.Name) != "" {
@@ -730,65 +841,65 @@ func (p *PageContext) followingLiveMetadata(c *ui.Context, item provider.MediaIt
 	if len(parts) == 0 {
 		return
 	}
-	ui.Text(c, strings.Join(parts, " \u00b7 ")).FillWidth().FontSize(15).SingleLine().TextColor(ink)
+	ui.Text(strings.Join(parts, " \u00b7 ")).Style(mygostyle.Width(mygostyle.Fill), mygostyle.FontSize(15), mygostyle.SingleLine(true), mygostyle.TextColor(ink))
 }
 
-func (p *PageContext) followingGuestState(c *ui.Context) {
+func (p *PageContext) followingGuestState() {
 	text := p.Assets.Text
-	p.followingStateBlock(c, "following", text.Following.GuestTitle, text.Following.GuestNote,
+	p.followingStateBlock("following", text.Following.GuestTitle, text.Following.GuestNote,
 		p.signInActionLabel(), "user", followingSignInFocus, func() {
 			p.host.openSignIn()
 		})
 }
 
-func (p *PageContext) followingLoadingState(c *ui.Context) {
+func (p *PageContext) followingLoadingState() {
 	text := p.Assets.Text
-	p.followingStateBlock(c, "following", text.Following.Loading, "", "", "", "", nil)
+	p.followingStateBlock("following", text.Following.Loading, "", "", "", "", nil)
 }
 
-func (p *PageContext) followingFailedState(c *ui.Context, code provider.ErrorCode) {
+func (p *PageContext) followingFailedState(code provider.ErrorCode) {
 	text := p.Assets.Text
 	if code == provider.NeedsSignIn {
-		p.followingStateBlock(c, "following", text.Auth.AccountExpired, text.Following.GuestNote,
+		p.followingStateBlock("following", text.Auth.AccountExpired, text.Following.GuestNote,
 			p.signInActionLabel(), "user", followingSignInFocus, func() {
 				p.host.openSignIn()
 			})
 		return
 	}
-	p.followingStateBlock(c, "following", text.Following.LoadFailed, p.requestError(code), text.Retry, "refresh", followingRetryFocus, func() {
+	p.followingStateBlock("following", text.Following.LoadFailed, p.requestError(code), text.Retry, "refresh", followingRetryFocus, func() {
 		p.host.Following.Retry()
 	})
 }
 
-func (p *PageContext) followingCanceledState(c *ui.Context) {
+func (p *PageContext) followingCanceledState() {
 	text := p.Assets.Text
-	p.followingStateBlock(c, "following", text.CanceledTitle, "", text.Retry, "refresh", followingRetryFocus, func() {
+	p.followingStateBlock("following", text.CanceledTitle, "", text.Retry, "refresh", followingRetryFocus, func() {
 		p.host.Following.Retry()
 	})
 }
 
-func (p *PageContext) followingEmptyCreators(c *ui.Context) {
+func (p *PageContext) followingEmptyCreators() {
 	text := p.Assets.Text
-	p.followingStateBlock(c, "following", text.Following.EmptyCreatorsTitle, text.Following.EmptyCreatorsNote,
+	p.followingStateBlock("following", text.Following.EmptyCreatorsTitle, text.Following.EmptyCreatorsNote,
 		text.Activity.DiscoverContent, "", followingDiscoverFocus, func() {
 			p.State.Navigate(app.Route{Page: app.Home})
 		})
 }
 
-func (p *PageContext) followingStateBlock(c *ui.Context, icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
+func (p *PageContext) followingStateBlock(icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	style := buttonAppearance{
 		height: 62, padding: 27, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 24, iconGap: 13,
 		background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
 	}
-	ui.Column(c).FillWidth().Padding(80, 83, 40, 103).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-		ui.Text(c, title).Margin(28, 0, 16, 0).FontSize(36).FontWeight(450).LineHeight(1.39)
+	ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(80, 83, 40, 103), mygostyle.Align(mygostyle.Center)).Children(func() {
+		ui.Icon(p.Assets.Icon(icon)).Style(mygostyle.Width(65), mygostyle.Height(65), mygostyle.TextColor(paint(colors.Accent.Soft)))
+		ui.Text(title).Style(mygostyle.Margin(28, 0, 16, 0), mygostyle.FontSize(36), mygostyle.FontWeight(450), mygostyle.LineHeight(1.39))
 		if note != "" {
-			ui.Text(c, note).Margin(0, 0, 32, 0).FontSize(21).LineHeight(1.5).TextColor(paint(colors.Text.Muted))
+			ui.Text(note).Style(mygostyle.Margin(0, 0, 32, 0), mygostyle.FontSize(21), mygostyle.LineHeight(1.5), mygostyle.TextColor(paint(colors.Text.Muted)))
 		}
 		if action != "" && run != nil {
-			p.styledButton(c, action, actionIcon, focus, followingStatusRegion, run, style).AlignSelf(ui.Center)
+			p.styledButton(action, actionIcon, focus, followingStatusRegion, run, style).Style(mygostyle.AlignSelf(mygostyle.Center))
 		}
 	})
 }
@@ -812,7 +923,19 @@ func (p *PageContext) openFollowingAll(kind followingAllKind) {
 
 type followingAllPage struct{}
 
-func (followingAllPage) Render(c *ui.Context, p *PageContext) {
+func (followingAllPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.followingSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderFollowingAll()
+	})
+}
+
+func (p *PageContext) renderFollowingAll() {
 	feed := p.host.Following
 	text := p.Assets.Text
 	kind := p.host.following.allSection
@@ -844,7 +967,7 @@ func (followingAllPage) Render(c *ui.Context, p *PageContext) {
 			loadMore = feed.LoadMoreUpdates
 		}
 	}
-	p.renderShelfCollection(c, shelfCollectionSpec{
+	p.renderShelfCollection(shelfCollectionSpec{
 		key:         "following-all/" + string(kind),
 		title:       title,
 		countFormat: text.Activity.FolderCount,
@@ -863,7 +986,7 @@ func (followingAllPage) Render(c *ui.Context, p *PageContext) {
 			}
 			return []string{item.CoverURL}
 		},
-		renderCard: func(c *ui.Context, index int, id app.FocusID, region string, cardWidth float32) {
+		renderCard: func(index int, id app.FocusID, region string, cardWidth float32) {
 			size := catalogCardSize{
 				width:  cardWidth,
 				height: shelfVideoGrid.cardH,
@@ -871,9 +994,9 @@ func (followingAllPage) Render(c *ui.Context, p *PageContext) {
 				title:  21,
 			}
 			if kind == followingAllLive {
-				p.followingLiveCard(c, id, region, items[index], size)
+				p.followingLiveCard(id, region, items[index], size)
 			} else {
-				p.catalogCardInList(c, id, region, items[index], items, index, size, nil)
+				p.catalogCardInList(id, region, items[index], items, index, size, nil)
 			}
 		},
 		emptyIcon:   emptyIcon,

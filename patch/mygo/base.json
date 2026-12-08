@@ -1,8 +1,8 @@
 {
   "module": "github.com/egoist/mygo",
-  "version": "v0.10.0",
-  "commit": "ebde9399baf2734b3361856a53f4036859973d1d",
+  "version": "v1.0.0-beta.6",
+  "commit": "5762a626949accfbaa42a811c9313c00acd76139",
   "upstream": "https://github.com/egoist/mygo",
-  "reference": "https://github.com/egoist/mygo/releases/tag/v0.10.0",
-  "tag": "v0.10.0"
+  "reference": "https://github.com/egoist/mygo/releases/tag/v1.0.0-beta.6",
+  "tag": "v1.0.0-beta.6"
 }

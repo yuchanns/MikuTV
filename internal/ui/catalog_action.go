@@ -29,7 +29,19 @@ func (p *PageContext) openCatalogAction(id, title string, items []provider.Media
 	}
 }
 
-func (catalogActionPage) Render(c *ui.Context, p *PageContext) {
+func (catalogActionPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.catalogSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderCatalogAction()
+	})
+}
+
+func (p *PageContext) renderCatalogAction() {
 	action := &p.host.home.action
 	text := p.Assets.Text
 	items := action.items
@@ -49,7 +61,7 @@ func (catalogActionPage) Render(c *ui.Context, p *PageContext) {
 		loadMore = p.host.Catalog.LoadMore
 		retryMore = p.host.Catalog.Retry
 	}
-	p.renderShelfCollection(c, shelfCollectionSpec{
+	p.renderShelfCollection(shelfCollectionSpec{
 		key:         "home-action/" + action.id,
 		title:       action.title,
 		countFormat: text.Activity.FolderCount,
@@ -68,14 +80,14 @@ func (catalogActionPage) Render(c *ui.Context, p *PageContext) {
 			}
 			return []string{item.CoverURL}
 		},
-		renderCard: func(c *ui.Context, index int, id app.FocusID, region string, cardWidth float32) {
+		renderCard: func(index int, id app.FocusID, region string, cardWidth float32) {
 			size := catalogCardSize{
 				width:  cardWidth,
 				height: shelfVideoGrid.cardH,
 				cover:  shelfVideoGrid.coverH,
 				title:  21,
 			}
-			p.catalogCard(c, id, region, items[index], size, nil)
+			p.catalogCard(id, region, items[index], size, nil)
 		},
 		emptyIcon:   "home",
 		emptyNote:   text.EmptyNote,

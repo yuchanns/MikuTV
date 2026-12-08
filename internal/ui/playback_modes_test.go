@@ -104,21 +104,36 @@ func TestPlaybackModesCapabilityGatingAndStepBehavior(t *testing.T) {
 				}
 			}
 		}
-		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+		var view *View
+		catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.Notify()
+			}
+		})
 		catalog.Open(entries[0])
 
 		clock := &player.Status{HasFrame: true, AudioOnly: true, Position: 10, Duration: 180}
 		seekZeroCount := 0
 		pb := app.NewPlayback(catalog, player.Engine{
-			Open:     func(string, float64) bool { return true },
-			Seek:     func(sec float64) { if sec == 0 { seekZeroCount++ }; clock.Ended = false; clock.Position = sec },
+			Open: func(string, float64) bool { return true },
+			Seek: func(sec float64) {
+				if sec == 0 {
+					seekZeroCount++
+				}
+				clock.Ended = false
+				clock.Position = sec
+			},
 			SetRate:  func(float64) {},
 			Stop:     func() {},
 			Snapshot: func() player.Status { return *clock },
-		}, nil, func(fn func()) { queue <- fn }, func() {})
+		}, nil, func(fn func()) { queue <- fn }, func() {
+			if view != nil {
+				view.NotifyPlayback()
+			}
+		})
 
 		prefs := app.NewPlaybackSettings(nil, nil)
-		view := newTestView(t, Options{
+		view = newTestView(t, Options{
 			State:            state,
 			Catalog:          catalog,
 			PlaybackSettings: prefs,
@@ -150,7 +165,7 @@ func TestPlaybackModesCapabilityGatingAndStepBehavior(t *testing.T) {
 		drain()
 		tester := ui.NewTester(view.Render, 1920, 1080)
 		tester.Frame()
-		if _, found := tester.Access(assets.Text.Playback.ModeSequential); found {
+		if _, found := tester.AccessNamed(assets.Text.Playback.ModeSequential); found {
 			t.Fatal("loop mode button must not appear when plugin does not declare playback.modes")
 		}
 	}
@@ -166,7 +181,7 @@ func TestPlaybackModesCapabilityGatingAndStepBehavior(t *testing.T) {
 
 		tester := ui.NewTester(view.Render, 1920, 1080)
 		tester.Frame()
-		if _, found := tester.Access(assets.Text.Playback.ModeSequential); !found {
+		if _, found := tester.AccessNamed(assets.Text.Playback.ModeSequential); !found {
 			t.Fatal("expected loop mode button when plugin declares playback.modes and len(items) > 1")
 		}
 
@@ -228,7 +243,7 @@ func TestPlaybackModesCapabilityGatingAndStepBehavior(t *testing.T) {
 		// Existing (i) info drawer reuses Playlist heading & items when keepQueue=true
 		view.player.openPanel(view, playerInfo)
 		tester.Frame()
-		if _, found := tester.Access(assets.Text.Playback.Playlist); !found {
+		if _, found := tester.AccessNamed(assets.Text.Playback.Playlist); !found {
 			t.Fatal("expected (i) drawer to show Playlist button/section when keepQueue=true and len(items)>1")
 		}
 
@@ -294,11 +309,17 @@ func TestFavoritesFolderQueuesAllTracksOnItemPlay(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, notify)
 	defer catalog.Close()
 	catalog.Open(entries[0])
 
-	activity := app.NewAccountActivity(nil, func(fn func()) { queue <- fn }, func() {})
+	activity := app.NewAccountActivity(nil, func(fn func()) { queue <- fn }, notify)
 	defer activity.Close()
 	activity.Bind(entries[0], "user-1", sess)
 
@@ -307,10 +328,14 @@ func TestFavoritesFolderQueuesAllTracksOnItemPlay(t *testing.T) {
 		SetRate:  func(float64) {},
 		Stop:     func() {},
 		Snapshot: func() player.Status { return player.Status{HasFrame: true} },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	defer pb.Close()
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State:    state,
 		Catalog:  catalog,
 		Activity: activity,
@@ -332,7 +357,7 @@ func TestFavoritesFolderQueuesAllTracksOnItemPlay(t *testing.T) {
 
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	tester.Frame()
-	if _, found := tester.Access(assets.Text.Activity.PlayAll); found {
+	if _, found := tester.AccessNamed(assets.Text.Activity.PlayAll); found {
 		t.Fatal("favorites folder should not show redundant Play All button")
 	}
 	// Clicking Song 2 opens detail carrying the entire folder queue starting at Song 2.
@@ -345,7 +370,7 @@ func TestFavoritesFolderQueuesAllTracksOnItemPlay(t *testing.T) {
 		t.Fatalf("expected Song 2 detail with 2-item folder queue at index 1, got page=%s len=%d idx=%d",
 			state.Page, len(view.videoDetail.queue), view.videoDetail.queueIndex)
 	}
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	view.videoDetail.item = provider.MediaItem{Ref: ref2, Title: "Song 2"}
 	page.startDetailPlayback(view.videoDetail.item, nil)
 	if len(view.player.items) != 2 || view.player.index != 1 || !view.player.keepQueue {
@@ -385,7 +410,12 @@ func TestUnifiedHUDMediaKindSwitchButton(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	defer catalog.Close()
 	catalog.Open(entries[0])
 
@@ -394,10 +424,14 @@ func TestUnifiedHUDMediaKindSwitchButton(t *testing.T) {
 		SetRate:  func(float64) {},
 		Stop:     func() {},
 		Snapshot: func() player.Status { return player.Status{HasFrame: true, Position: 42, Duration: 180} },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	defer pb.Close()
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.Playback = pb
 	state.Push(app.Route{Page: app.Player})
 	view.player = playbackView{
@@ -410,7 +444,7 @@ func TestUnifiedHUDMediaKindSwitchButton(t *testing.T) {
 
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	tester.Frame()
-	if _, found := tester.Access(assets.Text.Playback.SwitchToVideo); !found {
+	if _, found := tester.AccessNamed(assets.Text.Playback.SwitchToVideo); !found {
 		t.Fatal("expected Switch to Video button in audio mode when both kinds available")
 	}
 
@@ -418,8 +452,9 @@ func TestUnifiedHUDMediaKindSwitchButton(t *testing.T) {
 	pb.SwitchMediaKind(provider.PlaybackMediaVideo)
 	time.Sleep(30 * time.Millisecond)
 	drain()
+	view.Notify()
 	tester.Frame()
-	if _, found := tester.Access(assets.Text.Playback.SwitchToAudio); !found {
+	if _, found := tester.AccessNamed(assets.Text.Playback.SwitchToAudio); !found {
 		t.Fatal("expected Switch to Audio button in video mode when both kinds available")
 	}
 }
@@ -460,7 +495,7 @@ func TestOpenMediaFromListQueuesOnlyWithPlaybackModes(t *testing.T) {
 	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.Playback = pb
 	view.SyncEntry()
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 
 	if got := page.sourceFolderText(assets.Text.Activity.CreateFolder); got != "新建歌单" {
 		t.Fatalf("sourceFolderText(CreateFolder) = %q, want 新建歌单", got)
@@ -483,7 +518,7 @@ func TestOpenMediaFromListQueuesOnlyWithPlaybackModes(t *testing.T) {
 	// Switch to video source without PlaybackModes -> must NOT attach list queue or rewrite Folder labels.
 	state.SelectEntry("video")
 	view.SyncEntry()
-	videoPage := view.context(state.Location, true, 1920, 1080)
+	videoPage := view.context(state.Location, nil, true, 1920, 1080)
 	if got := videoPage.sourceFolderText(assets.Text.Activity.CreateFolder); got != assets.Text.Activity.CreateFolder {
 		t.Fatalf("neutral video source altered CreateFolder label to %q", got)
 	}

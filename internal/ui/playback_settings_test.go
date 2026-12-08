@@ -64,7 +64,22 @@ type uiAudioPlaybackSession struct {
 	uiAuthSource
 	fixture    []byte
 	multiAudio bool
+	mu         sync.Mutex
 	subLoaded  []string
+}
+
+func (s *uiAudioPlaybackSession) loadedSubtitles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.subLoaded))
+	copy(out, s.subLoaded)
+	return out
+}
+
+func (s *uiAudioPlaybackSession) resetSubtitles() {
+	s.mu.Lock()
+	s.subLoaded = nil
+	s.mu.Unlock()
 }
 
 func (s *uiAudioPlaybackSession) Browse(context.Context, provider.BrowseRequest) (provider.CollectionPage, error) {
@@ -88,9 +103,9 @@ func (s *uiAudioPlaybackSession) ResolvePlayback(_ context.Context, req provider
 	return provider.Playback{
 		Transport: uiPlaybackTestTransport(s.fixture),
 		Plan: provider.PlaybackPlan{
-			PartID:   req.PartID,
-			Duration: 60,
-			Quality:  "80",
+			PartID:    req.PartID,
+			Duration:  60,
+			Quality:   "80",
 			Qualities: []provider.PlaybackQuality{{ID: "80", Label: "1080P"}},
 			Subtitles: []provider.PlaybackTrack{
 				{ID: "sub-zh", Label: "中文（简体）", Language: "zh-CN", Resource: res("zh.json")},
@@ -106,7 +121,9 @@ func (s *uiAudioPlaybackSession) ResolvePlayback(_ context.Context, req provider
 	}, nil
 }
 func (s *uiAudioPlaybackSession) PlaybackSubtitles(_ context.Context, query provider.PlaybackSubtitleQuery) ([]provider.SubtitleCue, error) {
+	s.mu.Lock()
 	s.subLoaded = append(s.subLoaded, query.Track.ID)
+	s.mu.Unlock()
 	return []provider.SubtitleCue{{Start: 0, End: 10, Text: "Hello"}}, nil
 }
 
@@ -150,10 +167,21 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 		drain()
 	}
 
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	notifyPlayback := func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	}
 	sess := &uiAudioPlaybackSession{fixture: makeUIDASHBytes(), multiAudio: true}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	prefsMgr := app.NewPlaybackSettings(store, nil)
+	prefsMgr := app.NewPlaybackSettings(store, notify)
 
 	status := player.Status{Position: 5, Duration: 60, HasFrame: true, AudioActive: true}
 	var selectedAudioNames []string
@@ -164,11 +192,11 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 		Snapshot:    func() player.Status { return status },
 		Stop:        func() {},
 	}
-	playback := app.NewPlayback(catalog, engine, nil, post, func() {})
+	playback := app.NewPlayback(catalog, engine, nil, post, notifyPlayback)
 	playback.SetPreferences(prefsMgr)
 	t.Cleanup(playback.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, PlaybackSettings: prefsMgr,
 		Pages: pages, Assets: assets, Preferences: store, Theme: theme.Default(),
 	})
@@ -183,6 +211,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	// 1. Open Quality picker -> default focus on choice 0 (Auto), choose 1080P (index 3).
 	state.Focus = playbackPrefQuality
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -191,6 +220,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	}
 	state.Focus = playbackPickerOptionID(3)
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -201,6 +231,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	// Re-open quality picker -> MUST default focus on index 3 (current selection)!
 	state.Focus = playbackPrefQuality
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -213,11 +244,13 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	// 2. Set default subtitle to Chinese (index 1) and toggle Autoplay OFF.
 	state.Focus = playbackPrefSubtitles
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	state.Focus = playbackPickerOptionID(1)
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -227,6 +260,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 
 	state.Focus = playbackPrefAutoplay
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -236,15 +270,19 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 
 	// 3. Start multi-part video with multi-audio -> default Chinese subtitle auto-loads, [音轨] button is visible & switches tracks, Autoplay=OFF prevents auto-advance on Ended!
 	item := provider.MediaItem{Ref: provider.MediaRef{EntryID: "sample-source", Kind: provider.Video, ID: "BV1Test"}, Title: "Audio Video"}
-	p := view.context(state.Location, true, 1920, 1080)
+	p := view.context(state.Location, nil, true, 1920, 1080)
 	p.openPlayback([]playbackItem{{item: item, partID: "p1"}, {item: item, partID: "p2"}}, 0, false, nil)
-	waitDrain() // ResolvePlayback + OpenMedia
+	for playback.State().Loading {
+		waitDrain()
+	}
 	tester.Frame()
-	waitDrain() // Auto-loaded Chinese subtitle
+	for view.player.content.subtitleQuery != nil {
+		waitDrain()
+	}
 	tester.Frame()
 
-	if len(sess.subLoaded) != 1 || sess.subLoaded[0] != "sub-zh" {
-		t.Fatalf("expected default Chinese subtitle auto-loaded, got %v", sess.subLoaded)
+	if subs := sess.loadedSubtitles(); len(subs) != 1 || subs[0] != "sub-zh" {
+		t.Fatalf("expected default Chinese subtitle auto-loaded, got %v", subs)
 	}
 	if view.focus.item(playerAudio) == nil {
 		t.Fatal("expected player/audio control visible when 2 audio tracks exist")
@@ -253,6 +291,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	// Open [音轨] popover -> default focus on active track aac-192 -> select aac-132.
 	state.Focus = playerAudio
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -261,6 +300,7 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	}
 	state.Focus = playbackOptionID(playerAudio, "aac-132")
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -282,8 +322,13 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	status.Ended = false
 	sess.multiAudio = false
 	view.startPlaybackItem(1, nil)
-	waitDrain()
+	for playback.State().Loading {
+		waitDrain()
+	}
 	tester.Frame()
+	for view.player.content.subtitleQuery != nil {
+		waitDrain()
+	}
 	drain()
 	tester.Frame()
 	if view.focus.item(playerAudio) != nil {
@@ -294,14 +339,19 @@ func TestPlaybackSettingsUIAndAudioTrackMenuAndAutoplay(t *testing.T) {
 	if err := prefsMgr.Update(func(cfg *app.PlaybackPreferences) { cfg.Subtitle = app.PlaybackSubtitleOff }); err != nil {
 		t.Fatal(err)
 	}
-	sess.subLoaded = nil
+	sess.resetSubtitles()
 	view.startPlaybackItem(0, nil)
-	waitDrain()
+	for playback.State().Loading {
+		waitDrain()
+	}
 	tester.Frame()
+	for view.player.content.subtitleQuery != nil {
+		waitDrain()
+	}
 	drain()
 	tester.Frame()
-	if len(sess.subLoaded) != 0 {
-		t.Fatalf("expected explicit Subtitle=Off to suppress auto subtitle, got %v", sess.subLoaded)
+	if subs := sess.loadedSubtitles(); len(subs) != 0 {
+		t.Fatalf("expected explicit Subtitle=Off to suppress auto subtitle, got %v", subs)
 	}
 }
 
@@ -337,6 +387,7 @@ func TestPlaybackSettingsHidesSubtitlesWithoutCapability(t *testing.T) {
 	view.SyncEntry()
 	state.Navigate(app.Route{Page: app.Settings, Section: "playback"})
 	state.Focus = playbackPrefSubtitles
+	view.Notify()
 	tester.Frame()
 	if view.focus.item(playbackPrefSubtitles) != nil {
 		t.Fatal("expected subtitles preference row hidden when source lacks ReadSubtitles")

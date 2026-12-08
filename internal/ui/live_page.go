@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -41,11 +42,32 @@ const (
 )
 
 type liveViewState struct {
-	headerScroll    ui.ScrollState
-	roomsScroll     ui.ScrollState
-	followingScroll ui.ScrollState
+	headerScroll    *ui.ScrollState
+	roomsScroll     *ui.ScrollState
+	followingScroll *ui.ScrollState
 	featuredRef     provider.MediaRef
 	allSection      liveAllKind
+}
+
+func (s *liveViewState) headerScrollState() *ui.ScrollState {
+	if s.headerScroll == nil {
+		s.headerScroll = ui.NewScrollState()
+	}
+	return s.headerScroll
+}
+
+func (s *liveViewState) roomsScrollState() *ui.ScrollState {
+	if s.roomsScroll == nil {
+		s.roomsScroll = ui.NewScrollState()
+	}
+	return s.roomsScroll
+}
+
+func (s *liveViewState) followingScrollState() *ui.ScrollState {
+	if s.followingScroll == nil {
+		s.followingScroll = ui.NewScrollState()
+	}
+	return s.followingScroll
 }
 
 func liveAreaFocus(id string) app.FocusID {
@@ -73,10 +95,11 @@ func (v *View) selectLiveArea(area string) {
 	if v.Live == nil {
 		return
 	}
-	v.live.roomsScroll = ui.ScrollState{}
+	v.live.roomsScroll = ui.NewScrollState()
 	v.live.featuredRef = provider.MediaRef{}
 	v.setCatalogFocus(v.activeScroll, liveAreaFocus(area), true)
 	v.Live.SelectArea(area)
+	v.Notify()
 }
 
 func (v *View) backFromLive() bool {
@@ -93,10 +116,10 @@ func (v *View) backFromLive() bool {
 		return false
 	}
 	onTab := v.State.Focus == tab
-	if onTab && scroll.Y == 0 {
+	if onTab && scroll.Y() == 0 {
 		return false
 	}
-	if scroll.Y > 0 && (!onTab || !scroll.Scrolling()) {
+	if scroll.Y() > 0 && (!onTab || !scroll.Scrolling()) {
 		scroll.ScrollTo(0, 0, homeReturnScroll)
 	}
 	if !onTab {
@@ -107,15 +130,29 @@ func (v *View) backFromLive() bool {
 
 type livePage struct{}
 
-func (livePage) Render(c *ui.Context, p *PageContext) {
+func (livePage) Render(p *PageContext) {
 	if p.Location.Page != app.Live {
-		p.Outlet(c)
+		p.Outlet()
 		return
 	}
+	v := p.host
+	ui.Dynamic(func() {
+		v.liveSig.Get()
+		v.entrySig.Get()
+		v.entriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderLive()
+	})
+}
+
+func (p *PageContext) renderLive() {
 	catalog := p.host.Live
 	entry, _ := p.State.Current()
 	if catalog == nil || !entry.Capabilities.Has(provider.BrowseLive) {
-		p.renderUnavailableContent(c)
+		p.renderUnavailableContent()
 		return
 	}
 	snap := catalog.Snapshot()
@@ -124,40 +161,63 @@ func (livePage) Render(c *ui.Context, p *PageContext) {
 	p.prepareLiveArtwork(snap, featured)
 	p.liveRegions(snap)
 
-	ui.Box(c.Key("live-page")).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		if featured != nil && p.scroll().Y < liveArtHeight {
-			p.liveBackdrop(c, *featured)
+	featuredRef := ui.NewMemo(func() provider.MediaRef {
+		focus := p.host.focusSig.Get()
+		item := p.liveFeaturedItemFor(focus, snap)
+		if item == nil {
+			return provider.MediaRef{}
 		}
-		ui.Column(c.Key("live-content")).FillWidth().Padding(0, 0, screenBottomInset, 0).ZIndex(1).Children(func() {
-			p.liveHeader(c, snap)
+		return item.Ref
+	})
+	ui.Watch(featuredRef.Get, func(ref, _ provider.MediaRef) {
+		if ref.ID != "" {
+			p.host.live.featuredRef = ref
+		}
+		p.prepareLiveArtwork(snap, p.liveFeaturedItemFor(p.host.focusSig.Peek(), snap))
+	})
+
+	ui.Box().Key("live-page").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		ui.Show(func() bool {
+			return featuredRef.Get().ID != "" && p.scroll().Y() < liveArtHeight
+		}, func() {
+			ui.DynamicOn(featuredRef.Get, func(_ provider.MediaRef) {
+				if cur := p.liveFeaturedItemFor(p.host.focusSig.Peek(), snap); cur != nil {
+					p.liveBackdrop(*cur)
+				}
+			})
+		})
+		ui.Column().Key("live-content").Style(s.Width(s.Fill), s.Padding(0, 0, screenBottomInset, 0), s.ZIndex(1)).Children(func() {
+			p.liveHeader(snap)
 			switch {
 			case snap.Phase == app.CatalogIdle || (snap.Phase == app.CatalogLoading && !snap.Loaded):
-				p.liveStateBlock(c, "live", p.Assets.Text.Live.Loading, "", "", "", "", nil)
+				p.liveStateBlock("live", p.Assets.Text.Live.Loading, "", "", "", "", nil)
 				return
 			case snap.Phase == app.CatalogFailed && !snap.Loaded:
-				p.liveStateBlock(c, "live", p.Assets.Text.Live.LoadFailed, p.requestError(snap.Error), p.Assets.Text.Retry, "refresh", liveRetryFocus, func() {
+				p.liveStateBlock("live", p.Assets.Text.Live.LoadFailed, p.requestError(snap.Error), p.Assets.Text.Retry, "refresh", liveRetryFocus, func() {
 					catalog.Retry()
 				})
 				return
 			case snap.Phase == app.CatalogCanceled && !snap.Loaded:
-				p.liveStateBlock(c, "live", p.Assets.Text.CanceledTitle, "", p.Assets.Text.Retry, "refresh", liveRetryFocus, func() {
+				p.liveStateBlock("live", p.Assets.Text.CanceledTitle, "", p.Assets.Text.Retry, "refresh", liveRetryFocus, func() {
 					catalog.Retry()
 				})
 				return
 			}
-			if featured != nil {
-				p.liveHero(c, *featured)
-			}
+			ui.DynamicOn(featuredRef.Get, func(_ provider.MediaRef) {
+				if cur := p.liveFeaturedItemFor(p.host.focusSig.Peek(), snap); cur != nil {
+					p.liveHero(*cur)
+				}
+			})
 			if len(snap.Rooms) == 0 && snap.Phase == app.CatalogReady {
-				p.liveEmptyArea(c)
+				p.liveEmptyArea()
 			} else {
-				p.liveRoomShelf(c, "rooms", p.Assets.Text.Live.RecommendedTitle, p.Assets.Text.Live.RecommendedNote,
-					snap.Rooms, &p.host.live.roomsScroll, liveRoomsAllFocus, liveRoomsRegion,
+				p.liveRoomShelf("rooms", p.Assets.Text.Live.RecommendedTitle, p.Assets.Text.Live.RecommendedNote,
+					snap.Rooms, p.host.live.roomsScrollState(), liveRoomsAllFocus, liveRoomsRegion,
 					snap.CanLoadMoreRooms(), snap.RoomsError, catalog.LoadMoreRooms, func() { p.openLiveAll(liveAllRooms) })
 			}
 			if len(snap.FollowingRooms) != 0 {
-				p.liveRoomShelf(c, "following", p.Assets.Text.Live.FollowingTitle, p.Assets.Text.Live.FollowingNote,
-					snap.FollowingRooms, &p.host.live.followingScroll, liveFollowingAllFocus, liveFollowingRegion,
+				p.liveRoomShelf("following", p.Assets.Text.Live.FollowingTitle, p.Assets.Text.Live.FollowingNote,
+					snap.FollowingRooms, p.host.live.followingScrollState(), liveFollowingAllFocus, liveFollowingRegion,
 					snap.CanLoadMoreFollowing(), snap.FollowingError, catalog.LoadMoreFollowing, func() { p.openLiveAll(liveAllFollowing) })
 			}
 		})
@@ -230,11 +290,11 @@ func (p *PageContext) liveRegions(snap app.LiveSnapshot) {
 
 	roomsDest := focusDestination{}
 	if len(snap.Rooms) != 0 {
-		roomsDest = focusDestination{Focus: visibleRoomCard("rooms", snap.Rooms, p.host.live.roomsScroll.X), Region: liveRoomsRegion}
+		roomsDest = focusDestination{Focus: visibleRoomCard("rooms", snap.Rooms, p.host.live.roomsScrollState().X()), Region: liveRoomsRegion}
 	}
 	followingDest := focusDestination{}
 	if len(snap.FollowingRooms) != 0 {
-		followingDest = focusDestination{Focus: visibleRoomCard("following", snap.FollowingRooms, p.host.live.followingScroll.X), Region: liveFollowingRegion}
+		followingDest = focusDestination{Focus: visibleRoomCard("following", snap.FollowingRooms, p.host.live.followingScrollState().X()), Region: liveFollowingRegion}
 	}
 	belowHeader := roomsDest
 	if belowHeader.Region == "" {
@@ -285,7 +345,10 @@ func (p *PageContext) liveRegions(snap app.LiveSnapshot) {
 }
 
 func (p *PageContext) liveFeaturedItem(snap app.LiveSnapshot) *provider.MediaItem {
-	focus := p.State.Focus
+	return p.liveFeaturedItemFor(p.State.Focus, snap)
+}
+
+func (p *PageContext) liveFeaturedItemFor(focus app.FocusID, snap app.LiveSnapshot) *provider.MediaItem {
 	find := func(ref provider.MediaRef) *provider.MediaItem {
 		if ref.ID == "" {
 			return nil
@@ -380,7 +443,7 @@ func (p *PageContext) prepareLiveArtwork(snap app.LiveSnapshot, featured *provid
 	viewport := p.Width - 103
 	stride := homeShelfCardSize.width + homeShelfGap
 	if len(snap.Rooms) != 0 {
-		first, end := visibleItemRange(p.host.live.roomsScroll.X, viewport, stride, len(snap.Rooms), 2)
+		first, end := visibleItemRange(p.host.live.roomsScrollState().X(), viewport, stride, len(snap.Rooms), 2)
 		for i := first; i < end; i++ {
 			if u := snap.Rooms[i].CoverURL; u != "" {
 				urls = append(urls, u)
@@ -388,7 +451,7 @@ func (p *PageContext) prepareLiveArtwork(snap app.LiveSnapshot, featured *provid
 		}
 	}
 	if len(snap.FollowingRooms) != 0 {
-		first, end := visibleItemRange(p.host.live.followingScroll.X, viewport, stride, len(snap.FollowingRooms), 2)
+		first, end := visibleItemRange(p.host.live.followingScrollState().X(), viewport, stride, len(snap.FollowingRooms), 2)
 		for i := first; i < end; i++ {
 			if u := snap.FollowingRooms[i].CoverURL; u != "" {
 				urls = append(urls, u)
@@ -398,46 +461,53 @@ func (p *PageContext) prepareLiveArtwork(snap app.LiveSnapshot, featured *provid
 	p.host.Catalog.PrepareArtwork(urls)
 }
 
-func (p *PageContext) liveBackdrop(c *ui.Context, hero provider.MediaItem) {
+func (p *PageContext) liveBackdrop(hero provider.MediaItem) {
 	canvas := p.Theme.Colors.Surface.Canvas
-	var art ui.ImageSource
 	backdropLoc := hero.BackdropURL
 	if backdropLoc == "" {
 		backdropLoc = hero.CoverURL
 	}
-	if backdropLoc != "" {
-		art = p.catalogBitmap(catalogImageKey{location: backdropLoc, backdrop: true})
-	}
-	if art == nil && hero.CoverURL != "" {
-		art = p.catalogCover(hero.CoverURL)
-	}
-	ui.Box(c.Key("live-backdrop")).Absolute().Top(0).Left(0).Right(0).Height(liveArtHeight).Clip().Children(func() {
-		if art != nil {
-			ui.Image(c.Key("live-backdrop-img"), art).Fill().Fit(ui.Cover).ObjectPosition(0.6, 0.35).Opacity(0.86)
+	artMemo := ui.NewMemo(func() ui.ImageSource {
+		p.host.catalogSig.Get()
+		if backdropLoc != "" {
+			if img := p.catalogBitmap(catalogImageKey{location: backdropLoc, backdrop: true}); img != nil {
+				return img
+			}
 		}
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		if hero.CoverURL != "" {
+			if img := p.catalogCover(hero.CoverURL); img != nil {
+				return img
+			}
+		}
+		return nil
+	})
+	ui.Box().Key("live-backdrop").Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(liveArtHeight), s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool { return artMemo.Get() != nil }, func() {
+			ui.Image(artMemo).Fit(ui.Cover).ObjectPosition(0.6, 0.35).Key("live-backdrop-img").Style(s.Width(s.Fill), s.Height(s.Fill), s.Opacity(0.86))
+		})
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 90,
 			Stops: []ui.GradientStop{
 				{Color: paint(canvas), At: 0},
 				{Color: withAlpha(canvas, 0xdd), At: 0.32},
-				{Color: ui.Transparent, At: 0.78},
+				{Color: s.Transparent, At: 0.78},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 0,
 			Stops: []ui.GradientStop{
 				{Color: paint(canvas), At: 0},
 				{Color: withAlpha(canvas, 0xee), At: 0.14},
-				{Color: ui.Transparent, At: 0.75},
+				{Color: s.Transparent, At: 0.75},
 			},
-		})
-		ui.Box(c).Absolute().Top(0).Left(0).Fill().LinearGradient(ui.LinearGradient{
+		}))
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
 			Angle: 180,
 			Stops: []ui.GradientStop{
 				{Color: withAlpha(canvas, 0x80), At: 0},
-				{Color: ui.Transparent, At: 0.24},
+				{Color: s.Transparent, At: 0.24},
 			},
-		})
+		}))
 	})
 }
 
@@ -455,44 +525,54 @@ func liveAreaWidth(label string) float32 {
 	}
 }
 
-func (p *PageContext) liveHeader(c *ui.Context, snap app.LiveSnapshot) {
-	colors := p.Theme.Colors
+func (p *PageContext) liveHeader(snap app.LiveSnapshot) {
+	colors, d := p.Theme.Colors, p.uiColors()
 	areas := snap.Areas
 	if len(areas) == 0 {
 		areas = []provider.LiveArea{{ID: "", Label: p.Assets.Text.Search.KindAll}}
 	}
-	ui.Box(c.Key("live-header")).FillWidth().Height(liveHeaderHeight).Children(func() {
-		ui.ScrollHorizontal(c.Key("live-area-tabs")).Absolute().Top(45).Left(78).Right(48).Height(61).
-			TrackScroll(&p.host.live.headerScroll).Children(func() {
-			ui.Row(c).Height(61).Gap(18).Padding(0, 24, 0, 0).AlignItems(ui.Center).Children(func() {
+	ui.Box().Key("live-header").Style(s.Width(s.Fill), s.Height(liveHeaderHeight)).Children(func() {
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Position(s.Absolute), s.Top(45), s.Left(78), s.Right(48), s.Height(61)).Key("live-area-tabs").
+			TrackScroll(p.host.live.headerScrollState()).Children(func() {
+			ui.Row().Style(s.Height(61), s.Gap(18), s.Padding(0, 24, 0, 0), s.Align(s.Center)).Children(func() {
 				for _, area := range areas {
+					area := area
 					id := liveAreaFocus(area.ID)
 					selected := area.ID == snap.Area
-					focused := p.paintFocus() == id
-					background, ink := ui.Transparent, paint(colors.Text.Muted)
-					borderW, borderColor := float32(0), ui.Transparent
+					baseBg, baseInk := s.Transparent, paint(colors.Text.Muted)
 					if selected {
-						background, ink = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
-					}
-					if focused {
-						background, ink = p.uiColors().tabSubtleFocusFill, paint(colors.Text.Primary)
-						if !p.Theme.Dark {
-							borderW, borderColor = 1, p.uiColors().focusBorder
-						}
+						baseBg, baseInk = withAlpha(colors.Text.Primary, 0x12), paint(colors.Text.Primary)
 					}
 					w := liveAreaWidth(area.Label)
 					val := area.ID
-					btn := ui.Button(c.Key(string(id)), "").Label(area.Label).Size(w, 61).Shrink(0).Padding(0, 0).
-						Radius(30).Border(borderW, borderColor).Background(background).TextColor(ink).Center().Role(ui.RoleTab).AccessSelected(selected).
+					btn := ui.Button("").Key(string(id)).Label(area.Label).Style(
+						s.Width(w), s.Height(61), s.NoShrink(true), s.Padding(0, 0), s.Radius(30),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Dynamic(func() s.Attr {
+							if p.isFocused(id) {
+								bw, bc := float32(0), s.Transparent
+								if !p.Theme.Dark {
+									bw, bc = 1, d.focusBorder
+								}
+								return s.Of(s.Background(d.tabSubtleFocusFill), s.TextColor(paint(colors.Text.Primary)), s.BorderWidth(bw), s.BorderColor(bc))
+							}
+							return s.Of(s.Background(baseBg), s.TextColor(baseInk), s.BorderWidth(0), s.BorderColor(s.Transparent))
+						}),
+						ui.Animate(&focusColorTransition),
+					).Role(ui.RoleTab).AccessSelected(selected).
 						OnClick(func() { p.dispatch(func() { p.host.selectLiveArea(val) }) })
-					p.animateFocus(btn, background, ink)
 					p.bind(btn, id, liveHeaderRegion)
 					btn.Children(func() {
-						ui.Text(c, area.Label).FontSize(24).LetterSpacing(1).SingleLine()
-						if selected || focused {
-							ui.Box(c).Absolute().Bottom(2).Left((w-15)/2).Size(15, 3).
-								Radius(2).Background(paint(colors.Accent.Primary))
-						}
+						ui.Text(area.Label).Style(s.FontSize(24), s.LetterSpacing(1), s.SingleLine(true))
+						ui.Box().Style(
+							s.Position(s.Absolute), s.Bottom(2), s.Left((w-15)/2), s.Radius(2), s.Width(15), s.Height(3),
+							s.Background(func() s.Color {
+								if selected || p.isFocused(id) {
+									return paint(colors.Accent.Primary)
+								}
+								return s.Transparent
+							}),
+						)
 					})
 				}
 			})
@@ -500,31 +580,28 @@ func (p *PageContext) liveHeader(c *ui.Context, snap app.LiveSnapshot) {
 	})
 }
 
-func (p *PageContext) liveHero(c *ui.Context, hero provider.MediaItem) {
+func (p *PageContext) liveHero(hero provider.MediaItem) {
 	colors, text, d := p.Theme.Colors, p.Assets.Text, p.uiColors()
-	ui.Box(c.Key("live-hero")).FillWidth().Height(liveHeroHeight).Children(func() {
-		ui.Column(c).Absolute().Top(46).Left(103).Width(920).Children(func() {
-			ui.Row(c).Height(22).Gap(15).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(24, 1).Background(paint(colors.Accent.Soft))
-				ui.Text(c, text.Live.Eyebrow).FontSize(16).FontWeight(500).LetterSpacing(4).TextColor(paint(colors.Text.Secondary))
+	ui.Box().Key("live-hero").Style(s.Width(s.Fill), s.Height(liveHeroHeight)).Children(func() {
+		ui.Column().Style(s.Position(s.Absolute), s.Top(46), s.Left(103), s.Width(920)).Children(func() {
+			ui.Row().Style(s.Height(22), s.Gap(15), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(s.Width(24), s.Height(1), s.Background(paint(colors.Accent.Soft)))
+				ui.Text(text.Live.Eyebrow).Style(s.FontSize(16), s.FontWeight(500), s.LetterSpacing(4), s.TextColor(paint(colors.Text.Secondary)))
 			})
-			ui.Text(c, hero.Title).Margin(14, 0, 14, 0).FontSize(72).FontWeight(650).LetterSpacing(2).
-				LineHeight(1.18).SingleLine()
-			ui.Row(c).Height(32).Gap(16).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).Padding(5, 10).Gap(6).AlignItems(ui.Center).Radius(5).
-					Background(paint(colors.Accent.Primary)).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(paint(colors.Accent.Foreground))
-					ui.Text(c, text.Live.LiveNow).FontSize(13).FontWeight(650).LetterSpacing(0.8).
-						TextColor(paint(colors.Accent.Foreground))
+			ui.Text(hero.Title).Style(s.Margin(14, 0, 14, 0), s.FontSize(72), s.FontWeight(650), s.LetterSpacing(2), s.LineHeight(1.18), s.SingleLine(true))
+			ui.Row().Style(s.Height(32), s.Gap(16), s.Align(s.Center)).Children(func() {
+				ui.Row().Style(s.Padding(5, 10), s.Gap(6), s.Align(s.Center), s.Radius(5), s.Background(paint(colors.Accent.Primary))).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(paint(colors.Accent.Foreground)))
+					ui.Text(text.Live.LiveNow).Style(s.FontSize(13), s.FontWeight(650), s.LetterSpacing(0.8), s.TextColor(paint(colors.Accent.Foreground)))
 				})
 				if hero.Category != "" {
-					ui.Text(c, hero.Category).FontSize(19).TextColor(d.secondaryText)
+					ui.Text(hero.Category).Style(s.FontSize(19), s.TextColor(d.secondaryText))
 				}
 				if hero.Views != nil && *hero.Views > 0 {
 					if hero.Category != "" {
-						ui.Box(c).Size(3, 3).Radius(1.5).Background(d.secondaryText)
+						ui.Box().Style(s.Width(3), s.Height(3), s.Radius(1.5), s.Background(d.secondaryText))
 					}
-					ui.Text(c, catalogViews(*hero.Views, text.Home)+" "+text.Live.Viewers).FontSize(19).TextColor(d.secondaryText)
+					ui.Text(catalogViews(*hero.Views, text.Home)+" "+text.Live.Viewers).Style(s.FontSize(19), s.TextColor(d.secondaryText))
 				}
 			})
 			subtitle := hero.Subtitle
@@ -532,22 +609,21 @@ func (p *PageContext) liveHero(c *ui.Context, hero provider.MediaItem) {
 				subtitle = hero.Creator.Name
 			}
 			if subtitle != "" {
-				ui.Text(c, subtitle).Margin(16, 0, 24, 0).MaxWidth(690).
-					FontSize(21).LineHeight(1.7).MaxLines(2).TextColor(paint(colors.Text.Secondary))
+				ui.Text(subtitle).Style(s.Margin(16, 0, 24, 0), s.MaxWidth(690), s.FontSize(21), s.LineHeight(1.7), s.MaxLines(2), s.TextColor(paint(colors.Text.Secondary)))
 			} else {
-				ui.Box(c).Height(24)
+				ui.Box().Style(s.Height(24))
 			}
-			ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 				primaryStyle := p.playButtonAppearance()
 				primaryStyle.padding = 27
 				secondaryStyle := buttonAppearance{
 					height: 62, padding: 27, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 22, iconGap: 13,
 					background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
 				}
-				p.styledButton(c, text.Live.EnterRoom, "play", liveHeroPlayFocus, liveHeroRegion, func() {
+				p.styledButton(text.Live.EnterRoom, "play", liveHeroPlayFocus, liveHeroRegion, func() {
 					p.openLivePlayback(hero, false)
 				}, primaryStyle)
-				p.styledButton(c, text.Home.Details, "info", liveHeroInfoFocus, liveHeroRegion, func() {
+				p.styledButton(text.Home.Details, "info", liveHeroInfoFocus, liveHeroRegion, func() {
 					p.openLivePlayback(hero, true)
 				}, secondaryStyle)
 			})
@@ -555,136 +631,160 @@ func (p *PageContext) liveHero(c *ui.Context, hero provider.MediaItem) {
 	})
 }
 
-func (p *PageContext) liveRoomShelf(c *ui.Context, key, title, note string, items []provider.MediaItem, scroll *ui.ScrollState, seeAllFocus app.FocusID, region string, canLoadMore bool, loadErr provider.ErrorCode, loadMore, onSeeAll func()) {
+func (p *PageContext) liveRoomShelf(key, title, note string, items []provider.MediaItem, scroll *ui.ScrollState, seeAllFocus app.FocusID, region string, canLoadMore bool, loadErr provider.ErrorCode, loadMore, onSeeAll func()) {
 	colors, text := p.Theme.Colors, p.Assets.Text
-	ui.Column(c.Key("live-shelf/"+key)).FillWidth().Padding(25, 0, 34, 103).Children(func() {
-		ui.Row(c).FillWidth().Padding(0, 79, 0, 0).Height(liveShelfHeaderH).Gap(18).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(27).FontWeight(550).LetterSpacing(1.5)
+	ui.Column().Key("live-shelf/"+key).Style(s.Width(s.Fill), s.Padding(25, 0, 34, 103)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 79, 0, 0), s.Height(liveShelfHeaderH), s.Gap(18), s.Align(s.Center)).Children(func() {
+			ui.Text(title).Style(s.FontSize(27), s.FontWeight(550), s.LetterSpacing(1.5))
 			if note != "" {
-				ui.Text(c, note).FontSize(15).LetterSpacing(0.5).Translate(0, 5).TextColor(paint(colors.Text.Secondary))
+				ui.Text(note).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(paint(colors.Text.Secondary)), s.Y(5))
 			}
-			ui.Spacer(c).Grow(1)
-			p.styledButton(c, text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
+			ui.Spacer().Style(s.Grow(1))
+			p.styledButton(text.Home.SeeAll, "", seeAllFocus, region, onSeeAll, buttonAppearance{
 				height: 40, radius: 8, fontSize: 17,
-				background: ui.Transparent, foreground: paint(colors.Text.Muted),
-			}).Width(92).Center()
+				background: s.Transparent, foreground: paint(colors.Text.Muted),
+			}).Style(s.Width(92), s.Align(s.Center), s.Justify(s.Center))
 		})
-		ui.Box(c).Height(liveShelfHeaderGap)
+		ui.Box().Style(s.Height(liveShelfHeaderGap))
 		cardWidth := homeShelfCardSize.width
 		viewport := p.Width - 103
 		stride := cardWidth + homeShelfGap
-		first, end := visibleItemRange(scroll.X-4, viewport, stride, len(items), 2)
-		focused := -1
-		for i, item := range items {
-			if p.State.Focus == liveRoomCardFocus(key, item.Ref) {
-				focused = i
-				break
-			}
-		}
-		if p.active && canLoadMore && loadMore != nil {
-			nearEnd := (focused >= 0 && focused >= len(items)-3) ||
-				(scroll.X+viewport >= float32(len(items))*stride-2*stride)
-			if nearEnd {
-				loadMore()
-			}
-		}
 		totalWidth := float32(4) + float32(len(items))*stride - homeShelfGap + 83
-		ui.ScrollHorizontal(c.Key("live-strip/"+key)).FillWidth().Height(homeCardHeight+liveShelfCardPad).
+
+		type liveWindowKey struct {
+			first   int
+			end     int
+			focused int
+		}
+		windowKey := func() liveWindowKey {
+			first, end := visibleItemRange(scroll.X()-4, viewport, stride, len(items), 2)
+			focused := -1
+			focus := p.host.focusSig.Get()
+			for i, item := range items {
+				if focus == liveRoomCardFocus(key, item.Ref) {
+					focused = i
+					break
+				}
+			}
+			return liveWindowKey{first: first, end: end, focused: focused}
+		}
+		ui.Watch(windowKey, func(k liveWindowKey, _ liveWindowKey) {
+			if p.host.Live != nil {
+				snap := p.host.Live.Snapshot()
+				p.prepareLiveArtwork(snap, p.liveFeaturedItemFor(p.host.focusSig.Peek(), snap))
+			}
+			if p.active && canLoadMore && loadMore != nil {
+				nearEnd := (k.focused >= 0 && k.focused >= len(items)-3) ||
+					(scroll.X()+viewport >= float32(len(items))*stride-2*stride)
+				if nearEnd {
+					loadMore()
+				}
+			}
+		})
+
+		ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(homeCardHeight+liveShelfCardPad)).Key("live-strip/" + key).
 			TrackScroll(scroll).Children(func() {
-			ui.Box(c).Width(max(totalWidth, viewport)).Height(homeCardHeight + liveShelfCardPad).Children(func() {
-				draw := func(i int) {
-					item := items[i]
-					id := liveRoomCardFocus(key, item.Ref)
-					ui.Box(c.Key("live-slot/"+string(id))).Absolute().
-						Top(liveShelfCardPad).Left(4+float32(i)*stride).
-						Size(cardWidth, homeCardHeight).Children(func() {
-						p.liveRoomCard(c, id, region, item, homeShelfCardSize)
-					})
-				}
-				for i := first; i < end; i++ {
-					draw(i)
-				}
-				if focused >= 0 {
-					for i := max(0, focused-1); i < min(len(items), focused+2); i++ {
-						if i < first || i >= end {
-							draw(i)
+			ui.Box().Style(s.Width(max(totalWidth, viewport)), s.Height(homeCardHeight+liveShelfCardPad)).Children(func() {
+				ui.DynamicOn(windowKey, func(k liveWindowKey) {
+					draw := func(i int) {
+						item := items[i]
+						id := liveRoomCardFocus(key, item.Ref)
+						ui.Box().Key("live-slot/"+string(id)).
+							Style(s.Position(s.Absolute), s.Top(liveShelfCardPad), s.Left(4+float32(i)*stride), s.Width(cardWidth), s.Height(homeCardHeight)).Children(func() {
+							p.liveRoomCard(id, region, item, homeShelfCardSize)
+						})
+					}
+					for i := k.first; i < k.end; i++ {
+						draw(i)
+					}
+					if k.focused >= 0 {
+						for i := max(0, k.focused-1); i < min(len(items), k.focused+2); i++ {
+							if i < k.first || i >= k.end {
+								draw(i)
+							}
 						}
 					}
-				}
+				})
 			})
 		})
 		if loadErr != "" {
-			ui.Text(c, text.Live.MoreFailed).Margin(8, 0, 0, 4).FontSize(18).TextColor(paint(colors.Status.Error.Foreground))
+			ui.Text(text.Live.MoreFailed).Style(s.Margin(8, 0, 0, 4), s.FontSize(18), s.TextColor(paint(colors.Status.Error.Foreground)))
 		}
 	})
 }
 
-func (p *PageContext) liveRoomCard(c *ui.Context, id app.FocusID, region string, item provider.MediaItem, size catalogCardSize) {
+func (p *PageContext) liveRoomCard(id app.FocusID, region string, item provider.MediaItem, size catalogCardSize) {
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text
-	card := ui.Button(c.Key(string(id)), "").Size(size.width, size.height).Shrink(0).Padding(0, 0).
-		Border(0, ui.Transparent).Background(ui.Transparent).Label(item.Title).
+	card := ui.Button("").Key(string(id)).Style(s.Width(size.width), s.Height(size.height), s.NoShrink(true), s.Padding(0, 0), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent)).Label(item.Title).
 		OnClick(func() { p.dispatch(func() { p.openLivePlayback(item, false) }) })
 	p.bind(card, id, region)
 	card.Children(func() {
-		ui.Column(c).Fill().Children(func() {
-			scale, stroke := float32(1), ui.Transparent
-			if p.paintFocus() == id {
-				scale, stroke = 1.035, paint(colors.Focus.Ring)
-			}
-			cover := ui.Box(c.Key("live-cover")).FillWidth().Height(size.cover).Radius(13).Clip().
-				Background(d.coverFill)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			cover := ui.Box().Key("live-cover").Style(s.Width(s.Fill), s.Height(size.cover), s.Radius(13), s.Overflow(s.Clip), s.Background(d.coverFill))
 			cover.Children(func() {
-				if image := p.catalogCover(item.CoverURL); image != nil {
-					photo := ui.Image(c.Key("live-photo"), image).Fill().Fit(ui.Cover)
-					zoom := photo.AnimateTo("focus-zoom", scale, ui.Animation{Duration: focusDuration})
-					photo.Scale(zoom, zoom)
-					ui.Box(c).Absolute().Left(0).Top(0).Fill().LinearGradient(ui.LinearGradient{
-						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: ui.Transparent, At: 0.55}},
-					})
-				}
-				ui.Row(c).Absolute().Left(12).Top(12).ZIndex(1).Padding(4, 8).Gap(6).AlignItems(ui.Center).
-					Radius(4).Background(paint(colors.Accent.Primary)).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(paint(colors.Accent.Foreground))
-					ui.Text(c, text.Following.LiveBadge).FontSize(11).FontWeight(650).LetterSpacing(1).
-						TextColor(paint(colors.Accent.Foreground))
+				coverImg := p.coverImage(item.CoverURL)
+				ui.Show(func() bool { return coverImg() != nil }, func() {
+					zoom := ui.AnimateTo(func() float32 {
+						if p.isFocused(id) {
+							return 1.035
+						}
+						return 1
+					}, ui.Animation{Duration: focusDuration})
+					ui.Image(coverImg).Fit(ui.Cover).Key("live-photo").Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Scale(zoom.Get),
+					)
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: s.Transparent, At: 0.55}},
+					}))
+				})
+				ui.Row().Style(s.Position(s.Absolute), s.Left(12), s.Top(12), s.ZIndex(1), s.Padding(4, 8), s.Gap(6), s.Align(s.Center), s.Radius(4), s.Background(paint(colors.Accent.Primary))).Children(func() {
+					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(paint(colors.Accent.Foreground)))
+					ui.Text(text.Following.LiveBadge).Style(s.FontSize(11), s.FontWeight(650), s.LetterSpacing(1), s.TextColor(paint(colors.Accent.Foreground)))
 				})
 				if item.Views != nil && *item.Views > 0 {
-					ui.Text(c, catalogViews(*item.Views, text.Home)).Absolute().Right(13).Bottom(12).
-						ZIndex(1).FontSize(14).LetterSpacing(0.7).TextColor(paint(colors.Playback.Foreground))
+					ui.Text(catalogViews(*item.Views, text.Home)).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.7), s.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ring := ui.Box(c.Key("live-focus")).Absolute().Left(0).Top(0).Fill().ZIndex(1).Radius(13)
-				ring.Border(4, ring.AnimateColor("focus-ring", stroke, ui.Animation{Duration: focusDuration, NonMotion: true}))
+				ringColor := ui.AnimateColorTo(func() s.Color {
+					if p.isFocused(id) {
+						return paint(colors.Focus.Ring)
+					}
+					return s.Transparent
+				}, ui.Animation{Duration: focusDuration, NonMotion: true})
+				ui.Box().Key("live-focus").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Radius(13),
+					s.BorderWidth(4), s.BorderColor(ringColor.Get),
+				)
 			})
-			ui.Text(c, item.Title).FillWidth().Margin(16, 0, 9, 0).FontSize(size.title).FontWeight(500).
-				LetterSpacing(0.3).SingleLine()
-			p.followingLiveMetadata(c, item)
+			ui.Text(item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(size.title), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))
+			p.followingLiveMetadata(item)
 		})
 	})
 }
 
-func (p *PageContext) liveEmptyArea(c *ui.Context) {
+func (p *PageContext) liveEmptyArea() {
 	colors, text := p.Theme.Colors, p.Assets.Text.Live
-	ui.Column(c).FillWidth().Padding(80, 83, 40, 103).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, p.Assets.Icon("live")).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-		ui.Text(c, text.EmptyArea).Margin(28, 0, 14, 0).FontSize(34).FontWeight(450).LineHeight(1.39)
-		ui.Text(c, text.EmptyAreaNote).FontSize(21).LineHeight(1.5).TextColor(paint(colors.Text.Muted))
+	ui.Column().Style(s.Width(s.Fill), s.Padding(80, 83, 40, 103), s.Align(s.Center)).Children(func() {
+		ui.Icon(p.Assets.Icon("live")).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
+		ui.Text(text.EmptyArea).Style(s.Margin(28, 0, 14, 0), s.FontSize(34), s.FontWeight(450), s.LineHeight(1.39))
+		ui.Text(text.EmptyAreaNote).Style(s.FontSize(21), s.LineHeight(1.5), s.TextColor(paint(colors.Text.Muted)))
 	})
 }
 
-func (p *PageContext) liveStateBlock(c *ui.Context, icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
+func (p *PageContext) liveStateBlock(icon, title, note, action, actionIcon string, focus app.FocusID, run func()) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	style := buttonAppearance{
 		height: 62, padding: 27, radius: 12, fontSize: 22, fontWeight: 550, iconSize: 24, iconGap: 13,
 		background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
 	}
-	ui.Column(c).FillWidth().Padding(80, 83, 40, 103).AlignItems(ui.Center).Children(func() {
-		ui.Icon(c, p.Assets.Icon(icon)).Size(65, 65).TextColor(paint(colors.Accent.Soft))
-		ui.Text(c, title).Margin(28, 0, 16, 0).FontSize(36).FontWeight(450).LineHeight(1.39)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(80, 83, 40, 103), s.Align(s.Center)).Children(func() {
+		ui.Icon(p.Assets.Icon(icon)).Style(s.Width(65), s.Height(65), s.TextColor(paint(colors.Accent.Soft)))
+		ui.Text(title).Style(s.Margin(28, 0, 16, 0), s.FontSize(36), s.FontWeight(450), s.LineHeight(1.39))
 		if note != "" {
-			ui.Text(c, note).Margin(0, 0, 32, 0).FontSize(21).LineHeight(1.5).TextColor(paint(colors.Text.Muted))
+			ui.Text(note).Style(s.Margin(0, 0, 32, 0), s.FontSize(21), s.LineHeight(1.5), s.TextColor(paint(colors.Text.Muted)))
 		}
 		if action != "" && run != nil {
-			p.styledButton(c, action, actionIcon, focus, liveStatusRegion, run, style).AlignSelf(ui.Center)
+			p.styledButton(action, actionIcon, focus, liveStatusRegion, run, style).Style(s.AlignSelf(s.Center))
 		}
 	})
 }
@@ -708,7 +808,19 @@ func (p *PageContext) openLiveAll(kind liveAllKind) {
 
 type liveAllPage struct{}
 
-func (liveAllPage) Render(c *ui.Context, p *PageContext) {
+func (liveAllPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.liveSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderLiveAll()
+	})
+}
+
+func (p *PageContext) renderLiveAll() {
 	catalog := p.host.Live
 	text := p.Assets.Text
 	kind := p.host.live.allSection
@@ -736,7 +848,7 @@ func (liveAllPage) Render(c *ui.Context, p *PageContext) {
 			loadMore = catalog.LoadMoreRooms
 		}
 	}
-	p.renderShelfCollection(c, shelfCollectionSpec{
+	p.renderShelfCollection(shelfCollectionSpec{
 		key:         "live-all/" + string(kind),
 		title:       title,
 		countFormat: text.Activity.FolderCount,
@@ -751,14 +863,14 @@ func (liveAllPage) Render(c *ui.Context, p *PageContext) {
 		artworkURLs: func(index int) []string {
 			return []string{items[index].CoverURL}
 		},
-		renderCard: func(c *ui.Context, index int, id app.FocusID, region string, cardWidth float32) {
+		renderCard: func(index int, id app.FocusID, region string, cardWidth float32) {
 			size := catalogCardSize{
 				width:  cardWidth,
 				height: shelfVideoGrid.cardH,
 				cover:  shelfVideoGrid.coverH,
 				title:  21,
 			}
-			p.liveRoomCard(c, id, region, items[index], size)
+			p.liveRoomCard(id, region, items[index], size)
 		},
 		emptyIcon:   "live",
 		emptyNote:   text.Live.EmptyArea,

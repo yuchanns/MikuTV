@@ -152,16 +152,22 @@ func TestNotificationsReadStatusContentJumpReturnAndCapabilityHiding(t *testing.
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, notify)
 	defer catalog.Close()
-	activity := app.NewAccountActivity(nil, post, func() {})
+	activity := app.NewAccountActivity(nil, post, notify)
 	defer activity.Close()
 	store := uiTestKeychain{data: []byte(`{"selected":"owner","accounts":[{"account":{"id":"owner","name":"Viewer"},"data":"e30="}]}`)}
-	auth := app.NewAuth(store, post, func() {}, func() {}, func() {})
+	auth := app.NewAuth(store, post, notify, notify, notify)
 	defer auth.Close()
 
 	state.Navigate(app.Route{Page: app.Account})
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Auth: auth, Activity: activity, Catalog: catalog,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -180,6 +186,7 @@ func TestNotificationsReadStatusContentJumpReturnAndCapabilityHiding(t *testing.
 
 	// 2. Open Messages page -> ReadAll button is visible and focusable via Right from tab.
 	state.Focus = app.AccountInbox
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return activity.Snapshot(allQ).Phase == app.CatalogReady })
@@ -262,6 +269,7 @@ func TestNotificationsReadStatusContentJumpReturnAndCapabilityHiding(t *testing.
 
 	// 5. Click "全部已读" -> clears remaining unread like row and zeroes Account unread badge.
 	state.Focus = noticeReadAll
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	reqAll := <-source.markCalls

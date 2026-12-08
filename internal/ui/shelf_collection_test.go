@@ -297,22 +297,27 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	creds := newMemoryCreds()
 	_ = creds.Save(entry.SourceID, entry.ID, []byte(`{"selected":"u1","accounts":[{"account":{"id":"u1","name":"User"},"data":{"csrf":"x"}}]}`))
-	var view *View
-	auth := app.NewAuth(creds, post, func() {}, func() {
+	auth := app.NewAuth(creds, post, notify, func() {
 		if view != nil {
 			view.SyncEntry()
 		}
-	}, func() {})
+	}, notify)
 	t.Cleanup(auth.Close)
-	following := app.NewFollowingFeed(post, func() {})
+	following := app.NewFollowingFeed(post, notify)
 	t.Cleanup(following.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
-	live := app.NewLiveCatalog(post, func() {})
+	live := app.NewLiveCatalog(post, notify)
 	t.Cleanup(live.Close)
 
 	view = newTestView(t, Options{
@@ -326,7 +331,11 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 		SetRate:  func(float64) {},
 		Stop:     func() {},
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	t.Cleanup(view.Playback.Close)
 	view.SyncEntry()
 	tester := ui.NewTester(view.Render, 1920, 1080)
@@ -352,6 +361,7 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 		return catalog.Snapshot().Phase == app.CatalogReady && auth.Accounts().CurrentID == "u1"
 	})
 	state.Focus = app.FocusID("home/shelf/picks")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -409,6 +419,7 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 	view.SyncAccountActivity()
 	waitUntil(func() bool { return following.Snapshot().Loaded })
 	state.Focus = followingLiveAll
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -441,6 +452,7 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 	view.SyncAccountActivity()
 	waitUntil(func() bool { return series.Hub().Loaded })
 	state.Focus = seriesPicksAllFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -468,6 +480,7 @@ func TestShelfCollectionsFullScreenGridNavigationAndReturnRestore(t *testing.T) 
 	view.SyncAccountActivity()
 	waitUntil(func() bool { return live.Snapshot().Loaded })
 	state.Focus = liveRoomsAllFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -539,27 +552,32 @@ func TestLoadingStatesOmitCancelRequestButton(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	creds := newMemoryCreds()
 	_ = creds.Save(entry.SourceID, entry.ID, []byte(`{"selected":"u1","accounts":[{"account":{"id":"u1","name":"User"},"data":{"csrf":"x"}}]}`))
-	var view *View
-	auth := app.NewAuth(creds, post, func() {}, func() {
+	auth := app.NewAuth(creds, post, notify, func() {
 		if view != nil {
 			view.SyncEntry()
 		}
-	}, func() {})
+	}, notify)
 	t.Cleanup(auth.Close)
-	search := app.NewCatalogSearch(nil, post, func() {})
+	search := app.NewCatalogSearch(nil, post, notify)
 	t.Cleanup(search.Close)
-	following := app.NewFollowingFeed(post, func() {})
+	following := app.NewFollowingFeed(post, notify)
 	t.Cleanup(following.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
-	live := app.NewLiveCatalog(post, func() {})
+	live := app.NewLiveCatalog(post, notify)
 	t.Cleanup(live.Close)
 	prefs := &memoryPreferences{}
-	activity := app.NewAccountActivity(prefs, post, func() {})
+	activity := app.NewAccountActivity(prefs, post, notify)
 	t.Cleanup(activity.Close)
 
 	view = newTestView(t, Options{
@@ -582,7 +600,7 @@ func TestLoadingStatesOmitCancelRequestButton(t *testing.T) {
 	assertNoCancelButton := func(name string) {
 		t.Helper()
 		tester.Frame()
-		for _, ctrl := range view.focus.controls {
+		for _, ctrl := range view.focus.controls() {
 			if strings.HasSuffix(string(ctrl.target.ID), "/cancel") {
 				t.Fatalf("%s: unexpected cancel focus control %s", name, ctrl.target.ID)
 			}

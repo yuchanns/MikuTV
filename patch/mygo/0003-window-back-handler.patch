@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:10:26 +0800
+Subject: [PATCH 3/7] window-back-handler
+
+---
+ ui/engine.go   | 3 +++
+ ui/input.go    | 4 ++++
+ ui/services.go | 7 +++++++
+ 3 files changed, 14 insertions(+)
+
+diff --git a/ui/engine.go b/ui/engine.go
+index 8cdda931..9cf5ed19 100644
+--- a/ui/engine.go
++++ b/ui/engine.go
+@@ -409,6 +409,9 @@ type engine struct {
+ 	// escape does what an Escape nothing took does to the window
+ 	// (surface.Conn.Escape): a flyout closes.
+ 	escape func()
++	// windowBack handles unmodified Escape and Back after focused controls,
++	// overlays, and shortcuts; returning false leaves the event to the system.
++	windowBack func() bool
+ 	// web is the window's web views and views of the platform, a
+ 	// *webViews (webview.go); drop its drop targets, a *drops (drop.go);
+ 	// touches its fingers, a *touches (touches.go); glass its system's
+diff --git a/ui/input.go b/ui/input.go
+index 47c21d1e..16beebff 100644
+--- a/ui/input.go
++++ b/ui/input.go
+@@ -1276,6 +1276,10 @@ func (e *engine) key(k KeyEvent) bool {
+ 		if e.activateKey(k) {
+ 			return true
+ 		}
++	case (k.Key == KeyEscape || k.Key == KeyBack) && k.Mods == 0 && e.windowBack != nil:
++		handled := false
++		e.handle(func() { handled = e.windowBack() })
++		return handled
+ 	case k.Key == KeyEscape && (e.focused != 0 || k.Mods == 0 && e.escape != nil):
+ 		e.setFocus(0, false)
+ 		// An Escape nothing took is the window's too: a flyout closes on
+diff --git a/ui/services.go b/ui/services.go
+index be6dbeea..6a2ccf87 100644
+--- a/ui/services.go
++++ b/ui/services.go
+@@ -15,6 +15,13 @@ func (c *Context) After(d time.Duration, fn func()) (cancel func()) {
+ 	return c.e.schedule(d, fn)
+ }
+ 
++// OnWindowBack registers fn to handle unmodified Escape and Back after
++// focused controls, overlays, and registered shortcuts. Returning false
++// leaves the event to the system.
++func (c *Context) OnWindowBack(fn func() bool) {
++	c.e.windowBack = fn
++}
++
+ // WriteClipboard puts text on the system clipboard.
+ func (c *Context) WriteClipboard(text string) {
+ 	if cb := c.e.host.clipboard(); cb != nil {

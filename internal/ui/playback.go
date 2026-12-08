@@ -10,9 +10,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
+	"github.com/yuchanns/MikuTV/internal/theme"
 )
 
 const (
@@ -57,54 +59,69 @@ type playbackItem struct {
 }
 
 type playbackView struct {
-	origin           app.Location
-	items            []playbackItem
-	index            int
-	keepQueue        bool
-	loopMode         app.PlaybackLoopMode
-	shuffleOrder     []int
-	metadata         context.CancelFunc
-	followPending    context.CancelFunc
-	openInfoOnReady  bool
-	version          uint64
-	visible          bool
-	hideAt           time.Time
-	panel            app.FocusID
-	returnFocus      app.FocusID
+	origin             app.Location
+	items              []playbackItem
+	index              int
+	keepQueue          bool
+	loopMode           app.PlaybackLoopMode
+	shuffleOrder       []int
+	metadata           context.CancelFunc
+	followPending      context.CancelFunc
+	openInfoOnReady    bool
+	version            uint64
+	visible            bool
+	hideAt             time.Time
+	panel              app.FocusID
+	returnFocus        app.FocusID
 	controlFocus       app.FocusID
-	panelScroll        ui.ScrollState
-	liveChatScroll     ui.ScrollState
+	panelScroll        *ui.ScrollState
+	liveChatScroll     *ui.ScrollState
 	liveChatAutoFollow bool
 	liveChatLastRev    uint64
-	scrubbing        bool
-	scrubPosition    float64
-	scrubWasPlaying  bool
-	selectingChapter bool
-	chapterIndex     int
-	announced        string
-	bufferSince      time.Time
-	feedback         playbackFeedback
-	feedbackFocus    app.FocusID
-	accessVisible    bool
-	branchVisible    bool
-	blurredState     *app.PlaybackState
-	showAccessHelp   bool
-	loginAttempted   bool
-	speedSince       time.Time
-	speedSampleAt    time.Time
-	speedDisplayed   float64
-	lastFrameAt      time.Time
-	hasPlanAudioOnly bool
-	lastAudioOnly    bool
-	background       bool
-	nowPlayingAt     time.Time
-	nowPlayingPos    float64
-	nowPlayingArt    *app.CatalogArtwork
-	nowPlayingArtJPG []byte
-	nowPlayingKey    nowPlayingSyncKey
-	trick            playbackTrickState
-	content          playbackContent
-	discussion       videoDetailState
+	scrubbing          bool
+	scrubPosition      float64
+	scrubWasPlaying    bool
+	selectingChapter   bool
+	chapterIndex       int
+	announced          string
+	bufferSince        time.Time
+	feedback           playbackFeedback
+	feedbackFocus      app.FocusID
+	accessVisible      bool
+	branchVisible      bool
+	stepping           bool
+	blurredState       *app.PlaybackState
+	showAccessHelp     bool
+	loginAttempted     bool
+	speedSince         time.Time
+	speedSampleAt      time.Time
+	speedDisplayed     float64
+	lastFrameAt        time.Time
+	hasPlanAudioOnly   bool
+	lastAudioOnly      bool
+	background         bool
+	nowPlayingAt       time.Time
+	nowPlayingPos      float64
+	nowPlayingArt      *app.CatalogArtwork
+	nowPlayingArtJPG   []byte
+	nowPlayingKey      nowPlayingSyncKey
+	trick              playbackTrickState
+	content            playbackContent
+	discussion         videoDetailState
+}
+
+func (s *playbackView) panelScrollState() *ui.ScrollState {
+	if s.panelScroll == nil {
+		s.panelScroll = ui.NewScrollState()
+	}
+	return s.panelScroll
+}
+
+func (s *playbackView) liveChatScrollState() *ui.ScrollState {
+	if s.liveChatScroll == nil {
+		s.liveChatScroll = ui.NewScrollState()
+	}
+	return s.liveChatScroll
 }
 
 func (v *View) leavePlayback() {
@@ -374,7 +391,7 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 	if v.LiveChat != nil {
 		if item.Ref.Kind == provider.Live {
 			s.liveChatAutoFollow = true
-			s.liveChatScroll = ui.ScrollState{}
+			s.liveChatScroll = ui.NewScrollState()
 			s.liveChatLastRev = 0
 			v.LiveChat.Connect(item.Ref, "")
 		} else {
@@ -412,6 +429,7 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 			}
 			s.discussion.item = metadata
 		}
+		v.NotifyPlayback()
 	})
 }
 
@@ -677,7 +695,7 @@ func (s *playbackView) showAt(v *View, focus app.FocusID) {
 		v.reveal = true
 	}
 	s.visible = true
-	s.hideAt = s.trickNow().Add(playerIdle)
+	s.hideAt = v.trickNow().Add(playerIdle)
 }
 
 func (s *playbackView) restoreControl(v *View, focus app.FocusID) {
@@ -740,229 +758,901 @@ func (v *View) backFromPlayback() bool {
 	return false
 }
 
+var (
+	playbackShadeTransition = pageTransition{
+		transition: ui.Transition{
+			Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+			Opacity:   true,
+			Position:  true,
+		},
+		enter: []style.Attr{style.Opacity(0)},
+		exit:  []style.Attr{style.Opacity(0)},
+	}
+	playbackTopTransition = pageTransition{
+		transition: ui.Transition{
+			Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+			Opacity:   true,
+			Pose:      true,
+			Position:  true,
+		},
+		enter: []style.Attr{style.Y(-36), style.Opacity(0)},
+		exit:  []style.Attr{style.Y(-36), style.Opacity(0)},
+	}
+	playbackControlsTransition = pageTransition{
+		transition: ui.Transition{
+			Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut},
+			Opacity:   true,
+			Pose:      true,
+			Position:  true,
+		},
+		enter: []style.Attr{style.Y(96), style.Opacity(0)},
+		exit:  []style.Attr{style.Y(112), style.Opacity(0)},
+	}
+)
+
+type playbackShellState struct {
+	feedback         playbackFeedback
+	access           bool
+	useOrigin        bool
+	hasOrigin        bool
+	branchVisible    bool
+	hasChooser       bool
+	hasDraft         bool
+	panel            app.FocusID
+	liveMode         bool
+	audioOnly        bool
+	drawerOpen       bool
+	liveRoomOverlay  bool
+	visible          bool
+	showChapters     bool
+	scrubbing        bool
+	selectingChapter bool
+	showSpeed        bool
+	previewBanner    bool
+	trickHUD         bool
+	backdropBlur     float32
+	externalBlur     float32
+	hasBackdrop      bool
+	hasFrame         bool
+	active           bool
+	width            float32
+	height           float32
+	surfaceWidth     float32
+	revision         uint64
+	itemIndex        int
+	itemCount        int
+	entryID          string
+}
+
+type playbackControlsKey struct {
+	liveMode         bool
+	audioOnly        bool
+	panelOpen        bool
+	selectingChapter bool
+	blocking         bool
+	overlay          bool
+	active           bool
+	playing          bool
+	itemIndex        int
+	itemCount        int
+	loopMode         app.PlaybackLoopMode
+	creatorID        string
+	creatorName      string
+	creatorFollowing bool
+	liked            bool
+	favorite         bool
+	branchChoices    bool
+	hasSubtitles     bool
+	audioTracks      int
+	hasQualities     bool
+	qualityLabel     string
+	hasLines         bool
+	rate             float64
+	chaptersCount    int
+	title            string
+	surfaceWidth     float32
+	entryID          string
+	localeRev        uint64
+}
+
+type playbackPanelKey struct {
+	panel            app.FocusID
+	liveMode         bool
+	audioOnly        bool
+	revision         uint64
+	selectedQuality  string
+	selectedLine     string
+	activeAudio      string
+	failure          provider.ErrorCode
+	rate             float64
+	subtitle         string
+	danmakuStatus    provider.ErrorCode
+	danmakuRulesRev  uint64
+	liveChatRev      uint64
+	discussionRev    uint64
+	catalogRev       uint64
+	creatorFollowing bool
+	itemIndex        int
+	itemCount        int
+	active           bool
+	localeRev        uint64
+}
+
+type playbackAudioStageKey struct {
+	liveMode    bool
+	audioOnly   bool
+	hasBackdrop bool
+	hasFrame    bool
+	blurred     bool
+	audioDimmed bool
+	coverURL    string
+	backdropURL string
+	artReady    bool
+	title       string
+	sub         string
+	lyricIndex  int
+	cuesCount   int
+	loadingSub  bool
+	compact     bool
+	dark        bool
+	canvas      theme.Color
+}
+
 type playbackPage struct{}
 
-func (playbackPage) Render(c *ui.Context, p *PageContext) {
+func (playbackPage) Render(p *PageContext) {
+	c := ui.Current()
 	v, s := p.host, &p.host.player
 	if v.Playback == nil {
 		return
 	}
-	now := c.Now()
-	s.lastFrameAt = now
-	v.Playback.Tick(now)
-	state := v.Playback.State()
-	liveMode := isLivePlayback(state, s.current())
-	v.tickPlaybackTrick(c, now, state, liveMode)
-	state = v.Playback.State()
-	if p.active && !s.content.overlay() {
-		state = v.advancePlaybackQueue(state, true)
-	}
-	if !playbackShowNetworkSpeed(state, s) {
-		s.resetNetworkSpeed()
-	}
-	s.updatePlan(v, state)
-	v.syncNowPlaying(now)
-	item := s.current()
-	plan := state.Resolution.Plan
-	liveMode = isLivePlayback(state, item)
-	if liveMode && s.openInfoOnReady && state.Clock.HasFrame && s.panel == "" && !playbackBlocking(state) {
-		s.openInfoOnReady = false
-		s.openPanel(v, playerInfo)
-	}
-	if s.visible && s.hideAt.IsZero() && state.Clock.HasFrame {
-		s.hideAt = now.Add(playerIdle)
-	}
-	if s.visible && state.Playing && state.Clock.HasFrame && !state.Clock.Buffering && !s.hideAt.IsZero() &&
-		!now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter && p.State.Focus != playerTimeline {
-		s.visible = false
-		p.State.Focus, v.reveal = playerWake, true
-	}
-	if s.visible || s.panel != "" || !state.Clock.HasFrame || state.AudioOnly {
-		images := []string{item.item.CoverURL}
-		if item.item.Creator != nil {
-			images = append(images, item.item.Creator.AvatarURL)
+
+	shellSig := ui.NewSignal(playbackShellState{}).OwnedWrite()
+	var runStep func(now time.Time, fromLoop, fromTimer bool) bool
+	// Own frameLoop at playbackPage component scope so ui.Watch re-runs never dispose it.
+	frameLoop := ui.OnFrame(func(f ui.Frame) bool {
+		if runStep == nil {
+			return false
 		}
-		for _, chapter := range plan.Chapters {
-			images = append(images, chapter.ImageURL)
-		}
-		if s.scrubbing && len(plan.Chapters) == 0 {
-			if _, location := playbackThumbnailTile(plan.Thumbnails, s.scrubPosition); location != "" {
-				images = append(images, location)
-			}
-		}
-		if s.panel == playerComments {
-			images = s.discussion.videoDiscussion().artwork(images, item.item.VideoDetails)
-		}
-		v.Catalog.PrepareArtwork(images)
-		if state.AudioOnly && item.item.BackdropURL != "" {
-			v.Catalog.PrepareBackdrops([]string{item.item.BackdropURL})
+		return runStep(f.Now, true, false)
+	})
+	frameLoop.Stop()
+	var timerCancel func()
+	stopSchedule := func() {
+		frameLoop.Stop()
+		if timerCancel != nil {
+			timerCancel()
+			timerCancel = nil
 		}
 	}
-	if v.Trace {
-		s.trace(state)
-	}
-	surfaceWidth := p.Width
-	drawerOpen := (!liveMode && s.panel == playerInfo) || s.panel == playerComments
-	if drawerOpen && !playbackHasAccessDialog(state) && !state.AudioOnly {
-		surfaceWidth -= playerDrawerWidth
-	}
-	if s.trick.scanning() || s.content.needsAnimationFrame(v, state, now, surfaceWidth) ||
-		(liveMode && s.content.needsLiveDanmakuFrame(v, state, now)) {
-		c.AnimationFrame()
-	} else if s.trick.hudVisible(now) {
-		c.After(100 * time.Millisecond)
-	} else if !liveMode && state.Playing && !state.BranchPending && plan.Branch != nil && len(plan.Branch.Options) > 0 {
-		c.After(100 * time.Millisecond)
-	} else if !liveMode && state.AudioOnly && state.Playing && len(s.content.cues) > 0 {
-		c.After(120 * time.Millisecond)
-	} else {
-		c.After(s.content.refresh(v, state))
-	}
-	wasBlocking := s.feedback != playbackFeedbackNone || s.accessVisible || s.branchVisible
-	s.feedback = s.feedbackFor(c, state)
-	if s.feedback != playbackFeedbackNone {
-		s.accessVisible = false
-		s.branchVisible = false
-		p.playbackFeedbackScreen(c, s.feedback, state, item.item.CoverURL)
-		return
-	}
-	contentModal := s.content.overlay()
-	access := playbackHasAccessDialog(state) && !contentModal && !isSignInPage(p.State.Page)
-	branchVisible := playbackHasBranchOverlay(state) && !access && !contentModal && !isSignInPage(p.State.Page)
-	if branchVisible && s.panel != "" {
-		s.panel = ""
-	}
-	s.accessVisible = access
-	s.branchVisible = branchVisible
-	if p.active && wasBlocking && !access && !branchVisible {
-		if v.State.Focus == playerBuffer {
-			v.State.Focus = s.feedbackFocus
+	ui.OnCleanup(stopSchedule)
+
+	scheduleNext := func(needFrame bool, nextAfter time.Duration) {
+		if timerCancel != nil {
+			timerCancel()
+			timerCancel = nil
 		}
-		if v.State.Focus == "" || strings.HasPrefix(string(v.State.Focus), string(playerStatus)) ||
-			strings.HasPrefix(string(v.State.Focus), string(playerBranchControl)+"/") {
-			v.State.Focus = playerWake
-			if s.visible {
-				v.State.Focus = playerToggle
-			}
+		if needFrame {
+			frameLoop.Start()
+			return
 		}
-		// A blocking surface unmounts the native focus target. Restore it even
-		// when the logical player control is unchanged.
-		v.reveal = true
-		s.feedbackFocus = ""
-	}
-	if p.active && !access && !branchVisible && !contentModal && s.panel == "" && v.State.Focus == "" {
-		v.State.Focus = playerWake
-		if s.visible {
-			v.State.Focus = playerToggle
-		}
-		v.reveal = true
-	}
-	if p.active && s.visible && !access && !branchVisible && !contentModal && s.panel == "" && s.controlFocus != "" {
-		// The popover or seek preview can relinquish native focus during removal.
-		// Keep the requested control until the replacement focus is committed.
-		if s.controlFocus == ui.FocusedValue(c, &v.State.Focus) {
-			s.controlFocus = ""
-		} else {
-			v.State.Focus, v.reveal = s.controlFocus, true
-		}
-	}
-	externalBlur := v.modalBlur(p.State.Route)
-	backdropBlur := externalBlur
-	liveRoomOverlay := liveMode && s.panel == playerInfo
-	if access || contentModal || liveRoomOverlay {
-		backdropBlur = 28
-	}
-	player := ui.Box(c.Key("player")).Absolute().Top(0).Left(0).Fill().Clip().Lang(p.langTag()).Font(p.uiFont())
-	// The player can decode the preview before the viewer chooses to watch it.
-	useOrigin := state.PreviewPending || !state.Clock.HasFrame &&
-		(state.Limit == provider.PlaybackRegion || playbackHasWorkRestriction(state))
-	if access && useOrigin && s.origin.Page != "" {
-		player.Children(func() {
-			ui.Box(c.Key("playback-access-origin")).Absolute().Top(0).Left(0).Fill().Clip().IgnoreInput(true).AccessHidden(true).
-				Background(paint(p.Theme.Colors.Surface.Canvas)).Cache().Blur(backdropBlur).Children(func() {
-				v.renderRootPage(c, s.origin, false, p.Width, p.Height)
+		frameLoop.Stop()
+		if nextAfter > 0 {
+			timerCancel = c.After(nextAfter, func() {
+				timerCancel = nil
+				runStep(c.Now(), false, true)
 			})
-			p.drawPlaybackAccess(c, state, item)
-		})
-		return
-	}
-	if !access && !isSignInPage(p.State.Page) {
-		s.showAccessHelp = false
-	}
-	surface := *p
-	showChapters := !liveMode && len(plan.Chapters) > 0 && (s.selectingChapter || p.State.Focus == playerTimeline)
-	if drawerOpen && !access && !state.AudioOnly {
-		surface.Width -= playerDrawerWidth
-	}
-	if p.Width > 0 {
-		v.Playback.SetViewport(float64(surface.Width / p.Width))
-	}
-	hasBackdrop := v.Playback.SetBackdropBlur(backdropBlur)
-	display := state
-	if backdropBlur > 0 {
-		if s.blurredState == nil || s.blurredState.Revision != state.Revision {
-			s.blurredState = &state
 		}
-		display = *s.blurredState
-	} else {
-		s.blurredState = nil
 	}
-	player.Children(func() {
-		video := ui.Box(c.Key("player-surface")).Absolute().Top(0).Bottom(0).Left(0).Width(surface.Width).Clip()
-		if (access || contentModal || liveRoomOverlay) && externalBlur == 0 {
-			video.Cache().Blur(backdropBlur)
+
+	runStep = func(now time.Time, fromLoop, fromTimer bool) bool {
+		if v.Playback == nil {
+			return false
 		}
-		video.Children(func() {
-			if !liveMode && display.AudioOnly {
-				surface.renderAudioStage(c, display, item)
-			} else if !hasBackdrop && (!state.Clock.HasFrame || backdropBlur > 0) {
-				surface.playbackPoster(c, item.item.CoverURL)
+		s.stepping = true
+		defer func() { s.stepping = false }()
+		sz := c.Size().Peek()
+		winW, winH := sz.Width, sz.Height
+		if winW <= 0 {
+			winW = p.Width
+		}
+		if winH <= 0 {
+			winH = p.Height
+		}
+		active := p.active && (p.scope == nil || v.activeScopeSig.Peek() == p.scope)
+		prevFocus := v.State.Focus
+
+		s.lastFrameAt = now
+		v.Playback.Tick(now)
+		state := v.Playback.State()
+		liveMode := isLivePlayback(state, s.current())
+		trickFrame, trickAfter := v.tickPlaybackTrick(now, state, liveMode)
+		state = v.Playback.State()
+		if active && !s.content.overlay() {
+			state = v.advancePlaybackQueue(state, true)
+		}
+		if !playbackShowNetworkSpeed(state, s) {
+			s.resetNetworkSpeed()
+		}
+		s.updatePlan(v, state)
+		v.syncNowPlaying(now)
+		item := s.current()
+		plan := state.Resolution.Plan
+		liveMode = isLivePlayback(state, item)
+		if liveMode && s.openInfoOnReady && state.Clock.HasFrame && s.panel == "" && !playbackBlocking(state) {
+			s.openInfoOnReady = false
+			s.openPanel(v, playerInfo)
+		}
+		if s.visible && s.hideAt.IsZero() && state.Clock.HasFrame {
+			s.hideAt = now.Add(playerIdle)
+		}
+		if s.visible && state.Playing && state.Clock.HasFrame && !state.Clock.Buffering && !s.hideAt.IsZero() &&
+			!now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter && v.State.Focus != playerTimeline {
+			s.visible = false
+			v.State.Focus, v.reveal = playerWake, true
+		}
+		if s.visible || s.panel != "" || !state.Clock.HasFrame || state.AudioOnly {
+			images := []string{item.item.CoverURL}
+			if item.item.Creator != nil {
+				images = append(images, item.item.Creator.AvatarURL)
 			}
-			if !branchVisible && s.visible {
-				surface.playbackShade(c, showChapters, display.AudioOnly)
-				surface.playbackTop(c, item, display, state)
-			} else if !branchVisible && playbackShowNetworkSpeed(state, s) {
-				ui.Box(c.Key("player-network-speed")).Absolute().Right(playerInset).Top(67).ZIndex(2).IgnoreInput(true).Children(func() {
-					surface.playbackNetworkSpeed(c, state, true)
-				})
+			for _, chapter := range plan.Chapters {
+				images = append(images, chapter.ImageURL)
 			}
-			if backdropBlur == 0 {
-				surface.playbackTextLayers(c, state)
-			}
-			if !branchVisible && display.Resolution.Plan.Access == provider.VideoAccessPreview && !display.PreviewPending {
-				surface.playbackPreviewBanner(c, display)
-			}
-			if !branchVisible {
-				if s.visible {
-					surface.playbackControls(c, display, item)
-					if showChapters {
-						surface.playbackChapters(c, display)
-					} else if s.scrubbing {
-						surface.playbackSeekPreview(c, display, item.item.CoverURL)
-					}
-				} else {
-					if !access && !contentModal && s.panel == "" && s.trick.hudVisible(now) {
-						surface.playbackTrickHUD(c, display, now)
-					}
-					surface.playbackWake(c)
+			if s.scrubbing && len(plan.Chapters) == 0 {
+				if _, location := playbackThumbnailTile(plan.Thumbnails, s.scrubPosition); location != "" {
+					images = append(images, location)
 				}
 			}
+			if s.panel == playerComments {
+				images = s.discussion.videoDiscussion().artwork(images, item.item.VideoDetails)
+			}
+			v.Catalog.PrepareArtwork(images)
+			if state.AudioOnly && item.item.BackdropURL != "" {
+				v.Catalog.PrepareBackdrops([]string{item.item.BackdropURL})
+			}
+		}
+		if v.Trace {
+			s.trace(state)
+		}
+
+		surfaceWidth := winW
+		drawerOpen := (!liveMode && s.panel == playerInfo) || s.panel == playerComments
+		if drawerOpen && !playbackHasAccessDialog(state) && !state.AudioOnly {
+			surfaceWidth -= playerDrawerWidth
+		}
+
+		var needFrame bool
+		var nextAfter time.Duration
+		minAfter := func(d time.Duration) {
+			if d <= 0 {
+				return
+			}
+			if nextAfter == 0 || d < nextAfter {
+				nextAfter = d
+			}
+		}
+
+		if trickFrame || s.trick.scanning() || s.content.needsAnimationFrame(v, state, now, surfaceWidth) ||
+			(liveMode && s.content.needsLiveDanmakuFrame(v, state, now)) {
+			needFrame = true
+		} else {
+			minAfter(trickAfter)
+			if s.trick.hudVisible(now) {
+				minAfter(100 * time.Millisecond)
+			} else if !liveMode && state.Playing && !state.BranchPending && plan.Branch != nil && len(plan.Branch.Options) > 0 {
+				minAfter(100 * time.Millisecond)
+			} else if !liveMode && state.AudioOnly && state.Playing && len(s.content.cues) > 0 {
+				minAfter(120 * time.Millisecond)
+			} else if !liveMode && state.AudioOnly && !state.Playing && !state.AudioDimmed && !state.Loading && !state.Switching {
+				minAfter(5 * time.Second)
+			} else {
+				minAfter(s.content.refresh(v, state))
+			}
+		}
+		if s.visible && state.Playing && state.Clock.HasFrame && !state.Clock.Buffering && !s.hideAt.IsZero() &&
+			now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter && v.State.Focus != playerTimeline {
+			minAfter(s.hideAt.Sub(now))
+		}
+
+		wasBlocking := s.feedback != playbackFeedbackNone || s.accessVisible || s.branchVisible
+		var feedbackAfter time.Duration
+		s.feedback, feedbackAfter = s.feedbackFor(now, state)
+		minAfter(feedbackAfter)
+
+		contentModal := s.content.overlay()
+		access := false
+		branchVisible := false
+		if s.feedback != playbackFeedbackNone {
+			s.accessVisible = false
+			s.branchVisible = false
+			linePickerOpen := liveMode && s.feedback == playbackFeedbackFailed && s.panel == playerLine
+			if s.feedback == playbackFeedbackBuffering && active && v.State.Focus != playerBuffer {
+				s.feedbackFocus = v.State.Focus
+				v.State.Focus, v.reveal = playerBuffer, true
+			} else if s.feedback != playbackFeedbackBuffering && active && !linePickerOpen {
+				s.panel, s.controlFocus = "", ""
+				s.scrubbing, s.selectingChapter = false, false
+				if v.State.Focus != playerStatus && v.State.Focus != playerStatusLine {
+					v.State.Focus, v.reveal = playerStatus, true
+				}
+			}
+		} else {
+			access = playbackHasAccessDialog(state) && !contentModal && !isSignInPage(p.State.Page)
+			branchVisible = playbackHasBranchOverlay(state) && !access && !contentModal && !isSignInPage(p.State.Page)
+			if branchVisible && s.panel != "" {
+				s.panel = ""
+			}
+			s.accessVisible = access
+			s.branchVisible = branchVisible
+			if active && wasBlocking && !access && !branchVisible {
+				if v.State.Focus == playerBuffer {
+					v.State.Focus = s.feedbackFocus
+				}
+				if v.State.Focus == "" || strings.HasPrefix(string(v.State.Focus), string(playerStatus)) ||
+					strings.HasPrefix(string(v.State.Focus), string(playerBranchControl)+"/") {
+					v.State.Focus = playerWake
+					if s.visible {
+						v.State.Focus = playerToggle
+					}
+				}
+				v.reveal = true
+				s.feedbackFocus = ""
+			}
+			if active && !access && !branchVisible && !contentModal && s.panel == "" && v.State.Focus == "" {
+				v.State.Focus = playerWake
+				if s.visible {
+					v.State.Focus = playerToggle
+				}
+				v.reveal = true
+			}
+			if active && s.visible && !access && !branchVisible && !contentModal && s.panel == "" && s.controlFocus != "" {
+				if s.controlFocus == v.FocusedID() {
+					s.controlFocus = ""
+				} else {
+					v.State.Focus, v.reveal = s.controlFocus, true
+				}
+			}
+			if branchVisible && active && plan.Branch != nil && len(plan.Branch.Options) > 0 && !isValidBranchFocus(v.State.Focus, len(plan.Branch.Options)) {
+				v.State.Focus, v.reveal = playerBranchOptionID(defaultBranchOptionIndex(state)), true
+			}
+			if access && active && !strings.HasPrefix(string(v.State.Focus), string(playerStatus)) {
+				v.State.Focus, v.reveal = playerStatus, true
+			}
+		}
+
+		externalBlur := v.modalBlur(p.State.Route)
+		backdropBlur := externalBlur
+		liveRoomOverlay := liveMode && s.panel == playerInfo
+		if access || contentModal || liveRoomOverlay {
+			backdropBlur = 28
+		}
+		useOrigin := state.PreviewPending || !state.Clock.HasFrame &&
+			(state.Limit == provider.PlaybackRegion || playbackHasWorkRestriction(state))
+		if !access && !isSignInPage(p.State.Page) {
+			s.showAccessHelp = false
+		}
+
+		showChapters := !liveMode && len(plan.Chapters) > 0 && (s.selectingChapter || v.State.Focus == playerTimeline)
+		drawerOpen = (!liveMode && s.panel == playerInfo) || s.panel == playerComments
+		surfaceWidth = winW
+		if drawerOpen && !access && !state.AudioOnly {
+			surfaceWidth -= playerDrawerWidth
+		}
+		var hasBackdrop bool
+		if s.feedback == playbackFeedbackNone && !(access && useOrigin && s.origin.Page != "") {
+			if winW > 0 {
+				v.Playback.SetViewport(float64(surfaceWidth / winW))
+			}
+			hasBackdrop = v.Playback.SetBackdropBlur(backdropBlur)
+			if backdropBlur > 0 {
+				if s.blurredState == nil || s.blurredState.Revision != state.Revision {
+					copied := state
+					s.blurredState = &copied
+				}
+			} else {
+				s.blurredState = nil
+			}
+		}
+
+		if v.State.Focus != prevFocus || v.reveal {
+			v.syncFocusSignals(v.reveal)
+		}
+
+		shell := playbackShellState{
+			feedback:         s.feedback,
+			access:           access,
+			useOrigin:        useOrigin,
+			hasOrigin:        s.origin.Page != "",
+			branchVisible:    branchVisible,
+			hasChooser:       s.content.chooser != nil,
+			hasDraft:         s.content.draft != nil,
+			panel:            s.panel,
+			liveMode:         liveMode,
+			audioOnly:        state.AudioOnly,
+			drawerOpen:       drawerOpen,
+			liveRoomOverlay:  liveRoomOverlay,
+			visible:          s.visible,
+			showChapters:     showChapters,
+			scrubbing:        s.scrubbing,
+			selectingChapter: s.selectingChapter,
+			showSpeed:        playbackShowNetworkSpeed(state, s),
+			previewBanner:    !branchVisible && state.Resolution.Plan.Access == provider.VideoAccessPreview && !state.PreviewPending,
+			trickHUD:         !access && !contentModal && s.panel == "" && s.trick.hudVisible(now),
+			backdropBlur:     backdropBlur,
+			externalBlur:     externalBlur,
+			hasBackdrop:      hasBackdrop,
+			hasFrame:         state.Clock.HasFrame,
+			active:           active,
+			width:            winW,
+			height:           winH,
+			surfaceWidth:     surfaceWidth,
+			revision:         state.Revision,
+			itemIndex:        s.index,
+			itemCount:        len(s.items),
+			entryID:          v.State.CurrentEntry,
+		}
+		shellSig.Set(shell)
+		v.syncPlaybackSnapshot(fromLoop || fromTimer)
+		if !fromLoop || !needFrame {
+			scheduleNext(needFrame, nextAfter)
+		}
+		return needFrame
+	}
+
+	type watchKey struct {
+		pbPulse     uint64
+		catalog     uint64
+		liveChat    uint64
+		danmaku     uint64
+		videoDetail uint64
+		auth        uint64
+		focus       app.FocusID
+		top         app.Route
+		modals      int
+		activeScope *focusScope
+		size        ui.Size
+	}
+	ui.Watch(func() watchKey {
+		return watchKey{
+			pbPulse:     v.pbPulseSig.Get(),
+			catalog:     v.catalogSig.Get(),
+			liveChat:    v.liveChatSig.Get(),
+			danmaku:     v.danmakuSig.Get(),
+			videoDetail: v.videoDetailSig.Get(),
+			auth:        v.authSig.Get(),
+			focus:       v.focusSig.Get(),
+			top:         v.topRouteSig.Get(),
+			modals:      len(v.modalLayersSig.Get()),
+			activeScope: v.activeScopeSig.Get(),
+			size:        c.Size().Get(),
+		}
+	}, func(_ watchKey, _ watchKey) {
+		runStep(c.Now(), false, false)
+	})
+
+	currentPage := func(sh playbackShellState) *PageContext {
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.Width, cp.Height = sh.width, sh.height
+		cp.active = sh.active
+		return &cp
+	}
+
+	type modeKey struct {
+		feedback  playbackFeedback
+		useOrigin bool
+		hasOrigin bool
+		access    bool
+	}
+	ui.DynamicOn(func() modeKey {
+		sh := shellSig.Get()
+		return modeKey{
+			feedback:  sh.feedback,
+			useOrigin: sh.useOrigin,
+			hasOrigin: sh.hasOrigin,
+			access:    sh.access,
+		}
+	}, func(mk modeKey) {
+		if mk.feedback != playbackFeedbackNone {
+			ui.Dynamic(func() {
+				sh := shellSig.Get()
+				v.pbMediaSig.Get()
+				v.pbHudSig.Get()
+				v.catalogSig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				if sh.feedback == playbackFeedbackNone {
+					return
+				}
+				state := v.Playback.State()
+				item := s.current()
+				currentPage(sh).playbackFeedbackScreen(sh.feedback, state, item.item.CoverURL)
+			})
+			return
+		}
+		if mk.access && mk.useOrigin && mk.hasOrigin {
+			ui.Box().Key("player").Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0),
+				style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
+				style.Font(p.uiFont),
+			).Lang(p.langTag()).Children(func() {
+				ui.Box().Key("playback-access-origin").Style(
+					style.Position(style.Absolute), style.Top(0), style.Left(0),
+					style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
+					style.Background(style.Palette.Background),
+				).IgnoreInput(true).AccessHidden(true).
+					Blur(func() float64 { return float64(shellSig.Get().backdropBlur) }).Children(func() {
+					sh := shellSig.Peek()
+					v.renderUnderlayPage(s.origin, sh.width, sh.height)
+				})
+				ui.Dynamic(func() {
+					sh := shellSig.Get()
+					v.pbMediaSig.Get()
+					v.pbHudSig.Get()
+					v.authSig.Get()
+					v.themeSig.Get()
+					v.localeSig.Get()
+					currentPage(sh).drawPlaybackAccess(v.Playback.State(), s.current())
+				})
+			})
+			return
+		}
+
+		player := ui.Box().Key("player").Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0),
+			style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
+			style.Font(p.uiFont),
+		).Lang(p.langTag())
+		player.Children(func() {
+			video := ui.Box().Key("player-surface").Style(
+				style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0),
+				style.Width(func() style.Length { return style.Px(shellSig.Get().surfaceWidth) }),
+				style.Overflow(style.Clip),
+			).Blur(func() float64 {
+				sh := shellSig.Get()
+				if (sh.access || sh.hasChooser || sh.hasDraft || sh.liveRoomOverlay) && sh.externalBlur == 0 {
+					return float64(sh.backdropBlur)
+				}
+				return 0
+			})
+
+			displayState := func(sh playbackShellState) app.PlaybackState {
+				state := v.Playback.State()
+				if sh.backdropBlur > 0 && s.blurredState != nil {
+					return *s.blurredState
+				}
+				return state
+			}
+
+			surfaceCtx := func(sh playbackShellState) *PageContext {
+				cp := currentPage(sh)
+				cp.Width = sh.surfaceWidth
+				return cp
+			}
+
+			video.Children(func() {
+				// 1. Backdrop / Audio Stage (only updates on structural or active lyric line change)
+				ui.DynamicOn(func() playbackAudioStageKey {
+					sh := shellSig.Get()
+					v.pbMediaSig.Get()
+					v.pbClockSig.Get()
+					v.pbOverlaySig.Get()
+					v.catalogSig.Get()
+					th := p.currentTheme()
+					disp := displayState(sh)
+					item := s.current()
+					lyricIdx := -1
+					if !sh.liveMode && disp.AudioOnly && len(s.content.cues) > 0 {
+						lyricIdx = activeAudioLyricIndex(s.content.cues, disp.Position)
+					}
+					artReady := (item.item.CoverURL != "" && v.Catalog != nil && v.Catalog.Artwork(item.item.CoverURL) != nil) ||
+						(item.item.BackdropURL != "" && v.Catalog != nil && v.Catalog.Artwork(item.item.BackdropURL) != nil)
+					return playbackAudioStageKey{
+						liveMode:    sh.liveMode,
+						audioOnly:   disp.AudioOnly,
+						hasBackdrop: sh.hasBackdrop,
+						hasFrame:    sh.hasFrame,
+						blurred:     sh.backdropBlur > 0,
+						audioDimmed: disp.AudioDimmed,
+						coverURL:    item.item.CoverURL,
+						backdropURL: item.item.BackdropURL,
+						artReady:    artReady,
+						title:       item.item.Title,
+						sub:         audioStageSubtitle(item),
+						lyricIndex:  lyricIdx,
+						cuesCount:   len(s.content.cues),
+						loadingSub:  s.content.subtitleQuery != nil,
+						compact:     sh.surfaceWidth < 1500,
+						dark:        th.Dark,
+						canvas:      th.Colors.Surface.Canvas,
+					}
+				}, func(_ playbackAudioStageKey) {
+					sh := shellSig.Peek()
+					disp := displayState(sh)
+					item := s.current()
+					surf := surfaceCtx(sh)
+					if !sh.liveMode && disp.AudioOnly {
+						surf.renderAudioStage(disp, item)
+					} else if !sh.hasBackdrop && (!sh.hasFrame || sh.backdropBlur > 0) {
+						surf.playbackPoster(item.item.CoverURL)
+					}
+				})
+
+				// 2. Shade & Top Header (animated Enter/Exit when s.visible toggles)
+				ui.Show(func() bool {
+					sh := shellSig.Get()
+					return !sh.branchVisible && sh.visible
+				}, func() {
+					sh0 := shellSig.Peek()
+					surfaceCtx(sh0).playbackShade(func() (bool, bool) {
+						sh := shellSig.Get()
+						return sh.showChapters, displayState(sh).AudioOnly
+					})
+					surfaceCtx(sh0).playbackTopShell(shellSig, displayState)
+				})
+
+				// 3. Standalone Network Speed when controls are hidden
+				ui.Show(func() bool {
+					sh := shellSig.Get()
+					return !sh.branchVisible && !sh.visible && sh.showSpeed
+				}, func() {
+					ui.Box().Key("player-network-speed").Style(style.Position(style.Absolute), style.Right(playerInset), style.Top(67), style.ZIndex(2)).IgnoreInput(true).Children(func() {
+						surfaceCtx(shellSig.Peek()).playbackNetworkSpeed(v.Playback.State(), true)
+					})
+				})
+
+				// 4. Text Layers (Danmaku, PGS, Subtitles, Toast) — isolated from playbackControls!
+				ui.Show(func() bool {
+					return shellSig.Get().backdropBlur == 0
+				}, func() {
+					ui.Dynamic(func() {
+						sh := shellSig.Get()
+						v.pbOverlaySig.Get()
+						v.pbClockSig.Get()
+						if sh.liveMode {
+							v.liveChatSig.Get()
+						}
+						v.themeSig.Get()
+						v.localeSig.Get()
+						surfaceCtx(sh).playbackTextLayers(v.Playback.State())
+					})
+				})
+
+				// 5. Preview Remaining Banner
+				ui.Show(func() bool {
+					return shellSig.Get().previewBanner
+				}, func() {
+					surfaceCtx(shellSig.Peek()).playbackPreviewBanner(displayState(shellSig.Peek()))
+				})
+
+				// 6. Controls / Chapters / SeekPreview / Wake / TrickHUD
+				ui.Show(func() bool {
+					sh := shellSig.Get()
+					return !sh.branchVisible && sh.visible
+				}, func() {
+					ui.DynamicOn(func() playbackControlsKey {
+						sh := shellSig.Get()
+						v.pbMediaSig.Get()
+						v.catalogSig.Get()
+						disp := displayState(sh)
+						item := s.current()
+						var creatorID, creatorName string
+						var creatorFollowing bool
+						if item.item.Creator != nil {
+							creatorID = item.item.Creator.ID
+							creatorName = item.item.Creator.Name
+							creatorFollowing = item.item.Creator.Following
+						}
+						var liked, favorite bool
+						if item.item.VideoDetails != nil {
+							liked = item.item.VideoDetails.Engagement.Liked
+							favorite = item.item.VideoDetails.Engagement.Favorite
+						}
+						return playbackControlsKey{
+							liveMode:         sh.liveMode,
+							audioOnly:        disp.AudioOnly,
+							panelOpen:        sh.panel != "",
+							selectingChapter: sh.selectingChapter,
+							blocking:         playbackBlocking(disp),
+							overlay:          sh.hasChooser || sh.hasDraft,
+							active:           sh.active,
+							playing:          disp.Playing,
+							itemIndex:        sh.itemIndex,
+							itemCount:        sh.itemCount,
+							loopMode:         v.playbackLoopMode(),
+							creatorID:        creatorID,
+							creatorName:      creatorName,
+							creatorFollowing: creatorFollowing,
+							liked:            liked,
+							favorite:         favorite,
+							branchChoices:    playbackHasBranchChoices(disp),
+							hasSubtitles:     len(disp.Resolution.Plan.Subtitles) > 0 || s.content.subtitle != "",
+							audioTracks:      len(disp.AudioTracks),
+							hasQualities:     len(disp.Resolution.Plan.Qualities) > 0 || playbackQualityLabel(disp) != "",
+							qualityLabel:     playbackQualityLabel(disp),
+							hasLines:         len(disp.Resolution.Plan.Lines) > 0,
+							rate:             v.Playback.Rate(),
+							chaptersCount:    len(disp.Resolution.Plan.Chapters),
+							title:            item.item.Title,
+							surfaceWidth:     sh.surfaceWidth,
+							entryID:          sh.entryID,
+							localeRev:        v.localeSig.Get().rev,
+						}
+					}, func(_ playbackControlsKey) {
+						sh := shellSig.Peek()
+						surfaceCtx(sh).playbackControls(displayState(sh), s.current())
+					})
+
+					ui.Show(func() bool {
+						return shellSig.Get().showChapters
+					}, func() {
+						ui.Dynamic(func() {
+							sh := shellSig.Get()
+							v.pbHudSig.Get()
+							v.pbMediaSig.Get()
+							v.catalogSig.Get()
+							v.focusSig.Get()
+							v.themeSig.Get()
+							v.localeSig.Get()
+							surfaceCtx(sh).playbackChapters(displayState(sh))
+						})
+					})
+
+					ui.Show(func() bool {
+						sh := shellSig.Get()
+						return !sh.showChapters && sh.scrubbing
+					}, func() {
+						surfaceCtx(shellSig.Peek()).playbackSeekPreview(displayState(shellSig.Peek()), s.current().item.CoverURL)
+					})
+				})
+
+				ui.Show(func() bool {
+					sh := shellSig.Get()
+					return !sh.branchVisible && !sh.visible
+				}, func() {
+					ui.Show(func() bool {
+						return shellSig.Get().trickHUD
+					}, func() {
+						ui.Dynamic(func() {
+							sh := shellSig.Get()
+							v.pbClockSig.Get()
+							v.pbOverlaySig.Get()
+							v.themeSig.Get()
+							v.localeSig.Get()
+							surfaceCtx(sh).playbackTrickHUD(displayState(sh), c.Now())
+						})
+					})
+					ui.Show(func() bool {
+						sh := shellSig.Get()
+						v.pbMediaSig.Get()
+						return sh.active && !sh.hasChooser && !sh.hasDraft && !playbackBlocking(v.Playback.State())
+					}, func() {
+						surfaceCtx(shellSig.Peek()).playbackWake()
+					})
+				})
+			})
+
+			// 7. Side Panel / Popover / Live Room Info Overlay
+			ui.Show(func() bool {
+				sh := shellSig.Get()
+				return sh.panel != "" && !sh.access && !sh.branchVisible && !sh.hasChooser && !sh.hasDraft
+			}, func() {
+				ui.DynamicOn(func() playbackPanelKey {
+					sh := shellSig.Get()
+					v.pbMediaSig.Get()
+					v.pbHudSig.Get()
+					st := v.Playback.State()
+					item := s.current()
+					var liveChatRev, discussionRev, catalogRev uint64
+					if sh.liveMode && sh.panel == playerComments {
+						v.liveChatSig.Get()
+						if v.LiveChat != nil {
+							liveChatRev = v.LiveChat.Snapshot().Revision
+						}
+					} else if sh.panel == playerComments {
+						discussionRev = v.videoDetailSig.Get()
+					}
+					if sh.panel == playerInfo || sh.panel == playerComments {
+						catalogRev = v.catalogSig.Get()
+					}
+					var danmakuRulesRev uint64
+					if sh.panel == playerDanmaku {
+						v.danmakuSig.Get()
+						if v.DanmakuRules != nil {
+							danmakuRulesRev = v.DanmakuRules.Snapshot().Revision
+						}
+					}
+					var following bool
+					if item.item.Creator != nil {
+						following = item.item.Creator.Following
+					}
+					return playbackPanelKey{
+						panel:            sh.panel,
+						liveMode:         sh.liveMode,
+						audioOnly:        st.AudioOnly,
+						revision:         st.Revision,
+						selectedQuality:  st.Selected,
+						selectedLine:     st.SelectedLine,
+						activeAudio:      st.ActiveAudio,
+						failure:          st.Failure,
+						rate:             v.Playback.Rate(),
+						subtitle:         s.content.subtitle,
+						danmakuStatus:    s.content.danmakuStatus,
+						danmakuRulesRev:  danmakuRulesRev,
+						liveChatRev:      liveChatRev,
+						discussionRev:    discussionRev,
+						catalogRev:       catalogRev,
+						creatorFollowing: following,
+						itemIndex:        sh.itemIndex,
+						itemCount:        sh.itemCount,
+						active:           sh.active,
+						localeRev:        v.localeSig.Get().rev,
+					}
+				}, func(_ playbackPanelKey) {
+					sh := shellSig.Peek()
+					if sh.panel == "" {
+						return
+					}
+					currentPage(sh).playbackPanel(v.Playback.State(), s.current())
+				})
+			})
+
+			// 8. Branch Overlay
+			ui.Show(func() bool {
+				return shellSig.Get().branchVisible
+			}, func() {
+				ui.Dynamic(func() {
+					sh := shellSig.Get()
+					v.pbMediaSig.Get()
+					v.themeSig.Get()
+					v.localeSig.Get()
+					currentPage(sh).drawPlaybackBranch(v.Playback.State())
+				})
+			})
+
+			// 9. Access Overlay
+			ui.Show(func() bool {
+				return shellSig.Get().access
+			}, func() {
+				ui.Dynamic(func() {
+					sh := shellSig.Get()
+					v.pbMediaSig.Get()
+					v.pbHudSig.Get()
+					v.authSig.Get()
+					v.themeSig.Get()
+					v.localeSig.Get()
+					currentPage(sh).drawPlaybackAccess(v.Playback.State(), s.current())
+				})
+			})
+
+			// 10. Favorite Chooser Drawer
+			ui.Show(func() bool {
+				return shellSig.Get().hasChooser
+			}, func() {
+				ui.Dynamic(func() {
+					sh := shellSig.Get()
+					v.pbHudSig.Get()
+					v.catalogSig.Get()
+					v.themeSig.Get()
+					v.localeSig.Get()
+					if s.content.chooser == nil {
+						return
+					}
+					currentPage(sh).drawFavoriteChooser(s.content.chooser)
+				})
+			})
+
+			// 11. Danmaku / Live Chat Composer (retained while draft != nil)
+			ui.Show(func() bool {
+				return shellSig.Get().hasDraft
+			}, func() {
+				if s.content.draft == nil {
+					return
+				}
+				currentPage(shellSig.Peek()).drawDanmakuComposer(s.content.draft)
+			})
 		})
-		if s.panel != "" && !access && !branchVisible && !contentModal {
-			p.playbackPanel(c, state, item)
-		}
-		if branchVisible {
-			p.drawPlaybackBranch(c, state)
-		}
-		if access {
-			p.drawPlaybackAccess(c, state, item)
-		}
-		if s.content.chooser != nil {
-			p.drawFavoriteChooser(c, s.content.chooser)
-		}
-		if s.content.draft != nil {
-			p.drawDanmakuComposer(c, s.content.draft)
-		}
 	})
 }
 
@@ -1049,105 +1739,125 @@ func (s *playbackView) trace(state app.PlaybackState) {
 	}
 }
 
-func (p *PageContext) playbackPoster(c *ui.Context, cover string) {
-	ui.Box(c).Absolute().Left(0).Top(0).Fill().Background(paint(p.Theme.Colors.Surface.Canvas)).Children(func() {
+func (p *PageContext) playbackPoster(cover string) {
+	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(style.Fill), style.Height(style.Fill), style.Background(paint(p.Theme.Colors.Surface.Canvas))).Children(func() {
 		if art := p.catalogCover(cover); art != nil {
-			ui.Image(c, art).Fill().Fit(ui.Cover)
+			ui.Image(art).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
 		}
 	})
 }
 
-func (p *PageContext) playbackShade(c *ui.Context, chapters, audioOnly bool) {
-	colors := p.Theme.Colors
-	shade := ui.LinearGradient{
-		Angle: 180, Stops: []ui.GradientStop{
-			{Color: paint(colors.Overlay.PlayerTop)}, {At: .40, Color: ui.Transparent},
-			{At: .60, Color: ui.Transparent}, {At: 1, Color: paint(colors.Overlay.PlayerBottom)},
-		},
-	}
-	if chapters {
-		base := colors.Overlay.PlayerBottom
-		shade.Stops = []ui.GradientStop{
-			{Color: withAlpha(base, 0xc9)},
-			{At: .25, Color: withAlpha(base, 0x20)},
-			{At: .45, Color: withAlpha(base, 0xa6)},
-			{At: .68, Color: withAlpha(base, 0xbd)},
-			{At: 1, Color: withAlpha(base, 0xf5)},
-		}
-	} else if audioOnly {
-		shade.Stops = []ui.GradientStop{
-			{Color: withAlpha(colors.Overlay.PlayerTop, 0x99)},
-			{At: .24, Color: ui.Transparent},
-			{At: .68, Color: ui.Transparent},
-			{At: 1, Color: withAlpha(colors.Overlay.PlayerBottom, 0xe8)},
-		}
-	}
-	el := ui.Box(c.Key("player-shade")).Absolute().Left(0).Top(0).Fill().ZIndex(1).IgnoreInput(true).LinearGradient(shade)
-	if !p.host.reduceMotionEnabled(c) {
-		el.Transition(ui.ElementTransition{
-			Position: true, Duration: 220 * time.Millisecond, ExitDuration: 200 * time.Millisecond,
-			Ease: ui.EaseOut, ExitEase: ui.EaseInOut,
-			Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0},
-		})
-	}
+func (p *PageContext) playbackShade(mode func() (chapters, audioOnly bool)) {
+	ui.Box().Key("player-shade").Style(
+		style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(style.Fill), style.Height(style.Fill), style.ZIndex(1),
+		style.Dynamic(func() style.Attr {
+			chapters, audioOnly := mode()
+			colors := p.currentTheme().Colors
+			shade := ui.LinearGradient{
+				Angle: 180, Stops: []ui.GradientStop{
+					{Color: paint(colors.Overlay.PlayerTop)}, {At: .40, Color: style.Transparent},
+					{At: .60, Color: style.Transparent}, {At: 1, Color: paint(colors.Overlay.PlayerBottom)},
+				},
+			}
+			if chapters {
+				base := colors.Overlay.PlayerBottom
+				shade.Stops = []ui.GradientStop{
+					{Color: withAlpha(base, 0xc9)},
+					{At: .25, Color: withAlpha(base, 0x20)},
+					{At: .45, Color: withAlpha(base, 0xa6)},
+					{At: .68, Color: withAlpha(base, 0xbd)},
+					{At: 1, Color: withAlpha(base, 0xf5)},
+				}
+			} else if audioOnly {
+				shade.Stops = []ui.GradientStop{
+					{Color: withAlpha(colors.Overlay.PlayerTop, 0x99)},
+					{At: .24, Color: style.Transparent},
+					{At: .68, Color: style.Transparent},
+					{At: 1, Color: withAlpha(colors.Overlay.PlayerBottom, 0xe8)},
+				}
+			}
+			return ui.GradientFill(shade)
+		}),
+		playbackShadeTransition.attr(p.host.reduceMotionEnabled()),
+	).IgnoreInput(true)
 }
 
-func (p *PageContext) playbackTop(c *ui.Context, item playbackItem, display, live app.PlaybackState) {
-	colors := p.Theme.Colors.Playback
-	liveMode := isLivePlayback(display, item)
-	showSpeed := playbackShowNetworkSpeed(live, &p.host.player)
-	label := playbackQualityLabel(display)
-	if liveMode {
-		label = p.Assets.Text.Following.LiveBadge
-	}
-	topRow := ui.Row(c.Key("player-top")).Absolute().Left(playerInset).Right(playerInset).Top(67).ZIndex(2).Gap(20).Justify(ui.SpaceBetween).AlignItems(ui.Center)
-	if !p.host.reduceMotionEnabled(c) {
-		topRow.Transition(ui.ElementTransition{
-			Position: true, Duration: 220 * time.Millisecond, ExitDuration: 200 * time.Millisecond,
-			Ease: ui.EaseOut, ExitEase: ui.EaseInOut,
-			Enter: &ui.Motion{Y: -36, Opacity: 0}, Exit: &ui.Motion{Y: -36, Opacity: 0},
-		})
-	}
+func (p *PageContext) playbackTopShell(shellSig *ui.Signal[playbackShellState], displayState func(playbackShellState) app.PlaybackState) {
+	v, s := p.host, &p.host.player
+	topRow := ui.Row().Key("player-top").Style(
+		style.Position(style.Absolute), style.Left(playerInset), style.Right(playerInset), style.Top(67), style.ZIndex(2),
+		style.Gap(20), style.Justify(style.SpaceBetween), style.Align(style.Center),
+		playbackTopTransition.attr(v.reduceMotionEnabled()),
+	)
+	fg := func() style.Color { return paint(p.currentTheme().Colors.Playback.Foreground) }
+	sec := func() style.Color { return paint(p.currentTheme().Colors.Playback.Secondary) }
 	topRow.Children(func() {
-		ui.Column(c).Gap(13).Shrink(1).Children(func() {
-			title := item.item.Title
-			if branch := display.Resolution.Plan.Branch; branch != nil && branch.NodeTitle != "" && branch.NodeTitle != title {
-				title += " · " + branch.NodeTitle
-			} else if item.label != "" && item.label != title {
-				title += " · " + item.label
-			}
-			ui.Text(c, title).FontSize(29).FontWeight(450).MaxLines(1).TextColor(paint(colors.Foreground))
-			ui.Row(c).Gap(13).AlignItems(ui.Center).Children(func() {
+		ui.Column().Style(style.Gap(13), style.Shrink(1)).Children(func() {
+			ui.Text(func() string {
+				sh := shellSig.Get()
+				v.pbMediaSig.Get()
+				v.catalogSig.Get()
+				disp := displayState(sh)
+				item := s.current()
+				title := item.item.Title
+				if branch := disp.Resolution.Plan.Branch; branch != nil && branch.NodeTitle != "" && branch.NodeTitle != title {
+					title += " · " + branch.NodeTitle
+				} else if item.label != "" && item.label != title {
+					title += " · " + item.label
+				}
+				return title
+			}).Style(style.FontSize(29), style.FontWeight(450), style.MaxLines(1), style.TextColor(fg))
+			ui.Text(func() string {
+				sh := shellSig.Get()
+				v.pbMediaSig.Get()
+				v.catalogSig.Get()
+				disp := displayState(sh)
+				item := s.current()
 				subtitleTag := item.item.Category
-				if liveMode {
-					subtitleTag = p.Assets.Text.Following.LiveBadge
+				if isLivePlayback(disp, item) {
+					subtitleTag = p.text().Following.LiveBadge
 				}
 				if creator := item.item.Creator; creator != nil {
-					ui.Text(c, creator.Name).FontSize(15).TextColor(paint(colors.Secondary))
 					if subtitleTag != "" {
-						ui.Text(c, "·").FontSize(15).TextColor(paint(colors.Secondary))
+						return creator.Name + " · " + subtitleTag
 					}
+					return creator.Name
 				}
-				if subtitleTag != "" {
-					ui.Text(c, subtitleTag).FontSize(15).TextColor(paint(colors.Secondary))
-				}
+				return subtitleTag
+			}).Style(style.FontSize(15), style.MaxLines(1), style.TextColor(sec))
+		})
+		badgeText := ui.NewMemo(func() string {
+			sh := shellSig.Get()
+			v.pbMediaSig.Get()
+			disp := displayState(sh)
+			if isLivePlayback(disp, s.current()) {
+				return p.text().Following.LiveBadge
+			}
+			return playbackQualityLabel(disp)
+		})
+		ui.Show(func() bool {
+			return shellSig.Get().showSpeed || badgeText.Get() != ""
+		}, func() {
+			ui.Row().Style(style.NoShrink(true), style.Gap(22), style.Align(style.Center)).Children(func() {
+				ui.Show(func() bool { return shellSig.Get().showSpeed }, func() {
+					p.playbackNetworkSpeed(v.Playback.State(), true)
+				})
+				ui.Show(func() bool { return badgeText.Get() != "" }, func() {
+					ui.Text(badgeText).Style(
+						style.NoShrink(true), style.MaxWidth(260), style.SingleLine(true),
+						style.Padding(5, 8), style.Radius(4), style.FontSize(14), style.FontWeight(650),
+						style.TextColor(fg), style.BorderWidth(1),
+						style.BorderColor(func() style.Color {
+							return withAlpha(p.currentTheme().Colors.Playback.Foreground, 0x65)
+						}),
+					)
+				})
 			})
 		})
-		if showSpeed || label != "" {
-			ui.Row(c).Shrink(0).Gap(22).AlignItems(ui.Center).Children(func() {
-				if showSpeed {
-					p.playbackNetworkSpeed(c, live, true)
-				}
-				if label != "" {
-					ui.Text(c, label).Shrink(0).MaxWidth(260).SingleLine().Padding(5, 8).Radius(4).FontSize(14).FontWeight(650).TextColor(paint(colors.Foreground)).
-						Border(1, withAlpha(colors.Foreground, 0x65))
-				}
-			})
-		}
 	})
 }
 
-func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, item playbackItem) {
+func (p *PageContext) playbackControls(state app.PlaybackState, item playbackItem) {
 	v, s, text := p.host, &p.host.player, p.Assets.Text.Playback
 	liveMode := isLivePlayback(state, item)
 	regions := focusEdges{}
@@ -1162,22 +1872,23 @@ func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, i
 	if liveMode {
 		controlHeight = 65
 	}
-	ctrlBox := ui.Box(c.Key("player-controls")).Absolute().Bottom(68).Left(playerInset).Right(playerInset).Height(controlHeight).ZIndex(2)
-	if !p.host.reduceMotionEnabled(c) {
-		ctrlBox.Transition(ui.ElementTransition{
-			Position: true, Duration: 220 * time.Millisecond, ExitDuration: 200 * time.Millisecond,
-			Ease: ui.EaseOut, ExitEase: ui.EaseInOut,
-			Enter: &ui.Motion{Y: 96, Opacity: 0}, Exit: &ui.Motion{Y: 112, Opacity: 0},
-		})
-	}
+	ctrlBox := ui.Box().Key("player-controls").Style(
+		style.Position(style.Absolute), style.Bottom(68), style.Left(playerInset), style.Right(playerInset),
+		style.Height(controlHeight), style.ZIndex(2),
+		playbackControlsTransition.attr(v.reduceMotionEnabled()),
+	)
 	ctrlBox.Children(func() {
 		if !liveMode {
-			controls.playbackTimeline(c, state, item.item.Title)
+			controls.playbackTimeline(state, item.item.Title)
 		}
-		row := ui.Row(c).Absolute().Bottom(0).Left(0).Right(0).Height(65).Gap(25).AlignItems(ui.Center).Justify(ui.SpaceBetween)
+		rowStyle := []style.Attr{
+			style.Position(style.Absolute), style.Bottom(0), style.Left(0), style.Right(0),
+			style.Height(65), style.Gap(25), style.Align(style.Center), style.Justify(style.SpaceBetween),
+		}
 		if s.selectingChapter {
-			row.Opacity(.35)
+			rowStyle = append(rowStyle, ui.LiveOpacity(.35))
 		}
+		row := ui.Row().Style(rowStyle...)
 		row.Children(func() {
 			infoLabel := text.Info
 			if liveMode {
@@ -1185,13 +1896,13 @@ func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, i
 			} else if state.AudioOnly && text.AudioInfo != "" {
 				infoLabel = text.AudioInfo
 			}
-			ui.Row(c).Height(65).Gap(14).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Height(65), style.Gap(14), style.Align(style.Center)).Children(func() {
 				if creator := item.item.Creator; creator != nil {
-					controls.playbackCreatorButton(c, *creator, infoLabel)
+					controls.playbackCreatorButton(*creator, infoLabel)
 				}
-				controls.playerButton(c, playerInfo, "info", infoLabel, "", false, func() { s.openPanel(v, playerInfo) })
+				controls.playerButton(playerInfo, "info", infoLabel, "", false, func() { s.openPanel(v, playerInfo) })
 			})
-			ui.Row(c).Height(65).Gap(15).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Height(65), style.Gap(15), style.NoShrink(true), style.Align(style.Center)).Children(func() {
 				loopMode := v.playbackLoopMode()
 				wrapNav := len(s.items) > 1 && (loopMode == app.PlaybackLoopRepeatAll || loopMode == app.PlaybackLoopShuffle)
 				prevLabel, nextLabel := text.Previous, text.Next
@@ -1204,7 +1915,7 @@ func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, i
 					}
 				}
 				if !liveMode {
-					controls.playerButton(c, playerPrevious, "skip-back", prevLabel, "", !wrapNav && s.index == 0, func() {
+					controls.playerButton(playerPrevious, "skip-back", prevLabel, "", !wrapNav && s.index == 0, func() {
 						v.stepPlayback(-1, false)
 					})
 				}
@@ -1212,34 +1923,34 @@ func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, i
 				if state.Playing {
 					icon, label = "pause", text.Pause
 				}
-				controls.playerButton(c, playerToggle, icon, label, "", false, v.togglePlayback)
+				controls.playerButton(playerToggle, icon, label, "", false, v.togglePlayback)
 				if !liveMode {
-					controls.playerButton(c, playerNext, "skip-forward", nextLabel, "", !wrapNav && s.index+1 >= len(s.items), func() {
+					controls.playerButton(playerNext, "skip-forward", nextLabel, "", !wrapNav && s.index+1 >= len(s.items), func() {
 						v.stepPlayback(1, false)
 					})
 				}
 			})
-			ui.Row(c).Height(65).Gap(15).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Height(65), style.Gap(15), style.NoShrink(true), style.Align(style.Center)).Children(func() {
 				entry, _ := p.State.Current()
 				if liveMode {
 					if entry.Capabilities.Has(provider.LiveChat) {
-						controls.playerButton(c, playerComments, "comment", text.LiveChatTitle, "", false, func() { s.openPanel(v, playerComments) })
+						controls.playerButton(playerComments, "comment", text.LiveChatTitle, "", false, func() { s.openPanel(v, playerComments) })
 					}
 					if entry.Capabilities.Has(provider.FollowCreator) && item.item.Creator != nil {
 						followIcon, followTitle := "plus", p.Assets.Text.Detail.Follow
 						if item.item.Creator.Following {
 							followIcon, followTitle = "check", p.Assets.Text.Detail.Followed
 						}
-						controls.playerButton(c, playerLiveFollow, followIcon, followTitle, "", false, p.toggleLiveFollow)
+						controls.playerButton(playerLiveFollow, followIcon, followTitle, "", false, p.toggleLiveFollow)
 					}
 					if entry.Capabilities.Has(provider.LiveChat) {
-						controls.playerButton(c, playerDanmaku, "", text.Danmaku, text.Danmaku, false, func() { s.openPanel(v, playerDanmaku) })
+						controls.playerButton(playerDanmaku, "", text.Danmaku, text.Danmaku, false, func() { s.openPanel(v, playerDanmaku) })
 					}
 					if len(state.Resolution.Plan.Qualities) > 0 || playbackQualityLabel(state) != "" {
-						controls.playerButton(c, playerQuality, "", text.LiveQuality, playbackQualityLabel(state), false, func() { s.openPanel(v, playerQuality) })
+						controls.playerButton(playerQuality, "", text.LiveQuality, playbackQualityLabel(state), false, func() { s.openPanel(v, playerQuality) })
 					}
 					if len(state.Resolution.Plan.Lines) > 0 {
-						controls.playerButton(c, playerLine, "", text.Line, text.Line, false, func() { s.openPanel(v, playerLine) })
+						controls.playerButton(playerLine, "", text.Line, text.Line, false, func() { s.openPanel(v, playerLine) })
 					}
 					return
 				}
@@ -1248,58 +1959,58 @@ func (p *PageContext) playbackControls(c *ui.Context, state app.PlaybackState, i
 					if info := item.item.VideoDetails; info != nil && info.Engagement.Liked {
 						like = "like-filled"
 					}
-					controls.playerButton(c, playerLike, like, p.Assets.Text.Detail.Like, "", false, func() { p.togglePlayerLike() })
+					controls.playerButton(playerLike, like, p.Assets.Text.Detail.Like, "", false, func() { p.togglePlayerLike() })
 				}
 				if entry.Capabilities.Has(provider.ReadVideoComments) {
-					controls.playerButton(c, playerComments, "comment", text.Comments, "", false, func() { s.openPanel(v, playerComments) })
+					controls.playerButton(playerComments, "comment", text.Comments, "", false, func() { s.openPanel(v, playerComments) })
 				}
 				if entry.Capabilities.Has(provider.EditVideoFavorites) {
 					icon := "star"
 					if info := item.item.VideoDetails; info != nil && info.Engagement.Favorite {
 						icon = "star-filled"
 					}
-					controls.playerButton(c, playerFavorite, icon, p.Assets.Text.Detail.Favorite, "", false, p.openPlayerFavorites)
+					controls.playerButton(playerFavorite, icon, p.Assets.Text.Detail.Favorite, "", false, p.openPlayerFavorites)
 				}
 				if playbackHasBranchChoices(state) {
-					controls.playerButton(c, playerBranchControl, "", text.BranchButton, text.BranchButton, false, func() {
+					controls.playerButton(playerBranchControl, "", text.BranchButton, text.BranchButton, false, func() {
 						v.Playback.OpenBranch()
 					})
 				}
 				if entry.Capabilities.Has(provider.ReadDanmaku) {
-					controls.playerButton(c, playerDanmaku, "", text.Danmaku, text.Danmaku, false, func() { s.openPanel(v, playerDanmaku) })
+					controls.playerButton(playerDanmaku, "", text.Danmaku, text.Danmaku, false, func() { s.openPanel(v, playerDanmaku) })
 				}
 				if playbackCanSwitchMediaKind(state, liveMode) {
 					icon, label, targetKind := "stage-audio", text.SwitchToAudio, provider.PlaybackMediaAudio
 					if state.AudioOnly {
 						icon, label, targetKind = "stage-video", text.SwitchToVideo, provider.PlaybackMediaVideo
 					}
-					controls.playerButton(c, playerMediaMode, icon, label, "", false, func() {
+					controls.playerButton(playerMediaMode, icon, label, "", false, func() {
 						v.Playback.SwitchMediaKind(targetKind)
 					})
 				}
 				if v.supportsPlaybackModes(liveMode) {
 					mode := v.playbackLoopMode()
 					modeIcon, modeTitle := playbackLoopModePresentation(mode, text)
-					controls.playerButton(c, playerLoopMode, modeIcon, modeTitle, "", false, v.cyclePlaybackLoopMode)
+					controls.playerButton(playerLoopMode, modeIcon, modeTitle, "", false, v.cyclePlaybackLoopMode)
 				}
 				if entry.Capabilities.Has(provider.ReadSubtitles) && (len(state.Resolution.Plan.Subtitles) > 0 || s.content.subtitle != "") {
 					subTitle := text.Subtitles
 					if state.AudioOnly && text.AudioLyrics != "" {
 						subTitle = text.AudioLyrics
 					}
-					controls.playerButton(c, playerSubtitles, "captions", subTitle, "", false, func() { s.openPanel(v, playerSubtitles) })
+					controls.playerButton(playerSubtitles, "captions", subTitle, "", false, func() { s.openPanel(v, playerSubtitles) })
 				}
 				if len(state.AudioTracks) > 1 {
-					controls.playerButton(c, playerAudio, "", text.AudioTrack, text.AudioTrack, false, func() { s.openPanel(v, playerAudio) })
+					controls.playerButton(playerAudio, "", text.AudioTrack, text.AudioTrack, false, func() { s.openPanel(v, playerAudio) })
 				}
 				if len(state.Resolution.Plan.Qualities) > 0 || playbackQualityLabel(state) != "" {
 					qualTitle := text.Quality
 					if state.AudioOnly && text.AudioQuality != "" {
 						qualTitle = text.AudioQuality
 					}
-					controls.playerButton(c, playerQuality, "", qualTitle, playbackQualityLabel(state), false, func() { s.openPanel(v, playerQuality) })
+					controls.playerButton(playerQuality, "", qualTitle, playbackQualityLabel(state), false, func() { s.openPanel(v, playerQuality) })
 				}
-				controls.playerButton(c, playerSpeed, "", text.Speed, playbackRateLabel(v.Playback.Rate()), false, func() { s.openPanel(v, playerSpeed) })
+				controls.playerButton(playerSpeed, "", text.Speed, playbackRateLabel(v.Playback.Rate()), false, func() { s.openPanel(v, playerSpeed) })
 			})
 		})
 	})
@@ -1315,50 +2026,51 @@ func (p *PageContext) playbackOpenCreator(creator provider.Creator) {
 	}
 }
 
-func (p *PageContext) playbackCreatorButton(c *ui.Context, creator provider.Creator, infoLabel string) {
-	colors := p.Theme.Colors
+func (p *PageContext) playbackCreatorButton(creator provider.Creator, infoLabel string) {
 	if p.canOpenCreator(&creator) {
-		focused := p.paintFocus() == playerCreator
-		border := ui.Transparent
-		if focused {
-			border = paint(colors.Focus.Ring)
-		}
 		selected := creator
 		label := strings.TrimSpace(creator.Name)
 		if label == "" {
 			label = p.Assets.Text.Creator.Eyebrow
 		}
-		button := ui.Button(c.Key(string(playerCreator)), "").Label(label).Size(55, 55).Padding(0, 0).
-			Radius(27.5).Border(3, border).Background(ui.Transparent).Center().Shrink(0).IgnoreInput(!p.active).
+		button := ui.Button("").Key(string(playerCreator)).Label(label).Style(
+			style.Width(55), style.Height(55), style.Padding(0, 0), style.Radius(27.5),
+			style.BorderWidth(3),
+			style.BorderColor(func() style.Color {
+				if p.isFocused(playerCreator) {
+					return paint(p.currentTheme().Colors.Focus.Ring)
+				}
+				return style.Transparent
+			}),
+			style.Background(style.Transparent), style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		).IgnoreInput(!p.active).
 			OnClick(func() {
 				p.dispatch(func() { p.playbackOpenCreator(selected) })
 			})
 		p.bind(button, playerCreator, playerControls)
 		button.Children(func() {
-			p.videoCommentAvatar(c, creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
+			p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
 		})
 	} else {
-		p.videoCommentAvatar(c, creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
+		p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
 	}
 	name := strings.TrimSpace(creator.Name)
+	fg := func() style.Color { return paint(p.currentTheme().Colors.Playback.Foreground) }
+	sec := func() style.Color { return paint(p.currentTheme().Colors.Playback.Secondary) }
 	if !creator.HideName && name != "" {
-		ui.Column(c).Width(115).Gap(5).Children(func() {
-			ui.Text(c, name).FillWidth().MaxLines(1).FontSize(19).TextColor(paint(colors.Playback.Foreground))
-			ui.Text(c, infoLabel).FontSize(13).TextColor(paint(colors.Playback.Secondary))
+		ui.Column().Style(style.Width(115), style.Gap(5)).Children(func() {
+			ui.Text(name).Style(style.Width(style.Fill), style.MaxLines(1), style.FontSize(19), style.TextColor(fg))
+			ui.Text(infoLabel).Style(style.FontSize(13), style.TextColor(sec))
 		})
 	} else if infoLabel != "" {
-		ui.Text(c, infoLabel).FontSize(13).TextColor(paint(colors.Playback.Secondary))
+		ui.Text(infoLabel).Style(style.FontSize(13), style.TextColor(sec))
 	}
 }
 
-func (p *PageContext) playerButton(c *ui.Context, id app.FocusID, icon, title, label string, disabled bool, action func()) {
-	color := p.Theme.Colors
+func (p *PageContext) playerButton(id app.FocusID, icon, title, label string, disabled bool, action func()) {
 	width, height := float32(54), float32(54)
-	background, ink := ui.Transparent, paint(color.Playback.Foreground)
-	border, borderWidth := ui.Transparent, float32(0)
 	if label != "" {
 		width = 78
-		border, borderWidth = withAlpha(color.Playback.Foreground, 0x25), 1
 		if id == playerQuality {
 			width = 97
 		} else if id == playerBranchControl {
@@ -1368,34 +2080,59 @@ func (p *PageContext) playerButton(c *ui.Context, id app.FocusID, icon, title, l
 	if id == playerToggle || id == playerPrevious || id == playerNext {
 		width, height = 65, 65
 	}
-	if id == playerToggle {
-		background = withAlpha(color.Playback.Foreground, 0x1b)
-	}
-	if icon == "like-filled" || icon == "star-filled" {
+	filled := icon == "like-filled" || icon == "star-filled"
+	if filled {
 		icon = strings.TrimSuffix(icon, "-filled")
-		background, ink = withAlpha(color.Playback.Foreground, 0x12), paint(color.Accent.Soft)
 	}
-	// Loop/shuffle button stays transparent (no circle fill) when unfocused, using
-	// soft accent ink to indicate non-sequential modes.
-	if id == playerLoopMode && icon != "mode-sequential" {
-		ink = paint(color.Accent.Soft)
+	activeLoop := id == playerLoopMode && icon != "mode-sequential"
+	inkFn := func() style.Color {
+		color := p.currentTheme().Colors
+		if disabled {
+			return withAlpha(color.Playback.Foreground, 0x40)
+		}
+		if p.isFocused(id) {
+			return paint(color.Focus.Foreground)
+		}
+		if filled || activeLoop {
+			return paint(color.Accent.Soft)
+		}
+		return paint(color.Playback.Foreground)
 	}
-	focused := p.paintFocus() == id
-	if focused {
-		background, ink = paint(color.Focus.Background), paint(color.Focus.Foreground)
-		border, borderWidth = paint(color.Focus.Ring), 3
+	attrs := []style.Attr{
+		style.Height(height), style.Radius(height / 2),
+		style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		style.TextColor(inkFn),
+		style.Dynamic(func() style.Attr {
+			color := p.currentTheme().Colors
+			if !disabled && p.isFocused(id) {
+				return style.Of(
+					style.Background(paint(color.Focus.Background)),
+					style.BorderWidth(3),
+					style.BorderColor(paint(color.Focus.Ring)),
+				)
+			}
+			bg, border, borderW := style.Transparent, style.Transparent, float32(0)
+			if label != "" {
+				border, borderW = withAlpha(color.Playback.Foreground, 0x25), 1
+			}
+			if id == playerToggle {
+				bg = withAlpha(color.Playback.Foreground, 0x1b)
+			} else if filled {
+				bg = withAlpha(color.Playback.Foreground, 0x12)
+			}
+			return style.Of(
+				style.Background(bg),
+				style.BorderWidth(borderW),
+				style.BorderColor(border),
+			)
+		}),
 	}
-	if disabled {
-		ink = withAlpha(color.Playback.Foreground, 0x40)
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(title).Height(height).
-		Radius(height/2).Border(borderWidth, border).
-		Background(background).TextColor(ink).Center().Shrink(0).Disabled(disabled).IgnoreInput(!p.active)
 	if label != "" {
-		button.MinWidth(width).MaxWidth(260).Padding(0, 18)
+		attrs = append(attrs, style.MinWidth(width), style.MaxWidth(260), style.Padding(0, 18))
 	} else {
-		button.Width(width).Padding(0, 0)
+		attrs = append(attrs, style.Width(width), style.Padding(0, 0))
 	}
+	button := ui.Button("").Key(string(id)).Label(title).Style(attrs...).Disabled(disabled).IgnoreInput(!p.active)
 	if !disabled {
 		button.OnClick(func() {
 			p.dispatch(func() { p.host.player.show(p.host); action() })
@@ -1405,28 +2142,46 @@ func (p *PageContext) playerButton(c *ui.Context, id app.FocusID, icon, title, l
 	button.Children(func() {
 		if icon != "" {
 			size := float32(25)
-			ui.Icon(c, p.Assets.Icon(icon)).Size(size, size).TextColor(ink)
+			ui.Icon(p.Assets.Icon(icon)).Style(style.Width(size), style.Height(size), style.TextColor(inkFn))
 		}
 		if label != "" {
-			ui.Text(c, label).FontSize(18).FontWeight(550).SingleLine().TextColor(ink)
+			ui.Text(label).Style(style.FontSize(18), style.FontWeight(550), style.SingleLine(true), style.TextColor(inkFn))
 		}
 	})
 }
 
-func (p *PageContext) playbackTimeline(c *ui.Context, state app.PlaybackState, title string) {
+func (p *PageContext) playbackTimeline(state app.PlaybackState, title string) {
 	v, s := p.host, &p.host.player
-	position := state.Position
-	if s.scrubbing {
-		position = s.scrubPosition
-	}
-	colors := p.Theme.Colors
 	length := p.Width - 2*playerInset
-	duration := playbackTimelineDuration(state, s.current().item)
-	progress := playbackFraction(position, duration)
-	focused := p.paintFocus() == playerTimeline
-	track := ui.Button(c.Key(string(playerTimeline)), "").Label(p.Assets.Text.Playback.Progress).
-		Absolute().Left(0).Right(0).Top(0).Height(12).Padding(0, 0).Radius(6).
-		Border(0, ui.Transparent).Background(paint(colors.Playback.Track)).
+
+	liveTimeline := func() (cur app.PlaybackState, pos, dur float64) {
+		v.pbClockSig.Get()
+		v.pbHudSig.Get()
+		if v.Playback != nil {
+			cur = v.Playback.State()
+			if s.blurredState != nil {
+				cur = *s.blurredState
+			}
+		} else {
+			cur = state
+		}
+		if cur.Duration == 0 && state.Duration > 0 {
+			cur = state
+		}
+		pos = cur.Position
+		if s.scrubbing {
+			pos = s.scrubPosition
+		}
+		dur = playbackTimelineDuration(cur, s.current().item)
+		return cur, pos, dur
+	}
+
+	track := ui.Button("").Key(string(playerTimeline)).Label(func() string { return p.text().Playback.Progress }).
+		Style(
+			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Height(12),
+			style.Padding(0, 0), style.Radius(6), style.BorderWidth(0), style.BorderColor(style.Transparent),
+			style.Background(func() style.Color { return paint(p.currentTheme().Colors.Playback.Track) }),
+		).
 		OnClick(func() {
 			p.dispatch(func() {
 				if s.scrubbing {
@@ -1435,22 +2190,30 @@ func (p *PageContext) playbackTimeline(c *ui.Context, state app.PlaybackState, t
 			})
 		})
 	p.bindDirection(track, playerTimeline, playerScrubGroup, func(direction app.Direction) bool {
+		cur := state
+		if v.Playback != nil {
+			cur = v.Playback.State()
+		}
+		curPos := cur.Position
+		if s.scrubbing {
+			curPos = s.scrubPosition
+		}
 		switch direction {
 		case app.Left, app.Right:
-			if state.Duration <= 0 || state.Loading || state.Resolution.Plan.Access == provider.VideoAccessRestricted {
+			if cur.Duration <= 0 || cur.Loading || cur.Resolution.Plan.Access == provider.VideoAccessRestricted {
 				return true
 			}
 			dir := 1
 			if direction == app.Left {
 				dir = -1
 			}
-			v.stepTimelineScrub(state, dir)
+			v.stepTimelineScrub(cur, dir)
 			return true
 		case app.Up:
-			chapters := state.Resolution.Plan.Chapters
+			chapters := cur.Resolution.Plan.Chapters
 			if len(chapters) > 0 {
 				s.trick.clearScrubTap()
-				s.chapterIndex = currentPlaybackChapter(chapters, position)
+				s.chapterIndex = currentPlaybackChapter(chapters, curPos)
 				s.selectingChapter = true
 				p.State.Focus, v.reveal = playerChapterID(s.chapterIndex), true
 			}
@@ -1464,34 +2227,82 @@ func (p *PageContext) playbackTimeline(c *ui.Context, state app.PlaybackState, t
 		return false
 	})
 	track.Children(func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Height(12).Width(length * playbackFraction(state.Clock.BufferEnd, duration)).
-			Radius(6).Background(withAlpha(colors.Playback.Foreground, 0x26))
-		ui.Box(c).Absolute().Left(0).Top(0).Height(12).Width(length * progress).Radius(6).Background(paint(colors.Playback.Progress))
+		ui.Box().Style(
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Height(12),
+			style.Width(func() style.Length {
+				cur, _, dur := liveTimeline()
+				return style.Px(length * playbackFraction(cur.Clock.BufferEnd, dur))
+			}),
+			style.Radius(6),
+			style.Background(func() style.Color { return withAlpha(p.currentTheme().Colors.Playback.Foreground, 0x26) }),
+		)
+		ui.Box().Style(
+			style.Position(style.Absolute), style.Left(0), style.Top(0), style.Height(12),
+			style.Width(func() style.Length {
+				_, pos, dur := liveTimeline()
+				return style.Px(length * playbackFraction(pos, dur))
+			}),
+			style.Radius(6),
+			style.Background(func() style.Color { return paint(p.currentTheme().Colors.Playback.Progress) }),
+		)
+		duration := playbackTimelineDuration(state, s.current().item)
 		for _, part := range state.Resolution.Plan.Chapters {
 			if part.Start > 0 && part.Start < state.Duration {
 				x := length*playbackFraction(part.Start, duration) - 2
-				ui.Box(c).Absolute().Left(x).Top(0).Size(4, 12).Background(withAlpha(colors.Surface.Canvas, 0xe0))
+				ui.Box().Style(
+					style.Position(style.Absolute), style.Left(x), style.Top(0),
+					style.Background(func() style.Color { return withAlpha(p.currentTheme().Colors.Surface.Canvas, 0xe0) }),
+					style.Width(4), style.Height(12),
+				)
 			}
 		}
-		thumb := float32(19)
-		knobFill := paint(colors.Playback.Foreground)
-		if focused {
-			thumb = 26
-			knobFill = paint(colors.Focus.Background)
-		}
-		knob := ui.Box(c).Absolute().Left(length*progress-thumb/2).Top(6-thumb/2).
-			Size(thumb, thumb).Radius(thumb / 2).Background(knobFill)
-		if focused {
-			knob.Border(2, paint(colors.Focus.Ring))
-		}
+		ui.Box().Style(
+			style.Position(style.Absolute),
+			style.Dynamic(func() style.Attr {
+				colors := p.currentTheme().Colors
+				_, pos, dur := liveTimeline()
+				prog := playbackFraction(pos, dur)
+				focused := p.isFocused(playerTimeline)
+				thumb := float32(19)
+				knobFill := paint(colors.Playback.Foreground)
+				borderW := float32(0)
+				borderCol := style.Transparent
+				if focused {
+					thumb = 26
+					knobFill = paint(colors.Focus.Background)
+					borderW = 2
+					borderCol = paint(colors.Focus.Ring)
+				}
+				return style.Of(
+					style.Left(length*prog-thumb/2),
+					style.Top(6-thumb/2),
+					style.Radius(thumb/2),
+					style.Background(knobFill),
+					style.Width(thumb),
+					style.Height(thumb),
+					style.BorderWidth(borderW),
+					style.BorderColor(borderCol),
+				)
+			}),
+		)
 	})
-	ui.Text(c, playbackTime(position)+" / "+playbackTime(duration)).Absolute().Right(0).Top(-35).
-		FontSize(15).TextColor(paint(colors.Playback.Secondary))
-	if chapters := state.Resolution.Plan.Chapters; len(chapters) > 0 {
-		title = chapters[currentPlaybackChapter(chapters, position)].Title
-	}
-	ui.Text(c, title).Absolute().Left(0).Top(-38).MaxWidth(length - 160).MaxLines(1).
-		FontSize(17).TextColor(paint(colors.Playback.Foreground))
+	ui.Text(func() string {
+		_, pos, dur := liveTimeline()
+		return playbackTime(pos) + " / " + playbackTime(dur)
+	}).Style(
+		style.Position(style.Absolute), style.Right(0), style.Top(-35), style.FontSize(15),
+		style.TextColor(func() style.Color { return paint(p.currentTheme().Colors.Playback.Secondary) }),
+	)
+	ui.Text(func() string {
+		cur, pos, _ := liveTimeline()
+		if chapters := cur.Resolution.Plan.Chapters; len(chapters) > 0 {
+			return chapters[currentPlaybackChapter(chapters, pos)].Title
+		}
+		return title
+	}).Style(
+		style.Position(style.Absolute), style.Left(0), style.Top(-38), style.MaxWidth(length-160), style.MaxLines(1), style.FontSize(17),
+		style.TextColor(func() style.Color { return paint(p.currentTheme().Colors.Playback.Foreground) }),
+	)
 }
 
 func (s *playbackView) finishScrub(v *View, confirm bool) {
@@ -1507,13 +2318,13 @@ func (s *playbackView) finishScrub(v *View, confirm bool) {
 	s.restoreControl(v, playerTimeline)
 }
 
-func (p *PageContext) playbackWake(c *ui.Context) {
+func (p *PageContext) playbackWake() {
 	v := p.host
 	if v.player.content.overlay() || playbackBlocking(v.Playback.State()) {
 		return
 	}
-	button := ui.Button(c.Key(string(playerWake)), "").Label(p.Assets.Text.Playback.ShowControls).
-		Absolute().Left(0).Top(0).Fill().Background(ui.Transparent).Border(0, ui.Transparent).
+	button := ui.Button("").Key(string(playerWake)).Label(func() string { return p.text().Playback.ShowControls }).
+		Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent)).
 		OnClick(func() { p.dispatch(func() { v.player.show(v) }) })
 	p.bindDirection(button, playerWake, playerControls, func(direction app.Direction) bool {
 		if direction == app.Up && !isLivePlayback(v.Playback.State(), v.player.current()) {

@@ -1,51 +1,31 @@
-diff --git a/ui/effect.go b/ui/effect.go
---- a/ui/effect.go
-+++ b/ui/effect.go
-@@ -164,8 +164,9 @@
- 	case cv.img.W < w || cv.img.H < h || cv.img.W-w >= 2*effectLayerStep || cv.img.H-h >= 2*effectLayerStep:
- 		cv.resize(layerSide(w), layerSide(h))
- 	}
--	// Drawn anew whenever it shows, unless kept (Cache).
--	cv.img.Transient = e.cache == nil
-+	// The canvas is needed only while the layer is drawn. Cache keeps
-+	// its content version steady across those frames.
-+	cv.img.Transient = true
- 	return cv, x0, y0, w, h
- }
- 
-diff --git a/internal/scene/scene.go b/internal/scene/scene.go
---- a/internal/scene/scene.go
-+++ b/internal/scene/scene.go
-@@ -464,10 +464,9 @@
- 	// PixVersion is the version Pix holds.
- 	Scene      *Scene
- 	PixVersion uint64
--	// Transient marks a canvas drawn anew in every frame that shows it,
--	// as an element's effect layer: renderers free its texture once
--	// frames stop drawing it, rather than once it is collected, which
--	// the little memory it takes of Go's heap may put off for minutes.
-+	// Transient marks a canvas whose GPU texture is needed only while
-+	// frames draw it, as with an element's effect layer. The texture
-+	// can be freed as soon as the canvas leaves the frame.
- 	Transient bool
- 	// Restore re-creates Pix when a renderer needs the pixels after an
- 	// owner dropped them, to upload or to draw them again, and Dropped
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:11:43 +0800
+Subject: [PATCH 5/7] cache-blurred-canvases-during-use
+
+---
+ internal/gpu/metal/metal.go | 94 ++++++++++++++++++++++++++++++-------
+ internal/scene/scene.go     |  7 ++-
+ ui/effect.go                |  8 ++--
+ 3 files changed, 84 insertions(+), 25 deletions(-)
+
 diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
+index a681b6c6..48bdda36 100644
 --- a/internal/gpu/metal/metal.go
 +++ b/internal/gpu/metal/metal.go
-@@ -361,6 +361,11 @@
- 	// gpu marks an image's texture that its GPUSource gave, which shows
- 	// memory of its own (an IOSurface): never one to upload pixels into.
+@@ -366,6 +366,11 @@ type texture struct {
  	gpu bool
-+}
-+
+ }
+ 
 +type imageBlurKey struct {
 +	id, version uint64
 +	area        scene.Backdrop
- }
- 
++}
++
  // drawState is what drawing scenes into a target keeps from frame to
-@@ -477,7 +482,10 @@
+ // frame: a frame's, and each canvas's.
+ type drawState struct {
+@@ -484,8 +489,11 @@ type Renderer struct {
  	// (gpu.Builder.BlurredImage), the first used of them, and blurTmp the
  	// textures their passes go through; stopsTex is the texture of the
  	// stops of the scene drawn.
@@ -58,7 +38,8 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
 +	used         int
  	blurTmp  [2]texture
  	stopsTex id
-@@ -1171,7 +1179,12 @@
+ 	frame    uint64
+@@ -1197,7 +1205,12 @@ func (r *Renderer) track(cb id) {
  
  // encode encodes drawing s into target, whole, returning the
  // autoreleased command buffer, not yet committed.
@@ -72,7 +53,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	cb, built, err := r.prepare(s)
  	if err != nil {
  		return 0, err
-@@ -1223,6 +1236,8 @@
+@@ -1253,6 +1266,8 @@ func (r *Renderer) prepare(s *scene.Scene) (cb id, built *scene.Scene, err error
  	if built, err = r.build(cb, s, &r.drawState); err != nil {
  		return 0, nil, err
  	}
@@ -81,7 +62,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	return cb, built, nil
  }
  
-@@ -1601,10 +1616,18 @@
+@@ -1658,10 +1673,18 @@ func (r *Renderer) syncStops(d *drawState) error {
  func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr {
  	src := id(r.imageTexture(img))
  	w, h := bk.Size()
@@ -101,7 +82,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	if f.downPipe == 0 {
  		if err := r.makePipelines(f); err != nil {
  			return 0
-@@ -1622,30 +1644,62 @@
+@@ -1679,11 +1702,22 @@ func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr
  			t.w, t.h = nw, nh
  		}
  	}
@@ -125,8 +106,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	if out.tex == 0 || out.w != w || out.h != h {
  		release(&out.tex)
  		if out.tex = r.newTexture(w, h, pixelFormatBGRA8Unorm, usageRenderTarget|usageShaderRead, nil, 0); out.tex == 0 {
- 			*out = texture{}
- 			return 0
+@@ -1692,17 +1726,38 @@ func (r *Renderer) blurImage(cb id, img *scene.Image, bk scene.Backdrop) uintptr
  		}
  		out.w, out.h = w, h
  	}
@@ -169,7 +149,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  }
  
  // readBackdrop encodes the passes computing the backdrop bk of what
-@@ -1954,6 +1990,11 @@
+@@ -2013,6 +2068,11 @@ var noPartial = os.Getenv("MYGO_PARTIAL") == "0"
  func (r *Renderer) forgetFrames() {
  	r.ages.Reset()
  	r.diff.Invalidate()
@@ -181,7 +161,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  }
  
  // fit sizes the layer and its drawables for frames of w×h pixels at
-@@ -1999,6 +2040,7 @@
+@@ -2053,6 +2113,7 @@ func (r *Renderer) releaseTextures() {
  	for i := range r.blurred {
  		release(&r.blurred[i].tex)
  	}
@@ -189,7 +169,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	r.blurred, r.used = nil, 0
  	for i := range r.blurTmp {
  		release(&r.blurTmp[i].tex)
-@@ -2172,11 +2214,7 @@
+@@ -2330,11 +2391,7 @@ func (r *Renderer) FrameInfo() string {
  // sweepEvery is how many frames go by between sweeps.
  const sweepEvery = 120
  
@@ -202,7 +182,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  func (r *Renderer) sweepIfDue() {
  	if r.frame-r.swept >= sweepEvery {
  		r.swept = r.frame
-@@ -2184,8 +2222,7 @@
+@@ -2342,8 +2399,7 @@ func (r *Renderer) sweepIfDue() {
  	}
  }
  
@@ -212,7 +192,7 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  func (r *Renderer) sweep() {
  	for key, t := range r.images {
  		if r.frame-t.lastFrame > 240 {
-@@ -2193,6 +2230,12 @@
+@@ -2351,6 +2407,12 @@ func (r *Renderer) sweep() {
  			delete(r.images, key)
  		}
  	}
@@ -225,3 +205,40 @@ diff --git a/internal/gpu/metal/metal.go b/internal/gpu/metal/metal.go
  	for key, t := range r.canvases {
  		if c := t.canvas.Value(); c == nil || c.Transient && t.lastFrame != r.frame {
  			release(&t.tex)
+diff --git a/internal/scene/scene.go b/internal/scene/scene.go
+index 8e23440b..e69cbd8e 100644
+--- a/internal/scene/scene.go
++++ b/internal/scene/scene.go
+@@ -528,10 +528,9 @@ type Image struct {
+ 	// PixVersion is the version Pix holds.
+ 	Scene      *Scene
+ 	PixVersion uint64
+-	// Transient marks a canvas drawn anew in every frame that shows it,
+-	// as an element's effect layer: renderers free its texture once
+-	// frames stop drawing it, rather than once it is collected, which
+-	// the little memory it takes of Go's heap may put off for minutes.
++	// Transient marks a canvas whose GPU texture is needed only while
++	// frames draw it, as with an element's effect layer. The texture
++	// can be freed as soon as the canvas leaves the frame.
+ 	Transient bool
+ 	// Restore re-creates Pix when a renderer needs the pixels after an
+ 	// owner dropped them, to upload or to draw them again, and Dropped
+diff --git a/ui/effect.go b/ui/effect.go
+index 4982d4a3..7e24eb67 100644
+--- a/ui/effect.go
++++ b/ui/effect.go
+@@ -537,11 +537,9 @@ func (p *Painter) paintLayer(id nodeID, st *effectState, x, y float32) (inLayer
+ 			// Its top left w×h pixels, sharing its texture.
+ 			st.bmp = &Bitmap{img: st.img, w: w, h: h}
+ 		}
+-		// A kept layer (a Cache's, a group's) keeps its texture while
+-		// frames that leave it as it is draw elsewhere; one an effect or
+-		// a blur draws anew is freed
+-		// once frames stop drawing it.
+-		st.img.Transient = !st.cache && !st.group
++		// The canvas is needed only while the layer is drawn. Cache keeps
++		// its content version steady across those frames.
++		st.img.Transient = true
+ 		ls := st.img.Scene
+ 		ls.Reset(st.img.W, st.img.H, scene.Color{})
+ 		part := st.img.W != w || st.img.H != h

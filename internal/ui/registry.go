@@ -9,12 +9,12 @@ import (
 )
 
 type Component interface {
-	Render(*ui.Context, *PageContext)
+	Render(*PageContext)
 }
 
-type ComponentFunc func(*ui.Context, *PageContext)
+type ComponentFunc func(*PageContext)
 
-func (f ComponentFunc) Render(c *ui.Context, p *PageContext) { f(c, p) }
+func (f ComponentFunc) Render(p *PageContext) { f(p) }
 
 type navPlacement uint8
 
@@ -27,31 +27,31 @@ type NavigationLink struct {
 	Title, Icon string
 	Placement   navPlacement
 	Label       func(*PageContext) string
-	Symbol      func(*ui.Context, *PageContext)
+	Symbol      func(*PageContext)
 }
 
 // Registration binds a component and its navigation policy in one place.
 type Registration struct {
-	Policy                app.RouteSpec
-	Component             Component
-	Title, Icon           string
-	Navigation            *NavigationLink
-	FullScreen            bool
-	RawScreen             bool
-	TransparentCanvas     bool
-	PreserveFocusUnderlay bool
-	Transition            *ui.ElementTransition
+	Policy                   app.RouteSpec
+	Component                Component
+	Title, Icon              string
+	Navigation               *NavigationLink
+	FullScreen               bool
+	RawScreen                bool
+	TransparentCanvas        bool
+	PreserveFocusUnderlay    bool
+	Transition               *pageTransition
 	ScreenInsets             *[4]float32
 	ModalPresentation        modalPresentation
 	ResolveModalPresentation func(*View) modalPresentation
 	ModalWidth               float32
 	ModalBlur                float32
 	Sync                     func(*View)
-	Leave                 func(*View)
-	Back                  func(*View) bool
-	HandleKey             func(*View, ui.InputEvent, string) bool
-	BeforeMove            func(*View)
-	AfterMove             func(*View, app.Direction, string, app.FocusID)
+	Leave                    func(*View)
+	Back                     func(*View) bool
+	HandleKey                func(*View, ui.KeyEvent, string) bool
+	BeforeMove               func(*View)
+	AfterMove                func(*View, app.Direction, string, app.FocusID)
 }
 
 type Pages struct {
@@ -86,7 +86,7 @@ func NewPages(assets *Assets, additional ...Registration) (*Pages, error) {
 		v.stopHomePreview()
 		v.home.heroPreview.reset()
 	}
-	home.HandleKey = func(v *View, event ui.InputEvent, group string) bool {
+	home.HandleKey = func(v *View, event ui.KeyEvent, group string) bool {
 		return event.Repeat && v.startCatalogHold(event.Key, group)
 	}
 	home.AfterMove = func(v *View, direction app.Direction, group string, next app.FocusID) {
@@ -199,7 +199,7 @@ func NewPages(assets *Assets, additional ...Registration) (*Pages, error) {
 			Initial: focus(playerToggle), RequiresEntry: true, Capability: provider.ResolvePlayback, Transient: true},
 			Component: playbackPage{}, FullScreen: true, RawScreen: true, TransparentCanvas: true,
 			Sync: syncPlayback, Back: (*View).backFromPlayback, Leave: (*View).leavePlayback,
-			HandleKey: func(v *View, event ui.InputEvent, _ string) bool {
+			HandleKey: func(v *View, event ui.KeyEvent, _ string) bool {
 				if v.handlePlaybackTrickKey(event) {
 					return true
 				}
@@ -592,19 +592,22 @@ func (p *Pages) contains(parent, route app.Route) bool {
 	return false
 }
 
-func (p *Pages) render(c *ui.Context, page *PageContext) {
+func (p *Pages) render(page *PageContext) {
 	chain := p.Routes.Ancestors(page.Location.Route)
 	var build func(int, *PageContext)
 	build = func(index int, context *PageContext) {
 		registration := p.components[chain[index]]
 		child := *context
 		child.Node, child.Title = registration.Policy.Route, registration.Title
-		child.outlet = func(c *ui.Context) {
+		child.outlet = func() {
 			if index+1 < len(chain) {
 				build(index+1, &child)
 			}
 		}
-		registration.Component.Render(c, &child)
+		registration.Component.Render(&child)
 	}
 	build(0, page)
+	if page.active && page.host != nil {
+		page.host.reconcileFocus()
+	}
 }

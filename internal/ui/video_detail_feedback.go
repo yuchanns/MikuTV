@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,11 +23,12 @@ type videoDetailFeedback struct {
 	icons       []string
 }
 
-func (v *View) renderVideoDetailFeedback(c *ui.Context) {
-	v.renderFeedbackToast(c, &v.videoDetail.feedback)
+func (v *View) renderVideoDetailFeedback() {
+	v.renderFeedbackToast(&v.videoDetail.feedback)
 }
 
-func (v *View) renderFeedbackToast(c *ui.Context, f *videoDetailFeedback) {
+func (v *View) renderFeedbackToast(f *videoDetailFeedback) {
+	c := ui.Current()
 	if f == nil || f.text == "" {
 		return
 	}
@@ -37,79 +39,87 @@ func (v *View) renderFeedbackToast(c *ui.Context, f *videoDetailFeedback) {
 	duration := videoToastDuration
 	if f.celebration {
 		duration = videoCelebrationDuration
-	} else if c.Preferences().ReduceMotion {
+	} else if v.reduceMotionEnabled() {
 		duration = videoToastHold
 	}
 	if remaining := f.start.Add(duration).Sub(now); remaining > 0 {
-		c.After(remaining)
+		cancel := c.After(remaining, func() {
+			*f = videoDetailFeedback{}
+			v.NotifyFeedback()
+		})
+		ui.OnCleanup(cancel)
 	} else {
 		*f = videoDetailFeedback{}
 		return
 	}
 	if f.celebration {
-		v.videoCelebration(c, *f)
+		v.videoCelebration(*f)
 		return
 	}
 	d := deriveColors(v.Theme)
-	width, _ := c.Size()
-	ui.Column(c.Key("video-toast")).Absolute().Left(0).Right(0).Bottom(60).AlignItems(ui.Center).
-		ZIndex(200).PassThrough().Children(func() {
-		toast := ui.Box(c.Key(f.start)).Radius(18).Material(glass.Blur{Radius: 25}).PassThrough()
+	ui.Column().Key("video-toast").Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(60), s.Align(s.Center), s.ZIndex(200)).PassThrough(true).Children(func() {
+		toastAttrs := []s.Attr{s.Radius(18)}
 		if v.Theme.Dark {
-			toast.Shadow(0, 12, 40, 0, withAlpha(v.Theme.Colors.Overlay.Shadow, 0x44))
+			toastAttrs = append(toastAttrs, s.Shadow(s.BoxShadow{
+				Y: 12, Blur: 40, Color: withAlpha(v.Theme.Colors.Overlay.Shadow, 0x44),
+			}))
 		}
-		toast.Children(func() {
-			ui.Text(c, f.text).FontSize(22).TextColor(d.toastText).TextAlign(ui.Center).
-				MaxWidth(width-220).Padding(20, 32).Radius(18).Border(1, d.toastBorder).
-				Background(d.toastFill).Role(ui.RoleStatus).PassThrough()
-		})
-		if !c.Preferences().ReduceMotion {
-			toast.Opacity(toast.Keyframes("fade", []ui.Keyframe{
+		if !v.reduceMotionEnabled() {
+			fade := ui.Keyframes([]ui.Keyframe{
 				{Value: 0}, {At: videoToastFade, Value: 1},
 				{At: videoToastHold, Value: 1}, {At: videoToastHold + videoToastFade, Value: 0},
-			}))
-			toast.Translate(0, toast.Keyframes("position", []ui.Keyframe{
+			}, ui.KeyframeOptions{NonMotion: true})
+			pos := ui.Keyframes([]ui.Keyframe{
 				{Value: 30}, {At: videoToastSlide, Value: 0, Ease: ui.EaseOut},
 				{At: videoToastHold, Value: 0}, {At: videoToastDuration, Value: 30, Ease: ui.EaseOut},
-			}))
+			})
+			toastAttrs = append(toastAttrs, ui.LiveOpacity(fade), ui.LivePose(ui.AnimatedPose{Y: pos}))
 		}
+		toast := ui.Box().Key(f.start).Style(toastAttrs...).Material(glass.Blur{Radius: 25}).PassThrough(true)
+		toast.Children(func() {
+			ui.Text(f.text).Style(s.FontSize(22), s.TextColor(d.toastText), s.TextAlign(s.Center), s.MaxWidth(func() float32 { return c.Size().Get().Width - 220 }), s.Padding(20, 32), s.Radius(18), s.BorderWidth(1), s.BorderColor(d.toastBorder), s.Background(d.toastFill)).Role(ui.RoleStatus).PassThrough(true)
+		})
 	})
 }
 
-func (v *View) videoCelebration(c *ui.Context, f videoDetailFeedback) {
+func (v *View) videoCelebration(f videoDetailFeedback) {
 	colors := v.Theme.Colors.Accent
 	ink := paint(colors.Soft)
-	layer := ui.Box(c.Key(f.start)).Absolute().Left(0).Top(0).Fill().Center().PassThrough().ZIndex(100).
-		RadialGradient(ui.RadialGradient{Stops: []ui.GradientStop{
-			{Color: withAlpha(colors.Primary, 0x13)}, {Color: ui.Transparent, At: 0.60},
-		}})
-	if !c.Preferences().ReduceMotion {
-		layer.Opacity(layer.Keyframes("fade", []ui.Keyframe{
+	layerAttrs := []s.Attr{
+		s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+		s.Align(s.Center), s.Justify(s.Center), s.ZIndex(100),
+		ui.GradientFill(ui.RadialGradient{Stops: []ui.GradientStop{
+			{Color: withAlpha(colors.Primary, 0x13)}, {Color: s.Transparent, At: 0.60},
+		}}),
+	}
+	if !v.reduceMotionEnabled() {
+		fade := ui.Keyframes([]ui.Keyframe{
 			{Value: 0}, {At: 450 * time.Millisecond, Value: 1},
 			{At: 1260 * time.Millisecond, Value: 1}, {At: 1800 * time.Millisecond, Value: 0},
-		}))
-		scale := layer.Keyframes("scale", []ui.Keyframe{
+		}, ui.KeyframeOptions{NonMotion: true})
+		scale := ui.Keyframes([]ui.Keyframe{
 			{Value: 0.6}, {At: 450 * time.Millisecond, Value: 1.08},
 			{At: 1260 * time.Millisecond, Value: 1}, {At: 1800 * time.Millisecond, Value: 1.12},
 		})
-		layer.Scale(scale, scale)
+		layerAttrs = append(layerAttrs, ui.LiveOpacity(fade), ui.LivePose(ui.AnimatedPose{Scale: scale}))
 	}
+	layer := ui.Box().Key(f.start).Style(layerAttrs...).PassThrough(true)
 	icons := f.icons
 	if len(icons) == 0 {
 		icons = []string{"check"}
 	}
 	layer.Children(func() {
-		ui.Column(c).Gap(26).AlignItems(ui.Center).PassThrough().Children(func() {
-			ui.Row(c).Gap(35).PassThrough().Children(func() {
+		ui.Column().Style(s.Gap(26), s.Align(s.Center)).PassThrough(true).Children(func() {
+			ui.Row().Style(s.Gap(35)).PassThrough(true).Children(func() {
 				for _, icon := range icons {
-					ui.Box(c).Size(90, 90).PassThrough().Children(func() {
-						ui.Icon(c, v.Assets.Icon(icon)).Absolute().Top(0).Left(0).Fill().Cache().Blur(15).
-							TextColor(withAlpha(colors.Primary, 0x80)).PassThrough()
-						ui.Icon(c, v.Assets.Icon(icon)).Fill().TextColor(ink).PassThrough()
+					ui.Box().Style(s.Width(90), s.Height(90)).PassThrough(true).Children(func() {
+						ui.Icon(v.Assets.Icon(icon)).Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.TextColor(withAlpha(colors.Primary, 0x80))).Blur(15).
+							PassThrough(true)
+						ui.Icon(v.Assets.Icon(icon)).Style(s.Width(s.Fill), s.Height(s.Fill), s.TextColor(ink)).PassThrough(true)
 					})
 				}
 			})
-			ui.Text(c, f.text).FontSize(26).LetterSpacing(4).TextColor(ink).Role(ui.RoleStatus).PassThrough()
+			ui.Text(f.text).Style(s.FontSize(26), s.LetterSpacing(4), s.TextColor(ink)).Role(ui.RoleStatus).PassThrough(true)
 		})
 	})
 }

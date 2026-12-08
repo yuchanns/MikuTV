@@ -278,12 +278,12 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 		t.Fatal("About page missing one of Licenses / Privacy / Project action buttons")
 	}
 	// Verify light appearance renders About page cleanly with light brand variant.
-	view.Theme = theme.DefaultLight()
+	view.SetTheme(theme.DefaultLight())
 	tester.Frame()
 	if !tester.HasText("MikuTV") {
 		t.Fatal("About page did not render cleanly under light appearance")
 	}
-	view.Theme = theme.Default()
+	view.SetTheme(theme.Default())
 	tester.Frame()
 
 	// 2. Open Open Source Licenses drawer and verify build, compact plugin license list (without plugin LICENSE bodies), and dynamic dependencies.
@@ -316,6 +316,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 
 	state.Focus = app.ShowLicenses
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -324,7 +325,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
-	if view.activeScroll == nil || view.activeScroll.Y <= 0 {
+	if view.activeScroll == nil || view.activeScroll.Y() <= 0 {
 		t.Fatal("Down key did not scroll license document")
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -336,6 +337,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 	// 3. Open Project Home frameless QR modal and dismiss cleanly.
 	state.Focus = app.ShowProjectHome
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()

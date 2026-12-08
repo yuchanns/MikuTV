@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/plugin"
@@ -37,10 +38,24 @@ func themePickerOptionID(id string) app.FocusID {
 
 type appearanceSettingsUI struct {
 	pickerSlot      app.ThemeSlot
-	pickerScroll    ui.ScrollState
-	languageScroll  ui.ScrollState
+	pickerScroll    *ui.ScrollState
+	languageScroll  *ui.ScrollState
 	failedThemeID   string
 	failedThemeName string
+}
+
+func (u *appearanceSettingsUI) pickerScrollState() *ui.ScrollState {
+	if u.pickerScroll == nil {
+		u.pickerScroll = ui.NewScrollState()
+	}
+	return u.pickerScroll
+}
+
+func (u *appearanceSettingsUI) languageScrollState() *ui.ScrollState {
+	if u.languageScroll == nil {
+		u.languageScroll = ui.NewScrollState()
+	}
+	return u.languageScroll
 }
 
 func (v *View) appearanceSnapshot() app.AppearanceSnapshot {
@@ -88,11 +103,11 @@ func (v *View) hoverPreviewEnabled() bool {
 	return v.Appearance.HoverPreview()
 }
 
-func (v *View) reduceMotionEnabled(c *ui.Context) bool {
+func (v *View) reduceMotionEnabled() bool {
 	if v.Appearance != nil && v.Appearance.ReduceMotion() {
 		return true
 	}
-	return c != nil && c.Preferences().ReduceMotion
+	return v.sysReduceMotionSig != nil && v.sysReduceMotionSig.Peek()
 }
 
 func appearanceRowForSlot(slot app.ThemeSlot) app.FocusID {
@@ -155,7 +170,7 @@ func (v *View) localeSnapshot() app.LocaleSnapshot {
 
 func (v *View) openLanguagePicker(focusID string) {
 	snap := v.localeSnapshot()
-	v.appearanceUI.languageScroll = ui.ScrollState{}
+	v.appearanceUI.languageScrollState().ScrollTo(0, 0)
 	target := strings.TrimSpace(focusID)
 	if target == "" {
 		target = snap.Selection
@@ -254,7 +269,7 @@ func (v *View) openThemePicker(focusThemeID string) {
 func (v *View) openThemePickerForSlot(slot app.ThemeSlot, focusThemeID string) {
 	snap := v.appearanceSnapshot()
 	v.appearanceUI.pickerSlot = slot
-	v.appearanceUI.pickerScroll = ui.ScrollState{}
+	v.appearanceUI.pickerScrollState().ScrollTo(0, 0)
 	target := focusThemeID
 	if target == "" {
 		target = selectedIDForSlot(snap, slot)
@@ -340,270 +355,300 @@ func (v *View) selectThemeOption(opt app.ThemeOption) {
 
 type appearanceSettingsPage struct{}
 
-func (appearanceSettingsPage) Render(c *ui.Context, p *PageContext) {
+func (appearanceSettingsPage) Render(p *PageContext) {
 	v := p.host
-	l := p.Assets.Text.Appearance
-	snap := v.appearanceSnapshot()
-	localeSnap := v.localeSnapshot()
-	p.region("content", nil)
+	ui.Dynamic(func() {
+		v.appearanceSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l := p.Assets.Text.Appearance
+		snap := v.appearanceSnapshot()
+		localeSnap := v.localeSnapshot()
+		p.region("content", nil)
 
-	langNote := l.LanguageCustomNote
-	langValue := localeSnap.ActiveName
-	if strings.EqualFold(localeSnap.Selection, app.LocaleModeSystem) || localeSnap.Selection == "" {
-		langNote = l.LanguageSystemNote
-		if localeSnap.ActiveName != "" {
-			langValue = l.LanguageSystem + " \u00b7 " + localeSnap.ActiveName
+		langNote := l.LanguageCustomNote
+		langValue := localeSnap.ActiveName
+		if strings.EqualFold(localeSnap.Selection, app.LocaleModeSystem) || localeSnap.Selection == "" {
+			langNote = l.LanguageSystemNote
+			if localeSnap.ActiveName != "" {
+				langValue = l.LanguageSystem + " \u00b7 " + localeSnap.ActiveName
+			} else {
+				langValue = l.LanguageSystem
+			}
+		}
+
+		lightName := snap.LightName
+		if lightName == "" {
+			lightName = theme.DefaultLight().Name
+		}
+		darkName := snap.DarkName
+		if darkName == "" {
+			darkName = theme.Default().Name
+		}
+
+		lightNote := l.LightThemeNote
+		darkNote := l.DarkThemeNote
+		if snap.ActiveSlot == app.ThemeSlotLight {
+			lightNote = l.LightThemeActiveNote
 		} else {
-			langValue = l.LanguageSystem
+			darkNote = l.DarkThemeActiveNote
 		}
-	}
 
-	lightName := snap.LightName
-	if lightName == "" {
-		lightName = theme.DefaultLight().Name
-	}
-	darkName := snap.DarkName
-	if darkName == "" {
-		darkName = theme.Default().Name
-	}
+		p.settingsSectionHeader(l.Title, l.Intro)
 
-	lightNote := l.LightThemeNote
-	darkNote := l.DarkThemeNote
-	if snap.ActiveSlot == app.ThemeSlotLight {
-		lightNote = l.LightThemeActiveNote
-	} else {
-		darkNote = l.DarkThemeActiveNote
-	}
-
-	p.settingsSectionHeader(c, l.Title, l.Intro)
-
-	p.settingsValueRow(c, appearanceLanguageRow, "globe", l.LanguageLabel, langNote, langValue, func() {
-		v.openLanguagePicker("")
-	})
-	p.settingsValueRow(c, appearanceModeRow, "sparkles", l.ModeLabel, p.appearanceModeNote(snap.Mode), p.appearanceModeLabel(snap.Mode), func() {
-		v.openAppearanceModePicker()
-	})
-	p.settingsValueRow(c, appearanceLightThemeRow, "sun", l.LightThemeLabel, lightNote, lightName, func() {
-		v.openThemePickerForSlot(app.ThemeSlotLight, "")
-	})
-	p.settingsValueRow(c, appearanceDarkThemeRow, "moon", l.DarkThemeLabel, darkNote, darkName, func() {
-		v.openThemePickerForSlot(app.ThemeSlotDark, "")
-	})
-	p.settingsToggleRow(c, appearanceHoverPreviewRow, "series", l.HoverPreviewLabel, l.HoverPreviewNote, snap.HoverPreview, func() {
-		if v.Appearance != nil {
-			if err := v.Appearance.SetHoverPreview(!snap.HoverPreview); err != nil {
-				v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+		p.settingsValueRow(appearanceLanguageRow, "globe", l.LanguageLabel, langNote, langValue, func() {
+			v.openLanguagePicker("")
+		})
+		p.settingsValueRow(appearanceModeRow, "sparkles", l.ModeLabel, p.appearanceModeNote(snap.Mode), p.appearanceModeLabel(snap.Mode), func() {
+			v.openAppearanceModePicker()
+		})
+		p.settingsValueRow(appearanceLightThemeRow, "sun", l.LightThemeLabel, lightNote, lightName, func() {
+			v.openThemePickerForSlot(app.ThemeSlotLight, "")
+		})
+		p.settingsValueRow(appearanceDarkThemeRow, "moon", l.DarkThemeLabel, darkNote, darkName, func() {
+			v.openThemePickerForSlot(app.ThemeSlotDark, "")
+		})
+		p.settingsToggleRow(appearanceHoverPreviewRow, "series", l.HoverPreviewLabel, l.HoverPreviewNote, snap.HoverPreview, func() {
+			if v.Appearance != nil {
+				if err := v.Appearance.SetHoverPreview(!snap.HoverPreview); err != nil {
+					v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+				}
 			}
-		}
-	})
-	p.settingsToggleRow(c, appearanceReduceMotionRow, "brand", l.ReduceMotionLabel, l.ReduceMotionNote, snap.ReduceMotion, func() {
-		if v.Appearance != nil {
-			if err := v.Appearance.SetReduceMotion(!snap.ReduceMotion); err != nil {
-				v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+		})
+		p.settingsToggleRow(appearanceReduceMotionRow, "brand", l.ReduceMotionLabel, l.ReduceMotionNote, snap.ReduceMotion, func() {
+			if v.Appearance != nil {
+				if err := v.Appearance.SetReduceMotion(!snap.ReduceMotion); err != nil {
+					v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+				}
 			}
-		}
+		})
 	})
 }
 
 type languagePickerPage struct{}
 
-func (languagePickerPage) Render(c *ui.Context, p *PageContext) {
+func (languagePickerPage) Render(p *PageContext) {
 	v := p.host
-	l, colors, d := p.Assets.Text.Appearance, p.Theme.Colors, p.uiColors()
-	snap := v.localeSnapshot()
-	p.region("modal", nil)
+	ui.Dynamic(func() {
+		v.appearanceSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l, colors, d := p.Assets.Text.Appearance, p.Theme.Colors, p.uiColors()
+		snap := v.localeSnapshot()
+		p.region("modal", nil)
 
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "APPEARANCE \u00b7 LANGUAGE", l.LanguagePickerTitle, "", l.LanguagePickerSubtitle)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.drawerHeader("APPEARANCE \u00b7 LANGUAGE", l.LanguagePickerTitle, "", l.LanguagePickerSubtitle)
 
-		ui.Scroll(c.Key("language-picker-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&v.appearanceUI.languageScroll).Padding(4, 6, 12, 6).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				systemSelected := strings.EqualFold(snap.Selection, app.LocaleModeSystem) || snap.Selection == ""
-				systemMeta := ""
-				if snap.ActiveName != "" && systemSelected {
-					systemMeta = snap.ActiveName
-				}
-				p.drawerOptionRow(c, languagePickerOptionID(app.LocaleModeSystem), "modal", l.LanguageSystem, systemMeta, systemSelected, func() {
-					v.selectLanguageOption(app.LocaleModeSystem, l.LanguageSystem)
-				})
-
-				for _, option := range snap.Options {
-					opt := option
-					id := languagePickerOptionID(opt.ID)
-					selected := !systemSelected && strings.EqualFold(snap.Selection, opt.ID)
-					meta := l.LanguageBuiltinNote
-					if !opt.Bundled {
-						meta = l.LanguagePluginNote
-						if opt.Language != "" {
-							meta = opt.Language + " \u00b7 " + l.LanguagePluginNote
-						}
+			ui.ScrollView().Key("language-picker-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(4, 6, 12, 6)).TrackScroll(v.appearanceUI.languageScrollState()).Children(func() {
+				ui.Column().Style(style.Width(style.Fill)).Children(func() {
+					systemSelected := strings.EqualFold(snap.Selection, app.LocaleModeSystem) || snap.Selection == ""
+					systemMeta := ""
+					if snap.ActiveName != "" && systemSelected {
+						systemMeta = snap.ActiveName
 					}
-					p.drawerOptionRow(c, id, "modal", opt.Name, meta, selected, func() {
-						v.selectLanguageOption(opt.ID, opt.Name)
+					p.drawerOptionRow(languagePickerOptionID(app.LocaleModeSystem), "modal", l.LanguageSystem, systemMeta, systemSelected, func() {
+						v.selectLanguageOption(app.LocaleModeSystem, l.LanguageSystem)
 					})
-				}
 
-				if len(snap.Options) <= 2 {
-					ui.Text(c, l.LanguageBuiltinOnlyHint).FillWidth().Margin(14, 4, 6, 4).
-						FontSize(17).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
-				}
+					for _, option := range snap.Options {
+						opt := option
+						id := languagePickerOptionID(opt.ID)
+						selected := !systemSelected && strings.EqualFold(snap.Selection, opt.ID)
+						meta := l.LanguageBuiltinNote
+						if !opt.Bundled {
+							meta = l.LanguagePluginNote
+							if opt.Language != "" {
+								meta = opt.Language + " \u00b7 " + l.LanguagePluginNote
+							}
+						}
+						p.drawerOptionRow(id, "modal", opt.Name, meta, selected, func() {
+							v.selectLanguageOption(opt.ID, opt.Name)
+						})
+					}
 
-				ui.Box(c).Height(18)
-				p.styledButton(c, l.DiscoverMoreLanguages, "search", languagePickerDiscoverBtn, "modal", func() {
-					v.openDiscoverLanguagesFromPicker()
-				}, buttonAppearance{
-					height: 54, padding: 24, radius: 13, fontSize: 19, fontWeight: 500, iconSize: 20, iconGap: 10,
-					focusShadow: true,
-					background:  d.secondaryFill, foreground: paint(colors.Text.Primary), border: d.secondaryBorder,
+					if len(snap.Options) <= 2 {
+						ui.Text(l.LanguageBuiltinOnlyHint).Style(style.Width(style.Fill), style.Margin(14, 4, 6, 4), style.FontSize(17), style.LineHeight(1.6), style.TextColor(paint(colors.Text.Muted)))
+					}
+
+					ui.Box().Style(style.Height(18))
+					p.styledButton(l.DiscoverMoreLanguages, "search", languagePickerDiscoverBtn, "modal", func() {
+						v.openDiscoverLanguagesFromPicker()
+					}, buttonAppearance{
+						height: 54, padding: 24, radius: 13, fontSize: 19, fontWeight: 500, iconSize: 20, iconGap: 10,
+						focusShadow: true,
+						background:  d.secondaryFill, foreground: paint(colors.Text.Primary), border: d.secondaryBorder,
+					})
 				})
 			})
-		})
 
-		p.drawerFooter(c, p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
+			p.drawerFooter(p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
+		})
 	})
 }
 
 type appearanceModePickerPage struct{}
 
-func (appearanceModePickerPage) Render(c *ui.Context, p *PageContext) {
+func (appearanceModePickerPage) Render(p *PageContext) {
 	v := p.host
-	l := p.Assets.Text.Appearance
-	snap := v.appearanceSnapshot()
-	p.region("modal", nil)
+	ui.Dynamic(func() {
+		v.appearanceSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l := p.Assets.Text.Appearance
+		snap := v.appearanceSnapshot()
+		p.region("modal", nil)
 
-	choices := [...]struct {
-		mode  app.AppearanceMode
-		label string
-	}{
-		{app.AppearanceModeSystem, l.ModeSystem},
-		{app.AppearanceModeLight, l.ModeLight},
-		{app.AppearanceModeDark, l.ModeDark},
-	}
+		choices := [...]struct {
+			mode  app.AppearanceMode
+			label string
+		}{
+			{app.AppearanceModeSystem, l.ModeSystem},
+			{app.AppearanceModeLight, l.ModeLight},
+			{app.AppearanceModeDark, l.ModeDark},
+		}
 
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "APPEARANCE \u00b7 MODE", l.ModePickerTitle, "", l.ModePickerSubtitle)
-		ui.Column(c).FillWidth().Grow(1).Children(func() {
-			for _, choice := range choices {
-				ch := choice
-				p.drawerOptionRow(c, appearanceModeOptionID(ch.mode), "modal", ch.label, "", snap.Mode == ch.mode, func() {
-					if v.Appearance != nil {
-						if err := v.Appearance.SetMode(ch.mode); err != nil {
-							v.showSettingsFeedback(p.Assets.Text.SaveFailed)
-							p.State.Back()
-							return
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.drawerHeader("APPEARANCE \u00b7 MODE", l.ModePickerTitle, "", l.ModePickerSubtitle)
+			ui.Column().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+				for _, choice := range choices {
+					ch := choice
+					p.drawerOptionRow(appearanceModeOptionID(ch.mode), "modal", ch.label, "", snap.Mode == ch.mode, func() {
+						if v.Appearance != nil {
+							if err := v.Appearance.SetMode(ch.mode); err != nil {
+								v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+								p.State.Back()
+								return
+							}
 						}
-					}
-					p.State.Back()
-					p.State.Focus, v.reveal = appearanceModeRow, true
-					v.showSettingsFeedback(fmt.Sprintf(l.ModeAppliedToast, ch.label))
-				})
-			}
+						p.State.Back()
+						p.State.Focus, v.reveal = appearanceModeRow, true
+						v.showSettingsFeedback(fmt.Sprintf(l.ModeAppliedToast, ch.label))
+					})
+				}
+			})
+			p.drawerFooter(p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
 		})
-		p.drawerFooter(c, p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
 	})
 }
 
 type themePickerPage struct{}
 
-func (themePickerPage) Render(c *ui.Context, p *PageContext) {
+func (themePickerPage) Render(p *PageContext) {
 	v := p.host
-	l, colors, d := p.Assets.Text.Appearance, p.Theme.Colors, p.uiColors()
-	snap := v.appearanceSnapshot()
-	slot := v.appearanceUI.pickerSlot
-	selectedID := selectedIDForSlot(snap, slot)
+	ui.Dynamic(func() {
+		v.appearanceSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l, colors, d := p.Assets.Text.Appearance, p.Theme.Colors, p.uiColors()
+		snap := v.appearanceSnapshot()
+		slot := v.appearanceUI.pickerSlot
+		selectedID := selectedIDForSlot(snap, slot)
 
-	eyebrow, title, subtitle := "APPEARANCE \u00b7 NIGHT THEME", l.DarkPickerTitle, l.DarkPickerSubtitle
-	if slot == app.ThemeSlotLight {
-		eyebrow, title, subtitle = "APPEARANCE \u00b7 DAY THEME", l.LightPickerTitle, l.LightPickerSubtitle
-	}
+		eyebrow, title, subtitle := "APPEARANCE \u00b7 NIGHT THEME", l.DarkPickerTitle, l.DarkPickerSubtitle
+		if slot == app.ThemeSlotLight {
+			eyebrow, title, subtitle = "APPEARANCE \u00b7 DAY THEME", l.LightPickerTitle, l.LightPickerSubtitle
+		}
 
-	p.region("modal", nil)
+		p.region("modal", nil)
 
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, eyebrow, title, "", subtitle)
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.drawerHeader(eyebrow, title, "", subtitle)
 
-		ui.Scroll(c.Key("theme-picker-scroll")).FillWidth().Grow(1).MinHeight(0).
-			TrackScroll(&v.appearanceUI.pickerScroll).Padding(4, 6, 12, 6).Children(func() {
-			ui.Column(c).FillWidth().Children(func() {
-				for _, option := range snap.Options {
-					opt := option
-					id := themePickerOptionID(opt.ID)
-					selected := strings.EqualFold(selectedID, opt.ID)
-					sub := l.InstalledDarkThemeNote
-					if opt.Bundled {
-						if opt.Dark {
-							sub = l.BuiltinDarkThemeNote
-						} else {
-							sub = l.BuiltinLightThemeNote
+			ui.ScrollView().Key("theme-picker-scroll").Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Padding(4, 6, 12, 6)).TrackScroll(v.appearanceUI.pickerScrollState()).Children(func() {
+				ui.Column().Style(style.Width(style.Fill)).Children(func() {
+					for _, option := range snap.Options {
+						opt := option
+						id := themePickerOptionID(opt.ID)
+						selected := strings.EqualFold(selectedID, opt.ID)
+						sub := l.InstalledDarkThemeNote
+						if opt.Bundled {
+							if opt.Dark {
+								sub = l.BuiltinDarkThemeNote
+							} else {
+								sub = l.BuiltinLightThemeNote
+							}
+						} else if !opt.Dark {
+							sub = l.InstalledLightThemeNote
 						}
-					} else if !opt.Dark {
-						sub = l.InstalledLightThemeNote
+						p.renderThemeOptionRow(id, "modal", opt, sub, selected, func() {
+							v.selectThemeOption(opt)
+						})
 					}
-					p.renderThemeOptionRow(c, id, "modal", opt, sub, selected, func() {
-						v.selectThemeOption(opt)
+
+					if len(snap.Options) <= 2 {
+						ui.Text(l.BuiltinOnlyHint).Style(style.Width(style.Fill), style.Margin(14, 4, 6, 4), style.FontSize(17), style.LineHeight(1.6), style.TextColor(paint(colors.Text.Muted)))
+					}
+
+					ui.Box().Style(style.Height(18))
+					p.styledButton(l.DiscoverMoreThemes, "search", themePickerDiscoverBtn, "modal", func() {
+						v.openDiscoverThemesFromPicker()
+					}, buttonAppearance{
+						height: 54, padding: 24, radius: 13, fontSize: 19, fontWeight: 500, iconSize: 20, iconGap: 10,
+						focusShadow: true,
+						background:  d.secondaryFill, foreground: paint(colors.Text.Primary), border: d.secondaryBorder,
 					})
-				}
-
-				if len(snap.Options) <= 2 {
-					ui.Text(c, l.BuiltinOnlyHint).FillWidth().Margin(14, 4, 6, 4).
-						FontSize(17).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
-				}
-
-				ui.Box(c).Height(18)
-				p.styledButton(c, l.DiscoverMoreThemes, "search", themePickerDiscoverBtn, "modal", func() {
-					v.openDiscoverThemesFromPicker()
-				}, buttonAppearance{
-					height: 54, padding: 24, radius: 13, fontSize: 19, fontWeight: 500, iconSize: 20, iconGap: 10,
-					focusShadow: true,
-					background:  d.secondaryFill, foreground: paint(colors.Text.Primary), border: d.secondaryBorder,
 				})
 			})
-		})
 
-		p.drawerFooter(c, p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
+			p.drawerFooter(p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintApply)
+		})
 	})
 }
 
-func (p *PageContext) renderThemeOptionRow(c *ui.Context, id app.FocusID, region string, opt app.ThemeOption, sub string, selected bool, action func()) {
-	colors, d := p.Theme.Colors, p.uiColors()
-	focused := p.paintFocus() == id
-	bg, fg, subFg := ui.Transparent, paint(colors.Text.Primary), paint(colors.Text.Muted)
-	border := d.subtleBorder
-	if selected {
-		bg = withAlpha(colors.Accent.Primary, 0x16)
-		border = withAlpha(colors.Accent.Primary, 0x44)
-	}
-	if focused {
-		bg, fg, subFg = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
-		if !p.Theme.Dark {
-			border = d.focusBorder
-		} else {
-			border = ui.Transparent
-		}
-	}
-	btn := ui.Button(c.Key(string(id)), "").Label(opt.Name).FillWidth().Height(94).
-		Margin(0, 0, 12, 0).Padding(0, 20).Radius(14).Border(1, border).
-		Background(bg).TextColor(fg).
-		OnClick(func() { p.dispatch(action) })
-	p.addVideoFocusShadow(btn, focused)
-	p.animateFocus(btn, bg, fg)
+func (p *PageContext) renderThemeOptionRow(id app.FocusID, region string, opt app.ThemeOption, sub string, selected bool, action func()) {
+	btn := ui.Button("").Key(string(id)).Label(opt.Name).Style(
+		style.Width(style.Fill), style.Height(94), style.Margin(0, 0, 12, 0), style.Padding(0, 20), style.Radius(14), style.BorderWidth(1),
+		ui.Animate(&focusColorShadowTransition),
+		p.videoFocusShadowStyle(id),
+		style.Dynamic(func() style.Attr {
+			th := p.currentTheme()
+			col, dd := th.Colors, deriveColors(th)
+			bg, fg := style.Transparent, paint(col.Text.Primary)
+			border := dd.subtleBorder
+			if selected {
+				bg = withAlpha(col.Accent.Primary, 0x16)
+				border = withAlpha(col.Accent.Primary, 0x44)
+			}
+			if p.isFocused(id) {
+				bg, fg = paint(col.Focus.Background), paint(col.Focus.Foreground)
+				if !th.Dark {
+					border = dd.focusBorder
+				} else {
+					border = style.Transparent
+				}
+			}
+			return style.Of(style.BorderColor(border), style.Background(bg), style.TextColor(fg))
+		}),
+	).OnClick(func() { p.dispatch(action) })
 	p.bind(btn, id, region)
 	btn.Children(func() {
-		ui.Row(c).Fill().Gap(18).AlignItems(ui.Center).Children(func() {
-			p.renderThemeSwatches(c, opt.Swatches, 84, 52, 9)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, opt.Name).FontSize(23).FontWeight(500).SingleLine()
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(18), style.Align(style.Center)).Children(func() {
+			p.renderThemeSwatches(opt.Swatches, 84, 52, 9)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+				ui.Text(opt.Name).Style(style.FontSize(23), style.FontWeight(500), style.SingleLine(true))
 				if sub != "" {
-					ui.Text(c, sub).FontSize(16).SingleLine().TextColor(subFg)
+					ui.Text(sub).Style(style.FontSize(16), style.SingleLine(true), style.TextColor(func() style.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return deriveColors(th).focusSubtext
+						}
+						return paint(th.Colors.Text.Muted)
+					}))
 				}
 			})
 			if selected {
-				checkColor := paint(colors.Accent.Soft)
-				if focused {
-					checkColor = paint(colors.Focus.Foreground)
-				}
-				ui.Icon(c, p.Assets.Icon("check")).Size(22, 22).Shrink(0).TextColor(checkColor)
+				ui.Icon(p.Assets.Icon("check")).Style(style.Width(22), style.Height(22), style.NoShrink(true), style.TextColor(func() style.Color {
+					th := p.currentTheme()
+					if p.isFocused(id) {
+						return paint(th.Colors.Focus.Foreground)
+					}
+					return paint(th.Colors.Accent.Soft)
+				}))
 			}
 		})
 	})
@@ -611,43 +656,49 @@ func (p *PageContext) renderThemeOptionRow(c *ui.Context, id app.FocusID, region
 
 // renderThemeSwatches draws a 2x3 palette swatch grid matching the visual spec
 // ([Canvas, Panel, CardStart] on top, [Accent.Primary, Accent.Soft, Text.Primary] on bottom).
-func (p *PageContext) renderThemeSwatches(c *ui.Context, swatches [6]theme.Color, width, height, radius float32) {
+func (p *PageContext) renderThemeSwatches(swatches [6]theme.Color, width, height, radius float32) {
 	if swatches[0] == 0 && swatches[3] == 0 {
 		return
 	}
 	d := p.uiColors()
-	ui.Column(c).Size(width, height).Shrink(0).Radius(radius).Clip().Border(1, d.subtleBorder).Children(func() {
-		ui.Row(c).FillWidth().Grow(1).Children(func() {
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[0]))
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[1]))
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[2]))
+	ui.Column().Style(style.Width(width), style.Height(height), style.NoShrink(true), style.Radius(radius), style.Overflow(style.Clip), style.BorderWidth(1), style.BorderColor(d.subtleBorder)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[0])))
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[1])))
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[2])))
 		})
-		ui.Row(c).FillWidth().Grow(1).Children(func() {
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[3]))
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[4]))
-			ui.Box(c).Grow(1).FillHeight().Background(paint(swatches[5]))
+		ui.Row().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[3])))
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[4])))
+			ui.Box().Style(style.Grow(1), style.Height(style.Fill), style.Background(paint(swatches[5])))
 		})
 	})
 }
 
 type themeErrorPage struct{}
 
-func (themeErrorPage) Render(c *ui.Context, p *PageContext) {
+func (themeErrorPage) Render(p *PageContext) {
 	v := p.host
-	l := p.Assets.Text.Appearance
+	ui.Dynamic(func() {
+		v.appearanceSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l := p.Assets.Text.Appearance
 
-	p.region("theme-error-actions", nil)
+		p.region("theme-error-actions", nil)
 
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "APPEARANCE \u00b7 ERROR", "palette", l.ErrorTitle, l.ErrorBody)
-		ui.Row(c.Key("theme-error-actions")).Margin(36, 0, 0, 0).Gap(16).Children(func() {
-			p.styledButton(c, l.ErrorReselect, "", themeErrorReselectBtn, "theme-error-actions", func() {
-				p.State.Back()
-				v.openThemePickerForSlot(v.appearanceUI.pickerSlot, "")
-			}, p.framelessButtonAppearance())
-			p.styledButton(c, l.ErrorReturn, "", app.CloseModal, "theme-error-actions", func() {
-				p.State.Back()
-			}, p.framelessButtonAppearance())
+		ui.Column().Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
+			p.framelessHeader("APPEARANCE \u00b7 ERROR", "palette", l.ErrorTitle, l.ErrorBody)
+			ui.Row().Key("theme-error-actions").Style(style.Margin(36, 0, 0, 0), style.Gap(16)).Children(func() {
+				p.styledButton(l.ErrorReselect, "", themeErrorReselectBtn, "theme-error-actions", func() {
+					p.State.Back()
+					v.openThemePickerForSlot(v.appearanceUI.pickerSlot, "")
+				}, p.framelessButtonAppearance())
+				p.styledButton(l.ErrorReturn, "", app.CloseModal, "theme-error-actions", func() {
+					p.State.Back()
+				}, p.framelessButtonAppearance())
+			})
 		})
 	})
 }

@@ -6,17 +6,18 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
 )
 
 const (
-	seriesIndexBackFocus   app.FocusID = "series-index/back"
-	seriesIndexResetFocus  app.FocusID = "series-index/reset"
-	seriesIndexEmptyReset  app.FocusID = "series-index/empty-reset"
-	seriesIndexRetryFocus  app.FocusID = "series-index/retry"
-	seriesIndexMoreRetry   app.FocusID = "series-index/more-retry"
+	seriesIndexBackFocus  app.FocusID = "series-index/back"
+	seriesIndexResetFocus app.FocusID = "series-index/reset"
+	seriesIndexEmptyReset app.FocusID = "series-index/empty-reset"
+	seriesIndexRetryFocus app.FocusID = "series-index/retry"
+	seriesIndexMoreRetry  app.FocusID = "series-index/more-retry"
 
 	seriesIndexHeaderRegion  = "series-index/header"
 	seriesIndexFiltersRegion = "series-index/filters"
@@ -55,7 +56,7 @@ func (v *View) backFromSeriesIndex() bool {
 	if v.State.Area != app.ContentArea || scroll == nil {
 		return false
 	}
-	if scroll.Y > 0 {
+	if scroll.Y() > 0 {
 		scroll.ScrollTo(0, 0, homeReturnScroll)
 		if v.State.Focus != seriesIndexBackFocus {
 			v.moveFocus(seriesIndexBackFocus, app.Up, false)
@@ -67,7 +68,19 @@ func (v *View) backFromSeriesIndex() bool {
 
 type seriesIndexPage struct{}
 
-func (seriesIndexPage) Render(c *ui.Context, p *PageContext) {
+func (seriesIndexPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.seriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSeriesIndex()
+	})
+}
+
+func (p *PageContext) renderSeriesIndex() {
 	catalog := p.host.Series
 	if catalog == nil {
 		return
@@ -78,58 +91,47 @@ func (seriesIndexPage) Render(c *ui.Context, p *PageContext) {
 
 	text, colors := p.Assets.Text, p.Theme.Colors
 	rows := (len(snap.Items) + seriesIndexCols - 1) / seriesIndexCols
-	scrollY := p.scroll().Y
-	if p.active && snap.CanLoadMore() && rows > 0 {
-		gridEnd := float32(seriesIndexGridTop) + float32(rows)*seriesIndexRowStride
-		if scrollY+p.Height >= gridEnd-seriesIndexRowStride*2 {
-			catalog.LoadMoreIndex()
-			snap = catalog.Index()
-			rows = (len(snap.Items) + seriesIndexCols - 1) / seriesIndexCols
-		}
-	}
-	p.prepareSeriesIndexArtwork(snap, scrollY)
+	scroll := p.scroll()
 
-	ui.Column(c.Key("series-index-page")).FillWidth().Padding(seriesHeaderHeight, 0, screenBottomInset, 0).
-		Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.seriesSubpageHeading(c, seriesIndexBackFocus, seriesIndexHeaderRegion, text.Series.Index, text.Series.IndexNote)
-		p.seriesIndexFilterBar(c, snap)
-		ui.Row(c).FillWidth().Padding(42, 83, 25, 103).Gap(20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text.Series.Results).FontSize(26).FontWeight(500)
+	ui.Column().Key("series-index-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.seriesSubpageHeading(seriesIndexBackFocus, seriesIndexHeaderRegion, text.Series.Index, text.Series.IndexNote)
+		p.seriesIndexFilterBar(snap)
+		ui.Row().Style(s.Width(s.Fill), s.Padding(42, 83, 25, 103), s.Gap(20), s.Align(s.Center)).Children(func() {
+			ui.Text(text.Series.Results).Style(s.FontSize(26), s.FontWeight(500))
 			if snap.Loaded {
-				ui.Text(c, fmt.Sprintf(text.Series.WorksCount, snap.DisplayTotal())).FontSize(18).
-					Translate(0, 2).TextColor(paint(colors.Text.Muted))
+				ui.Textf(text.Series.WorksCount, snap.DisplayTotal()).Style(s.FontSize(18), s.TextColor(paint(colors.Text.Muted)), s.Y(2))
 			}
 		})
 		switch {
 		case snap.Phase == app.CatalogIdle || (snap.Phase == app.CatalogLoading && len(snap.Items) == 0):
-			p.seriesStateBlock(c, "search", text.Series.Loading, "", "", "", "", seriesIndexStatusRegion, nil)
+			p.seriesStateBlock("search", text.Series.Loading, "", "", "", "", seriesIndexStatusRegion, nil)
 			return
 		case snap.Phase == app.CatalogFailed && len(snap.Items) == 0:
-			p.seriesStateBlock(c, "search", text.Series.LoadFailed, p.requestError(snap.Error), text.Retry, "refresh", seriesIndexRetryFocus, seriesIndexStatusRegion, func() {
+			p.seriesStateBlock("search", text.Series.LoadFailed, p.requestError(snap.Error), text.Retry, "refresh", seriesIndexRetryFocus, seriesIndexStatusRegion, func() {
 				catalog.RetryIndex()
 			})
 			return
 		case snap.Phase == app.CatalogCanceled && len(snap.Items) == 0:
-			p.seriesStateBlock(c, "search", text.CanceledTitle, "", text.Retry, "refresh", seriesIndexRetryFocus, seriesIndexStatusRegion, func() {
+			p.seriesStateBlock("search", text.CanceledTitle, "", text.Retry, "refresh", seriesIndexRetryFocus, seriesIndexStatusRegion, func() {
 				catalog.RetryIndex()
 			})
 			return
 		case len(snap.Items) == 0:
-			p.seriesStateBlock(c, "search", text.Series.NoFilterResults, text.Series.NoFilterNote,
+			p.seriesStateBlock("search", text.Series.NoFilterResults, text.Series.NoFilterNote,
 				text.Series.Reset, "refresh", seriesIndexEmptyReset, seriesIndexStatusRegion, func() {
 					catalog.ResetIndexFilters()
 				})
 			return
 		}
-		p.seriesIndexGrid(c, snap, scrollY)
+		p.seriesIndexGrid(snap, scroll, rows, catalog)
 		if snap.Appending && snap.Phase == app.CatalogLoading {
-			ui.Row(c).FillWidth().Padding(20, 83, 12, 103).Center().Children(func() {
-				ui.Text(c, text.LoadingTitle).FontSize(20).TextColor(paint(colors.Text.Muted))
+			ui.Row().Style(s.Width(s.Fill), s.Padding(20, 83, 12, 103), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(text.LoadingTitle).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Muted)))
 			})
 		} else if snap.Appending && snap.Phase == app.CatalogFailed {
-			ui.Row(c).FillWidth().Padding(20, 83, 12, 103).Gap(18).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, text.Series.MoreFailed).FontSize(20).TextColor(paint(colors.Status.Error.Foreground))
-				p.button(c, text.Retry, seriesIndexMoreRetry, seriesIndexStatusRegion, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Padding(20, 83, 12, 103), s.Gap(18), s.Align(s.Center)).Children(func() {
+				ui.Text(text.Series.MoreFailed).Style(s.FontSize(20), s.TextColor(paint(colors.Status.Error.Foreground)))
+				p.button(text.Retry, seriesIndexMoreRetry, seriesIndexStatusRegion, func() {
 					catalog.RetryIndex()
 				})
 			})
@@ -137,83 +139,92 @@ func (seriesIndexPage) Render(c *ui.Context, p *PageContext) {
 	})
 }
 
-func (p *PageContext) seriesSubpageHeading(c *ui.Context, backFocus app.FocusID, region, title, note string) {
+func (p *PageContext) seriesSubpageHeading(backFocus app.FocusID, region, title, note string) {
 	colors := p.Theme.Colors
-	focused := p.paintFocus() == backFocus
-	bg, fg := ui.Transparent, paint(colors.Text.Secondary)
-	if focused {
-		bg, fg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	ui.Column(c).FillWidth().Padding(37, 83, 0, 103).Children(func() {
-		backBtn := ui.Button(c.Key(string(backFocus)), "").Label(p.sourceSearchSeriesLabel()).
-			Height(40).Padding(0, 10).Radius(8).Border(0, ui.Transparent).Background(bg).TextColor(fg).AlignSelf(ui.Start).
+	ui.Column().Style(s.Width(s.Fill), s.Padding(37, 83, 0, 103)).Children(func() {
+		backBtn := ui.Button("").Key(string(backFocus)).Label(p.sourceSearchSeriesLabel()).
+			Style(
+				s.Height(40), s.Padding(0, 10), s.Radius(8), s.BorderWidth(0), s.BorderColor(s.Transparent), s.AlignSelf(s.Start),
+				s.Dynamic(func() s.Attr {
+					if p.isFocused(backFocus) {
+						return s.Of(s.Background(paint(colors.Focus.Background)), s.TextColor(paint(colors.Focus.Foreground)))
+					}
+					return s.Of(s.Background(s.Transparent), s.TextColor(paint(colors.Text.Secondary)))
+				}),
+				ui.Animate(&focusColorTransition),
+			).
 			OnClick(func() { p.dispatch(func() { p.State.Back() }) })
-		p.animateFocus(backBtn, bg, fg)
 		p.bind(backBtn, backFocus, region)
 		backBtn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon("back")).Size(20, 20)
-				ui.Text(c, p.sourceSearchSeriesLabel()).FontSize(19)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("back")).Style(s.Width(20), s.Height(20))
+				ui.Text(p.sourceSearchSeriesLabel()).Style(s.FontSize(19))
 			})
 		})
-		ui.Text(c, title).Margin(14, 0, 16, 0).FontSize(51).FontWeight(550).LetterSpacing(1)
-		ui.Text(c, note).FontSize(22).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
+		ui.Text(title).Style(s.Margin(14, 0, 16, 0), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1))
+		ui.Text(note).Style(s.FontSize(22), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Muted)))
 	})
 }
 
-func (p *PageContext) seriesIndexFilterBar(c *ui.Context, snap app.SeriesIndexSnapshot) {
+func (p *PageContext) seriesIndexFilterBar(snap app.SeriesIndexSnapshot) {
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Series
-	ui.Row(c.Key("series-index-filters")).FillWidth().Padding(37, 83, 0, 103).Gap(14).AlignItems(ui.Center).Children(func() {
+	ui.Row().Key("series-index-filters").Style(s.Width(s.Fill), s.Padding(37, 83, 0, 103), s.Gap(14), s.Align(s.Center)).Children(func() {
 		for _, group := range snap.FilterGroups {
 			activeLabel := seriesActiveFilterLabel(group, snap.Filters[group.Key])
 			label := group.Label + " \u00b7 " + activeLabel
 			id := seriesIndexFilterFocus(group.Key)
-			focused := p.paintFocus() == id
-			bg, fg, border := d.subtleFill, paint(colors.Text.Secondary), paint(colors.Border.Subtle)
+			baseBg, baseFg, baseBorder := d.subtleFill, paint(colors.Text.Secondary), paint(colors.Border.Subtle)
 			if snap.Filters[group.Key] != "" {
-				bg = withAlpha(colors.Accent.Primary, 0x18)
-				fg = paint(colors.Accent.Soft)
-				border = withAlpha(colors.Accent.Primary, 0x55)
-			}
-			if focused {
-				bg, fg, border = paint(colors.Focus.Background), paint(colors.Focus.Foreground), ui.Transparent
+				baseBg = withAlpha(colors.Accent.Primary, 0x18)
+				baseFg = paint(colors.Accent.Soft)
+				baseBorder = withAlpha(colors.Accent.Primary, 0x55)
 			}
 			groupKey := group.Key
-			btn := ui.Button(c.Key(string(id)), "").Label(label).Height(51).Padding(0, 19).Radius(25).
-				Border(1, border).Background(bg).TextColor(fg).Shrink(0).
+			btn := ui.Button("").Key(string(id)).Label(label).Style(
+				s.Height(51), s.Padding(0, 19), s.Radius(25), s.BorderWidth(1), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					if p.isFocused(id) {
+						return s.Of(s.Background(paint(colors.Focus.Background)), s.TextColor(paint(colors.Focus.Foreground)), s.BorderColor(s.Transparent))
+					}
+					return s.Of(s.Background(baseBg), s.TextColor(baseFg), s.BorderColor(baseBorder))
+				}),
+				ui.Animate(&focusColorTransition),
+			).
 				OnClick(func() {
 					p.dispatch(func() {
 						p.openSeriesFilterModal(groupKey)
 					})
 				})
-			p.animateFocus(btn, bg, fg)
 			p.bind(btn, id, seriesIndexFiltersRegion)
 			btn.Children(func() {
-				ui.Row(c).Gap(11).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, label).FontSize(19).SingleLine()
-					ui.Icon(c, p.Assets.Icon("down")).Size(18, 18)
+				ui.Row().Style(s.Gap(11), s.Align(s.Center)).Children(func() {
+					ui.Text(label).Style(s.FontSize(19), s.SingleLine(true))
+					ui.Icon(p.Assets.Icon("down")).Style(s.Width(18), s.Height(18))
 				})
 			})
 		}
-		resetFocused := p.paintFocus() == seriesIndexResetFocus
-		rBg, rFg := ui.Transparent, paint(colors.Text.Secondary)
-		if resetFocused {
-			rBg, rFg = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-		}
-		resetBtn := ui.Button(c.Key(string(seriesIndexResetFocus)), "").Label(text.Reset).
-			Height(46).Padding(0, 14).Margin(0, 0, 0, 12).Radius(10).Border(0, ui.Transparent).
-			Background(rBg).TextColor(rFg).Shrink(0).
+		resetBtn := ui.Button("").Key(string(seriesIndexResetFocus)).Label(text.Reset).
+			Style(
+				s.Height(46), s.Padding(0, 14), s.Margin(0, 0, 0, 12), s.Radius(10),
+				s.BorderWidth(0), s.BorderColor(s.Transparent), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					if p.isFocused(seriesIndexResetFocus) {
+						return s.Of(s.Background(paint(colors.Focus.Background)), s.TextColor(paint(colors.Focus.Foreground)))
+					}
+					return s.Of(s.Background(s.Transparent), s.TextColor(paint(colors.Text.Secondary)))
+				}),
+				ui.Animate(&focusColorTransition),
+			).
 			OnClick(func() {
 				p.dispatch(func() {
 					p.host.Series.ResetIndexFilters()
 				})
 			})
-		p.animateFocus(resetBtn, rBg, rFg)
 		p.bind(resetBtn, seriesIndexResetFocus, seriesIndexFiltersRegion)
 		resetBtn.Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, p.Assets.Icon("refresh")).Size(18, 18)
-				ui.Text(c, text.Reset).FontSize(18).SingleLine()
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(p.Assets.Icon("refresh")).Style(s.Width(18), s.Height(18))
+				ui.Text(text.Reset).Style(s.FontSize(18), s.SingleLine(true))
 			})
 		})
 	})
@@ -317,43 +328,65 @@ func (p *PageContext) prepareSeriesIndexArtwork(snap app.SeriesIndexSnapshot, sc
 	p.host.Catalog.PrepareArtwork(urls)
 }
 
-func (p *PageContext) seriesIndexGrid(c *ui.Context, snap app.SeriesIndexSnapshot, scrollY float32) {
+func (p *PageContext) seriesIndexGrid(snap app.SeriesIndexSnapshot, scroll *ui.ScrollState, rows int, catalog *app.SeriesCatalog) {
 	total := len(snap.Items)
-	rows := (total + seriesIndexCols - 1) / seriesIndexCols
-	first, end := visibleItemRange(scrollY-seriesIndexGridTop, p.Height, seriesIndexRowStride, rows, 1)
-	focusedRow := -1
-	for i, entry := range snap.Items {
-		if p.State.Focus == seriesIndexCardFocus(entry.Item.Ref) {
-			focusedRow = i / seriesIndexCols
-			break
-		}
-	}
 	cardWidth := (p.Width - 103 - 83 - float32(seriesIndexCols-1)*seriesIndexGapX) / seriesIndexCols
 	gridHeight := float32(rows)*seriesIndexRowStride - seriesIndexGapY
-	ui.Box(c.Key("series-index-grid")).FillWidth().Height(max(gridHeight, 0)).Children(func() {
-		drawRow := func(row int) {
-			start := row * seriesIndexCols
-			limit := min(start+seriesIndexCols, total)
-			top := float32(row) * seriesIndexRowStride
-			ui.Row(c.Key("series-index-row/"+strconv.Itoa(row))).Absolute().
-				Top(top).Left(103).Right(83).Height(seriesIndexCardH).Gap(seriesIndexGapX).Children(func() {
-				for i := start; i < limit; i++ {
-					entry := snap.Items[i]
-					p.seriesCard(c, seriesIndexCardFocus(entry.Item.Ref), seriesIndexGridRegion, entry,
-						cardWidth, seriesIndexCoverH, seriesIndexCardH, 21, 15)
-				}
-			})
-		}
-		for row := first; row < end; row++ {
-			drawRow(row)
-		}
-		if focusedRow >= 0 {
-			for row := max(0, focusedRow-1); row < min(rows, focusedRow+2); row++ {
-				if row < first || row >= end {
-					drawRow(row)
-				}
+
+	type indexWindowKey struct {
+		first      int
+		end        int
+		focusedRow int
+	}
+	windowKey := func() indexWindowKey {
+		scrollY := scroll.Y()
+		first, end := visibleItemRange(scrollY-seriesIndexGridTop, p.Height, seriesIndexRowStride, rows, 1)
+		focusedRow := -1
+		focus := p.host.focusSig.Get()
+		for i, entry := range snap.Items {
+			if focus == seriesIndexCardFocus(entry.Item.Ref) {
+				focusedRow = i / seriesIndexCols
+				break
 			}
 		}
+		return indexWindowKey{first: first, end: end, focusedRow: focusedRow}
+	}
+	ui.Watch(windowKey, func(_ indexWindowKey, _ indexWindowKey) {
+		scrollY := scroll.Y()
+		p.prepareSeriesIndexArtwork(snap, scrollY)
+		if p.active && snap.CanLoadMore() && rows > 0 {
+			gridEnd := float32(seriesIndexGridTop) + float32(rows)*seriesIndexRowStride
+			if scrollY+p.Height >= gridEnd-seriesIndexRowStride*2 {
+				catalog.LoadMoreIndex()
+			}
+		}
+	})
+
+	ui.Box().Key("series-index-grid").Style(s.Width(s.Fill), s.Height(max(gridHeight, 0))).Children(func() {
+		ui.DynamicOn(windowKey, func(k indexWindowKey) {
+			drawRow := func(row int) {
+				start := row * seriesIndexCols
+				limit := min(start+seriesIndexCols, total)
+				top := float32(row) * seriesIndexRowStride
+				ui.Row().Key("series-index-row/"+strconv.Itoa(row)).Style(s.Position(s.Absolute), s.Top(top), s.Left(103), s.Right(83), s.Height(seriesIndexCardH), s.Gap(seriesIndexGapX)).Children(func() {
+					for i := start; i < limit; i++ {
+						entry := snap.Items[i]
+						p.seriesCard(seriesIndexCardFocus(entry.Item.Ref), seriesIndexGridRegion, entry,
+							cardWidth, seriesIndexCoverH, seriesIndexCardH, 21, 15)
+					}
+				})
+			}
+			for row := k.first; row < k.end; row++ {
+				drawRow(row)
+			}
+			if k.focusedRow >= 0 {
+				for row := max(0, k.focusedRow-1); row < min(rows, k.focusedRow+2); row++ {
+					if row < k.first || row >= k.end {
+						drawRow(row)
+					}
+				}
+			}
+		})
 	})
 }
 
@@ -362,7 +395,7 @@ func (p *PageContext) openSeriesFilterModal(key string) {
 		return
 	}
 	p.host.series.filterKey = key
-	p.host.series.filterList = ui.ListState{}
+	p.host.series.filterScroll = ui.NewScrollState()
 	snap := p.host.Series.Index()
 	selectedIdx := 0
 	for _, group := range snap.FilterGroups {
@@ -386,7 +419,19 @@ func (p *PageContext) openSeriesFilterModal(key string) {
 
 type seriesIndexFilterPage struct{}
 
-func (seriesIndexFilterPage) Render(c *ui.Context, p *PageContext) {
+func (seriesIndexFilterPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.seriesSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderSeriesIndexFilter()
+	})
+}
+
+func (p *PageContext) renderSeriesIndexFilter() {
 	catalog := p.host.Series
 	if catalog == nil {
 		return
@@ -404,7 +449,7 @@ func (seriesIndexFilterPage) Render(c *ui.Context, p *PageContext) {
 	const region = "series-index-filter-modal"
 	p.region(region, nil)
 	if !found || len(group.Options) == 0 {
-		p.button(c, p.Assets.Text.Close, app.CloseModal, region, func() { p.State.Back() })
+		p.button(p.Assets.Text.Close, app.CloseModal, region, func() { p.State.Back() })
 		return
 	}
 	modalText := p.Assets.Text.Modal
@@ -417,20 +462,24 @@ func (seriesIndexFilterPage) Render(c *ui.Context, p *PageContext) {
 		eyebrow = "FILTER \u00b7 " + key
 	}
 	meta := fmt.Sprintf(modalText.CurrentPrefix, seriesActiveFilterLabel(group, curVal))
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, eyebrow, group.Label, meta, p.Assets.Text.Series.IndexNote)
-		list := &p.host.series.filterList
-		list.Key = func(index int) any { return group.Options[index].Value }
-		ui.List(c.Key("series-filter-options"), list, len(group.Options)).FillWidth().Grow(1).
-			Padding(0, 0, 12, 0).Rows(func(row ui.ListRow) {
-			rc := row.Context
-			opt := group.Options[row.Index]
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.drawerHeader(eyebrow, group.Label, meta, p.Assets.Text.Series.IndexNote)
+		ui.List(group.Options, func(opt provider.SeriesFilterOption) string { return opt.Value }, func(opt provider.SeriesFilterOption, row ui.ListRow) {
+			idx := row.Index()
 			val := opt.Value
-			p.drawerOptionRow(rc, seriesFilterOptionFocus(row.Index), region, opt.Label, "", opt.Value == curVal, func() {
+			p.drawerOptionRow(seriesFilterOptionFocus(idx), region, opt.Label, "", opt.Value == curVal, func() {
 				p.State.Back()
 				catalog.SetIndexFilter(group.Key, val)
 			})
-		})
-		p.drawerFooter(c, modalText.HintSelect, modalText.HintApply)
+		}).Keep(func() []int {
+			focus := p.host.focusSig.Get()
+			if raw, ok := strings.CutPrefix(string(focus), "series-filter-opt/"); ok {
+				if idx, err := strconv.Atoi(raw); err == nil && idx >= 0 && idx < len(group.Options) {
+					return []int{idx}
+				}
+			}
+			return nil
+		}).TrackScroll(p.host.series.filterScrollState()).Key("series-filter-options").Style(s.Width(s.Fill), s.Grow(1), s.Padding(0, 0, 12, 0))
+		p.drawerFooter(modalText.HintSelect, modalText.HintApply)
 	})
 }

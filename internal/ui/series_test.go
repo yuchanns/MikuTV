@@ -16,15 +16,15 @@ import (
 
 type uiSeriesSession struct {
 	uiAuthSource
-	mu          sync.Mutex
-	calls       []provider.SeriesRequest
-	playCalls   []provider.PlaybackRequest
-	trackCalls  []provider.SeriesTrackRequest
-	detail      map[string]provider.MediaItem
-	plans       map[string]provider.PlaybackPlan
-	hub         provider.SeriesPage
-	index       provider.SeriesPage
-	calendar    provider.SeriesPage
+	mu         sync.Mutex
+	calls      []provider.SeriesRequest
+	playCalls  []provider.PlaybackRequest
+	trackCalls []provider.SeriesTrackRequest
+	detail     map[string]provider.MediaItem
+	plans      map[string]provider.PlaybackPlan
+	hub        provider.SeriesPage
+	index      provider.SeriesPage
+	calendar   provider.SeriesPage
 }
 
 func (s *uiSeriesSession) Browse(context.Context, provider.BrowseRequest) (provider.CollectionPage, error) {
@@ -173,12 +173,18 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, Series: series,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -198,6 +204,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 
 	// 1. Open SeriesIndex via tool button.
 	state.Focus = seriesToolIndexFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for !series.Index().Loaded {
@@ -211,6 +218,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 
 	// 2. Open Year filter modal, choose 2026 -> modal closes and filter applies.
 	state.Focus = seriesIndexFilterFocus("year")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -231,6 +239,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 	// 3. Open Series Detail from Index grid card -> Back restores exact card focus!
 	cardFocus := seriesIndexCardFocus(ref1)
 	state.Focus = cardFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()
@@ -253,6 +262,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 
 	// 5. Open SeriesCalendar -> Left/Right switches day immediately -> open Detail from row -> Back restores!
 	state.Focus = seriesToolCalendarFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for !series.Calendar().Loaded {
@@ -264,6 +274,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 		t.Fatalf("expected SeriesCalendar day 0, got page=%s selected=%d", state.Page, series.Calendar().Selected)
 	}
 	state.Focus = seriesCalendarDayFocus(0)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
@@ -274,6 +285,7 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 	tester.Frame()
 	showFocus := seriesCalendarShowFocus(ref1)
 	state.Focus = showFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain()
@@ -320,7 +332,7 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 		Video:  provider.PlaybackTrack{Resource: provider.PlaybackResource{URLs: []string{"https://example.test/ep.mp4"}}, ContentType: "video/mp4"},
 	}
 	hero := provider.SeriesEntry{
-		Item: provider.MediaItem{Ref: ref, Title: "Demon Blade Arc", Category: "Anime"},
+		Item:  provider.MediaItem{Ref: ref, Title: "Demon Blade Arc", Category: "Anime"},
 		Badge: "2 / 3", Score: "9.7", Status: "Updated to EP 2",
 	}
 	sess := &uiSeriesSession{
@@ -356,7 +368,7 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 			"ss47836:cid-2": {
 				ItemID: "aid-2", PartID: "cid-2", Duration: 180,
 				Access: provider.VideoAccessPreview, PreviewRestriction: provider.PlaybackMembership,
-				Streams: []provider.PlaybackStream{directStream},
+				Streams:  []provider.PlaybackStream{directStream},
 				Episodes: segments,
 			},
 		},
@@ -383,19 +395,29 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
 
 	clock := player.Status{HasFrame: true, Duration: 1440}
 	playback := app.NewPlayback(catalog, player.Engine{
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	t.Cleanup(playback.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, Series: series,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -416,6 +438,7 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 
 	// 1. Direct play from Series Hub Hero opens Player and hydrates playable episodes (skipping upcoming EP 3).
 	state.Focus = seriesHeroPlayFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for playback.State().Loading {
@@ -449,6 +472,7 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 
 	// 4. Open Series Detail -> Episodes tab: clicking upcoming EP 3 shows notice; clicking EP 2 plays directly.
 	state.Focus = seriesHeroDetailFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for view.videoDetail.loading {
@@ -460,10 +484,12 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 		t.Fatalf("expected VideoDetail for ss47836, got page=%s ref=%+v", state.Page, view.videoDetail.item.Ref)
 	}
 	view.videoDetail.tab = videoDetailEpisodes
+	view.Notify()
 	tester.Frame()
 
 	// Click upcoming EP 3 -> stays on VideoDetail with EpisodeUpcomingNotice feedback toast.
 	state.Focus = videoSegmentFocus(2)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -473,6 +499,7 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 
 	// Click playable EP 2 -> sets detail.part=1 and opens Player at cid-2.
 	state.Focus = videoSegmentFocus(1)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for playback.State().Loading {
@@ -553,16 +580,22 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
 
 	store := uiTestKeychain{data: []byte(`{"selected":"u1","accounts":[{"account":{"id":"u1","name":"Tester"},"data":"e30="}]}`)}
-	auth := app.NewAuth(store, post, func() {}, func() {}, func() {})
+	auth := app.NewAuth(store, post, notify, notify, notify)
 	t.Cleanup(auth.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, Series: series, Auth: auth,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -589,6 +622,7 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 
 	// 1. Track from Series Hub Hero -> syncs Hub Hero, Tracked shelf, Calendar, and displays source-specific feedback!
 	state.Focus = seriesHeroTrackFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drainOne()
@@ -603,6 +637,7 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 
 	// 2. Open Series Detail -> Hero track button reflects Tracked=true -> click untracks and syncs back to Hub & Calendar!
 	state.Focus = seriesHeroDetailFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for view.videoDetail.loading {
@@ -614,6 +649,7 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 		t.Fatalf("expected detail to load Tracked=true, got %+v", view.videoDetail.item.VideoDetails)
 	}
 	state.Focus = videoDetailTrack
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drainOne()
@@ -688,11 +724,17 @@ func TestSeriesHubBackdropFollowsFocusedCard(t *testing.T) {
 			}
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
-	series := app.NewSeriesCatalog(post, func() {})
+	series := app.NewSeriesCatalog(post, notify)
 	t.Cleanup(series.Close)
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, Series: series,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -712,6 +754,7 @@ func TestSeriesHubBackdropFollowsFocusedCard(t *testing.T) {
 
 	// Focus second card in Picks shelf -> Hero title/synopsis & featuredRef switch to s2.
 	state.Focus = seriesCardFocus("picks", ref2)
+	view.Notify()
 	tester.Frame()
 	if view.series.featuredRef != ref2 || !tester.HasText("Second synopsis") {
 		t.Fatalf("focusing second picks card did not update hero: featured=%+v", view.series.featuredRef)
@@ -719,6 +762,7 @@ func TestSeriesHubBackdropFollowsFocusedCard(t *testing.T) {
 
 	// Move focus up to Hero Play button -> featuredRef retains s2 so Hero buttons operate on s2.
 	state.Focus = seriesHeroPlayFocus
+	view.Notify()
 	tester.Frame()
 	if view.series.featuredRef != ref2 || !tester.HasText("Second synopsis") {
 		t.Fatalf("moving focus to Hero buttons lost featured picks card: featured=%+v", view.series.featuredRef)
@@ -726,6 +770,7 @@ func TestSeriesHubBackdropFollowsFocusedCard(t *testing.T) {
 
 	// Focus Tracked shelf card -> Hero follows s3.
 	state.Focus = seriesCardFocus("tracked", ref3)
+	view.Notify()
 	tester.Frame()
 	if view.series.featuredRef != ref3 || !tester.HasText("Tracked synopsis") {
 		t.Fatalf("focusing tracked card did not update hero: featured=%+v", view.series.featuredRef)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -18,7 +19,7 @@ func (s *playbackView) openPanel(v *View, panel app.FocusID) {
 	if panel == playerLine && v.Playback != nil && v.Playback.State().Failure != "" {
 		returnFocus = playerStatusLine
 	}
-	s.panel, s.returnFocus, s.panelScroll = panel, returnFocus, ui.ScrollState{}
+	s.panel, s.returnFocus, s.panelScroll = panel, returnFocus, ui.NewScrollState()
 	s.controlFocus = ""
 	state := app.PlaybackState{}
 	if v.Playback != nil {
@@ -48,8 +49,8 @@ func (s *playbackView) openPanel(v *View, panel app.FocusID) {
 		d := detail.videoDiscussion()
 		v.State.Focus = d.firstFocus(true, detail.item.VideoDetails)
 		if !d.hotLoaded && !d.showLatest && d.cancel == nil && d.root == nil {
-			d.listRows.ScrollTo(0, ui.Start)
-			p := v.context(v.State.Location, true, playerDrawerWidth, 1080)
+			d.scrollListTo(0, style.Start)
+			p := v.context(v.State.Location, v.focus.currentScope(), true, playerDrawerWidth, 1080)
 			p.loadVideoDiscussion(d, 0)
 		}
 	case playerSpeed:
@@ -84,6 +85,9 @@ func (s *playbackView) openPanel(v *View, panel app.FocusID) {
 		v.State.Focus = playerPanelExit
 	}
 	v.reveal = true
+	if v.dispatching == 0 && !s.stepping {
+		v.NotifyPlayback()
+	}
 }
 
 func (s *playbackView) closePanel(v *View) {
@@ -91,9 +95,12 @@ func (s *playbackView) closePanel(v *View) {
 	s.panel = ""
 	if v.Playback != nil && v.Playback.State().Failure != "" && returnFocus == playerStatusLine {
 		v.State.Focus, v.reveal = playerStatusLine, true
-		return
+	} else {
+		s.restoreControl(v, returnFocus)
 	}
-	s.restoreControl(v, returnFocus)
+	if v.dispatching == 0 && !s.stepping {
+		v.NotifyPlayback()
+	}
 }
 
 const playerPanelExit app.FocusID = "player/panel-exit"
@@ -119,7 +126,7 @@ func currentPlaybackChapter(chapters []provider.PlaybackChapter, position float6
 	return 0
 }
 
-func (p *PageContext) playbackChapters(c *ui.Context, state app.PlaybackState) {
+func (p *PageContext) playbackChapters(state app.PlaybackState) {
 	v, s := p.host, &p.host.player
 	chapters := state.Resolution.Plan.Chapters
 	position := state.Position
@@ -137,26 +144,25 @@ func (p *PageContext) playbackChapters(c *ui.Context, state app.PlaybackState) {
 	cardHeight := cardWidth * 9 / 16
 	colors, text := p.Theme.Colors, p.Assets.Text.Playback
 	p.region(playerChapterGroup, focusEdges{})
-	ui.Column(c).Absolute().Bottom(237).Left(playerInset).Right(playerInset).Gap(22).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, text.Chapters).FontSize(25).FontWeight(500).LetterSpacing(1).Translate(0, -2).
-					TextColor(paint(colors.Playback.Foreground))
+	ui.Column().Style(style.Position(style.Absolute), style.Bottom(237), style.Left(playerInset), style.Right(playerInset), style.Gap(22)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Text(text.Chapters).Style(style.FontSize(25), style.FontWeight(500), style.LetterSpacing(1), style.TextColor(paint(colors.Playback.Foreground)), style.Y(-2))
+
 				if !s.selectingChapter {
-					ui.Icon(c, p.Assets.Icon("detail/back")).Size(24, 24).Rotate(90).TextColor(paint(colors.Accent.Soft))
+					ui.Icon(p.Assets.Icon("detail/back")).Style(style.Width(24), style.Height(24), style.Rotate(90), style.TextColor(paint(colors.Accent.Soft)))
 				}
 			})
-			ui.RichText(c,
-				ui.Span{Text: fmt.Sprintf("%02d", focused+1), Color: paint(colors.Playback.Foreground)},
-				ui.Span{Text: fmt.Sprintf(" / %02d", len(chapters)), Color: paint(colors.Playback.Secondary)},
-			).FontSize(17).FontFeatures("tnum")
+			ui.RichText(func() {
+				ui.Text(fmt.Sprintf("%02d", focused+1)).Style(style.TextColor(paint(colors.Playback.Foreground)))
+				ui.Text(fmt.Sprintf(" / %02d", len(chapters))).Style(style.TextColor(paint(colors.Playback.Secondary)))
+			}).Style(style.FontSize(17), style.FontFeatures("tnum"))
 		})
-		ui.Row(c).FillWidth().Padding(6, 0, 8, 0).Gap(24).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Padding(6, 0, 8, 0), style.Gap(24)).Children(func() {
 			for i := first; i < last; i++ {
 				chapter := chapters[i]
 				id := playerChapterID(i)
-				button := ui.Button(c.Key(string(id)), "").Label(chapter.Title).Padding(0, 0).
-					Width(cardWidth).Shrink(0).Background(ui.Transparent).Border(0, ui.Transparent).
+				button := ui.Button("").Key(string(id)).Label(chapter.Title).Style(style.Padding(0, 0), style.Width(cardWidth), style.NoShrink(true), style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent)).
 					IgnoreInput(!s.selectingChapter).
 					OnClick(func() {
 						p.dispatch(func() {
@@ -188,36 +194,42 @@ func (p *PageContext) playbackChapters(c *ui.Context, state app.PlaybackState) {
 						return true
 					})
 				}
+				selecting := s.selectingChapter
+				isCurrent := i == current
 				button.Children(func() {
-					ui.Column(c).FillWidth().Gap(15).Children(func() {
-						card := ui.Box(c).FillWidth().Height(cardHeight).Radius(12).Background(withAlpha(colors.Overlay.PlayerBottom, 0xe8))
-						focusedCard := s.selectingChapter && p.paintFocus() == id
-						if focusedCard {
-							card.Shadow(0, 0, 0, 4, paint(colors.Focus.Ring))
-						}
+					ui.Column().Style(style.Width(style.Fill), style.Gap(15)).Children(func() {
+						card := ui.Box().Style(
+							style.Width(style.Fill), style.Height(cardHeight), style.Radius(12),
+							style.Background(withAlpha(colors.Overlay.PlayerBottom, 0xe8)),
+							style.Dynamic(func() style.Attr {
+								if selecting && p.isFocused(id) {
+									return style.Shadow(style.BoxShadow{Spread: 4, Color: paint(colors.Focus.Ring)})
+								}
+								return style.Attr{}
+							}),
+						)
 						card.Children(func() {
-							ui.Box(c).Fill().Radius(12).Clip().Children(func() {
+							ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Radius(12), style.Overflow(style.Clip)).Children(func() {
 								art := p.catalogCover(chapter.ImageURL)
 								if art == nil {
 									art = p.catalogCover(s.current().item.CoverURL)
 								}
 								if art != nil {
-									ui.Image(c, art).Fill().Fit(ui.Cover)
+									ui.Image(art).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
 								}
-								ui.Box(c).Absolute().Left(0).Bottom(0).FillWidth().Height(cardHeight/2).
-									Gradient(ui.Transparent, withAlpha(colors.Overlay.PlayerBottom, 0xcc), 180)
-								ui.Text(c, playbackTime(chapter.Start)).Absolute().Left(18).Bottom(16).
-									FontSize(19).FontFeatures("tnum").TextColor(paint(colors.Playback.Foreground))
+								ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Bottom(0), style.Width(style.Fill), style.Height(cardHeight/2), ui.GradientFill(ui.LinearGradient{From: style.Transparent, To: withAlpha(colors.Overlay.PlayerBottom, 0xcc), Angle: 180}))
+								ui.Text(playbackTime(chapter.Start)).Style(style.Position(style.Absolute), style.Left(18), style.Bottom(16), style.FontSize(19), style.FontFeatures("tnum"), style.TextColor(paint(colors.Playback.Foreground)))
 							})
 						})
-						ink := paint(colors.Playback.Secondary)
-						if focusedCard {
-							ink = paint(colors.Playback.Foreground)
-						} else if i == current {
-							ink = paint(colors.Accent.Soft)
-						}
-						ui.Text(c, chapter.Title).Margin(0, 2).Height(32).FontSize(22).LineHeight(32.0 / 22).
-							MaxLines(1).TextColor(ink)
+						ui.Text(chapter.Title).Style(style.Margin(0, 2), style.Height(32), style.FontSize(22), style.LineHeight(32.0/22), style.MaxLines(1), style.TextColor(func() style.Color {
+							if selecting && p.isFocused(id) {
+								return paint(colors.Playback.Foreground)
+							}
+							if isCurrent {
+								return paint(colors.Accent.Soft)
+							}
+							return paint(colors.Playback.Secondary)
+						}))
 					})
 				})
 			}
@@ -225,36 +237,60 @@ func (p *PageContext) playbackChapters(c *ui.Context, state app.PlaybackState) {
 	})
 }
 
-func (p *PageContext) playbackSeekPreview(c *ui.Context, state app.PlaybackState, poster string) {
-	s, colors := &p.host.player, p.Theme.Colors
-	progress := playbackFraction(s.scrubPosition, playbackTimelineDuration(state, s.current().item))
-	left := min(max(playerInset, playerInset+(p.Width-2*playerInset)*progress-122), p.Width-playerInset-245)
-	ui.Column(c).Absolute().Bottom(249).Left(left).Width(245).Padding(8).Gap(8).Radius(13).
-		Background(paint(colors.Surface.Raised)).Children(func() {
-		if image := s.content.thumbnail(p.host, s.scrubPosition); image != nil {
-			ui.Image(c, image).FillWidth().Height(119).Fit(ui.Cover).Radius(8)
-		} else if image := p.catalogCover(poster); image != nil {
-			ui.Image(c, image).FillWidth().Height(119).Fit(ui.Cover).Radius(8)
+func (p *PageContext) playbackSeekPreview(state app.PlaybackState, poster string) {
+	v, s := p.host, &p.host.player
+	thumbMemo := ui.NewMemo(func() ui.ImageSource {
+		hud := v.pbHudSig.Get()
+		v.catalogSig.Get()
+		if img := s.content.thumbnail(v, hud.ScrubPosition); img != nil {
+			return img
 		}
-		ui.Row(c).FillWidth().Padding(4, 8).Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, playbackTime(s.scrubPosition)).Shrink(0).FontSize(16).TextColor(paint(colors.Playback.Foreground))
-			ui.Text(c, s.current().item.Title).Shrink(1).MaxLines(1).FontSize(16).TextColor(paint(colors.Playback.Foreground))
+		if img := p.catalogCover(poster); img != nil {
+			return img
+		}
+		return nil
+	})
+	ui.Column().Style(
+		style.Position(style.Absolute), style.Bottom(249),
+		style.Left(func() style.Length {
+			hud := v.pbHudSig.Get()
+			v.pbMediaSig.Get()
+			cur := state
+			if v.Playback != nil {
+				cur = v.Playback.State()
+			}
+			progress := playbackFraction(hud.ScrubPosition, playbackTimelineDuration(cur, s.current().item))
+			return style.Px(min(max(playerInset, playerInset+(p.Width-2*playerInset)*progress-122), p.Width-playerInset-245))
+		}),
+		style.Width(245), style.Padding(8), style.Gap(8), style.Radius(13),
+		style.Background(func() style.Color { return paint(p.currentTheme().Colors.Surface.Raised) }),
+	).Children(func() {
+		ui.Show(func() bool { return thumbMemo.Get() != nil }, func() {
+			ui.Image(thumbMemo).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(119), style.Radius(8))
+		})
+		fg := func() style.Color { return paint(p.currentTheme().Colors.Playback.Foreground) }
+		ui.Row().Style(style.Width(style.Fill), style.Padding(4, 8), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Text(func() string { return playbackTime(v.pbHudSig.Get().ScrubPosition) }).Style(style.NoShrink(true), style.FontSize(16), style.TextColor(fg))
+			ui.Text(func() string {
+				v.pbMediaSig.Get()
+				return s.current().item.Title
+			}).Style(style.Shrink(1), style.MaxLines(1), style.FontSize(16), style.TextColor(fg))
 		})
 	})
 }
 
-func (p *PageContext) playbackPanel(c *ui.Context, state app.PlaybackState, item playbackItem) {
+func (p *PageContext) playbackPanel(state app.PlaybackState, item playbackItem) {
 	s, text := &p.host.player, p.Assets.Text.Playback
 	liveMode := isLivePlayback(state, item)
 	pane := *p
 	allowDisconnectedLine := liveMode && s.panel == playerLine && state.Failure != "" && !state.LiveEnded
 	pane.active = p.active && (!playbackBlocking(state) || allowDisconnectedLine) && !s.content.overlay()
 	if s.panel == playerInfo && liveMode {
-		pane.liveRoomInfoOverlay(c, state, item)
+		pane.liveRoomInfoOverlay(state, item)
 		return
 	}
 	if s.panel == playerInfo || s.panel == playerComments {
-		pane.playbackDrawer(c, state, item)
+		pane.playbackDrawer(state, item)
 		return
 	}
 	var title, current string
@@ -292,23 +328,21 @@ func (p *PageContext) playbackPanel(c *ui.Context, state app.PlaybackState, item
 	}
 	colors, d := p.Theme.Colors, p.uiColors()
 	pane.region(playerPanelGroup, focusEdges{})
-	ui.Column(c.Key("player-popover")).Absolute().Right(popoverRight).Bottom(164).Width(popoverWidth).MaxHeight(680).
-		Radius(20).Background(d.playbackMenu).Border(1, withAlpha(colors.Playback.Foreground, 0x14)).
-		Shadow(0, 16, 60, 0, paint(colors.Overlay.Shadow)).Clip().Children(func() {
-		ui.Row(c).FillWidth().Height(66).Padding(0, 16).Gap(12).AlignItems(ui.Center).
-			Border(0, ui.Transparent).Children(func() {
-			heading := ui.Text(c, title).FontSize(24).FontWeight(550).TextColor(paint(colors.Playback.Foreground))
+	ui.Column().Key("player-popover").Style(style.Position(style.Absolute), style.Right(popoverRight), style.Bottom(164), style.Width(popoverWidth), style.MaxHeight(680), style.Radius(20), style.Background(d.playbackMenu), style.BorderWidth(1), style.BorderColor(withAlpha(colors.Playback.Foreground, 0x14)), style.Shadow(style.BoxShadow{X: 0, Y: 16, Blur: 60, Spread: 0, Color: paint(colors.Overlay.Shadow)}), style.Overflow(style.Clip)).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(66), style.Padding(0, 16), style.Gap(12), style.Align(style.Center), style.BorderWidth(0), style.BorderColor(style.Transparent)).Children(func() {
+			headingStyle := []style.Attr{style.FontSize(24), style.FontWeight(550), style.TextColor(paint(colors.Playback.Foreground))}
 			if s.panel == playerSubtitles {
-				heading.Translate(0, 4)
+				headingStyle = append(headingStyle, style.Y(4))
 			}
+			ui.Text(title).Style(headingStyle...)
 			if current != "" {
-				ui.Spacer(c).Grow(1)
-				ui.Text(c, current).FontSize(15).TextColor(paint(colors.Playback.Secondary))
+				ui.Spacer().Style(style.Grow(1))
+				ui.Text(current).Style(style.FontSize(15), style.TextColor(paint(colors.Playback.Secondary)))
 			}
 		})
-		ui.Box(c).FillWidth().Height(1).Background(withAlpha(colors.Playback.Foreground, 0x14))
-		ui.Scroll(c).FillWidth().MaxHeight(607).TrackScroll(&s.panelScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(10, 12).Gap(4).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(withAlpha(colors.Playback.Foreground, 0x14)))
+		ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(607)).TrackScroll(s.panelScrollState()).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(10, 12), style.Gap(4)).Children(func() {
 				if s.panel == playerQuality && !liveMode {
 					hint := text.QualityGuest
 					if account, signedIn := currentAccount(p.host.Auth.Accounts()); signedIn {
@@ -321,16 +355,15 @@ func (p *PageContext) playbackPanel(c *ui.Context, state app.PlaybackState, item
 							}
 						}
 					}
-					ui.Text(c, hint).FontSize(14).Margin(2, 12, 8, 12).
-						TextColor(paint(colors.Playback.Secondary))
+					ui.Text(hint).Style(style.FontSize(14), style.Margin(2, 12, 8, 12), style.TextColor(paint(colors.Playback.Secondary)))
 				}
-				pane.playbackOptions(c, state)
+				pane.playbackOptions(state)
 			})
 		})
 	})
 }
 
-func (p *PageContext) liveRoomInfoOverlay(c *ui.Context, state app.PlaybackState, current playbackItem) {
+func (p *PageContext) liveRoomInfoOverlay(state app.PlaybackState, current playbackItem) {
 	v, s, colors, text := p.host, &p.host.player, p.Theme.Colors, p.Assets.Text
 	entry, _ := p.State.Current()
 	canFollow := entry.Capabilities.Has(provider.FollowCreator) && current.item.Creator != nil
@@ -343,20 +376,18 @@ func (p *PageContext) liveRoomInfoOverlay(c *ui.Context, state app.PlaybackState
 	if desc == "" {
 		desc = text.Playback.RoomEmptyDesc
 	}
-	p.renderPlayerFrameless(c, "live-room-info", 860, func() {
-		p.framelessHeader(c, "LIVE \u00b7 ROOM INFO", "live", current.item.Title, "")
-		ui.Row(c).FillWidth().Gap(30).AlignItems(ui.Start).Children(func() {
-			coverBox := ui.Box(c.Key("live-room-cover")).Size(256, 144).Shrink(0).Radius(14).Clip().
-				Background(p.uiColors().coverFill)
+	p.renderPlayerFrameless("live-room-info", 860, func() {
+		p.framelessHeader("LIVE \u00b7 ROOM INFO", "live", current.item.Title, "")
+		ui.Row().Style(style.Width(style.Fill), style.Gap(30), style.Align(style.Start)).Children(func() {
+			coverBox := ui.Box().Key("live-room-cover").Style(style.Width(256), style.Height(144), style.NoShrink(true), style.Radius(14), style.Overflow(style.Clip), style.Background(p.uiColors().coverFill))
 			coverBox.Children(func() {
 				if art := p.catalogCover(current.item.CoverURL); art != nil {
-					ui.Image(c, art).Fill().Fit(ui.Cover)
+					ui.Image(art).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
 				}
 			})
-			ui.Column(c).Grow(1).Shrink(1).Gap(10).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(10)).Children(func() {
 				if current.item.Creator != nil {
-					ui.Text(c, current.item.Creator.Name).FontSize(28).FontWeight(550).MaxLines(1).
-						TextColor(paint(colors.Text.Primary))
+					ui.Text(current.item.Creator.Name).Style(style.FontSize(28), style.FontWeight(550), style.MaxLines(1), style.TextColor(paint(colors.Text.Primary)))
 				}
 				var meta []string
 				if current.item.Category != "" {
@@ -366,37 +397,35 @@ func (p *PageContext) liveRoomInfoOverlay(c *ui.Context, state app.PlaybackState
 					meta = append(meta, catalogViews(*current.item.Views, text.Home)+" "+text.Live.Viewers)
 				}
 				if len(meta) != 0 {
-					ui.Text(c, strings.Join(meta, " \u00b7 ")).FontSize(18).TextColor(paint(colors.Accent.Soft))
+					ui.Text(strings.Join(meta, " \u00b7 ")).Style(style.FontSize(18), style.TextColor(paint(colors.Accent.Soft)))
 				}
-				ui.Text(c, desc).FillWidth().FontSize(21).LineHeight(1.7).MaxLines(4).
-					TextColor(paint(colors.Text.Secondary))
+				ui.Text(desc).Style(style.Width(style.Fill), style.FontSize(21), style.LineHeight(1.7), style.MaxLines(4), style.TextColor(paint(colors.Text.Secondary)))
 				if roomID != "" {
-					ui.Text(c, fmt.Sprintf(text.Playback.RoomNumber, roomID)).Margin(4, 0, 0, 0).
-						FontSize(16).TextColor(paint(colors.Text.Muted))
+					ui.Textf(text.Playback.RoomNumber, roomID).Style(style.Margin(4, 0, 0, 0), style.FontSize(16), style.TextColor(paint(colors.Text.Muted)))
 				}
 			})
 		})
-		ui.Row(c).Gap(16).Margin(36, 0, 0, 0).AlignSelf(ui.Start).Children(func() {
+		ui.Row().Style(style.Gap(16), style.Margin(36, 0, 0, 0), style.AlignSelf(style.Start)).Children(func() {
 			if canFollow {
 				label, icon := text.Detail.Follow, "plus"
 				if current.item.Creator.Following {
 					label, icon = text.Detail.Followed, "check"
 				}
-				p.styledButton(c, label, icon, playerRoomFollow, playerPanelGroup, p.toggleLiveFollow, p.framelessButtonAppearance())
+				p.styledButton(label, icon, playerRoomFollow, playerPanelGroup, p.toggleLiveFollow, p.framelessButtonAppearance())
 			}
-			p.styledButton(c, text.Close, "", playerPanelExit, playerPanelGroup, func() {
+			p.styledButton(text.Close, "", playerPanelExit, playerPanelGroup, func() {
 				s.closePanel(v)
 			}, p.framelessButtonAppearance())
 		})
 	})
 }
 
-func (p *PageContext) playbackOptions(c *ui.Context, state app.PlaybackState) {
+func (p *PageContext) playbackOptions(state app.PlaybackState) {
 	v, s, text := p.host, &p.host.player, p.Assets.Text.Playback
 	plan := state.Resolution.Plan
 	liveMode := isLivePlayback(state, s.current())
 	option := func(key, label, note string, selected bool, action func()) {
-		p.playbackOption(c, playbackOptionID(s.panel, key), label, note, selected, action)
+		p.playbackOption(playbackOptionID(s.panel, key), label, note, selected, action)
 	}
 	switch s.panel {
 	case playerSpeed:
@@ -486,41 +515,67 @@ func (p *PageContext) playbackOptions(c *ui.Context, state app.PlaybackState) {
 			})
 		}
 	case playerDanmaku:
-		p.playbackDanmakuOptions(c)
+		p.playbackDanmakuOptions()
 	}
 }
 
-func (p *PageContext) playbackOption(c *ui.Context, id app.FocusID, label, note string, selected bool, action func()) ui.Element {
-	colors := p.Theme.Colors
-	focus := p.paintFocus() == id
-	fill, ink, sub := ui.Transparent, paint(colors.Playback.Foreground), paint(colors.Playback.Secondary)
-	if selected {
-		fill, ink = withAlpha(colors.Playback.Foreground, 0x04), paint(colors.Accent.Soft)
-	}
-	if focus {
-		fill, ink, sub = paint(colors.Focus.Background), paint(colors.Focus.Foreground), paint(colors.Focus.Foreground)
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(label).FillWidth().MinHeight(52).Padding(9, 16).Radius(11).
-		AccessSelected(selected).Background(fill).Border(0, ui.Transparent).
+func (p *PageContext) playbackOption(id app.FocusID, label, note string, selected bool, action func()) ui.Element {
+	button := ui.Button("").Key(string(id)).Label(label).Style(
+		style.Width(style.Fill), style.MinHeight(52), style.Padding(9, 16), style.Radius(11),
+		style.BorderWidth(0), style.BorderColor(style.Transparent),
+		style.Background(func() style.Color {
+			colors := p.currentTheme().Colors
+			if p.isFocused(id) {
+				return paint(colors.Focus.Background)
+			}
+			if selected {
+				return withAlpha(colors.Playback.Foreground, 0x04)
+			}
+			return style.Transparent
+		}),
+	).AccessSelected(selected).
 		OnClick(func() { p.dispatch(action) })
 	p.bind(button, id, playerPanelGroup)
+	inkFn := func() style.Color {
+		colors := p.currentTheme().Colors
+		if p.isFocused(id) {
+			return paint(colors.Focus.Foreground)
+		}
+		if selected {
+			return paint(colors.Accent.Soft)
+		}
+		return paint(colors.Playback.Foreground)
+	}
+	subFn := func() style.Color {
+		colors := p.currentTheme().Colors
+		if p.isFocused(id) {
+			return paint(colors.Focus.Foreground)
+		}
+		return paint(colors.Playback.Secondary)
+	}
 	button.Children(func() {
-		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, label).FontSize(21).TextColor(ink).MaxLines(2)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12), style.Align(style.Center)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Text(label).Style(style.FontSize(21), style.TextColor(inkFn), style.MaxLines(2))
 				if note != "" {
-					ui.Text(c, note).FontSize(13).TextColor(sub).MaxLines(2)
+					ui.Text(note).Style(style.FontSize(13), style.TextColor(subFn), style.MaxLines(2))
 				}
 			})
 			if selected {
-				ui.Icon(c, p.Assets.Icon("check")).Size(22, 22).TextColor(ink)
+				ui.Icon(p.Assets.Icon("check")).Style(style.Width(22), style.Height(22), style.TextColor(inkFn))
 			} else if p.host.player.panel == playerQuality && note != "" {
-				icon, iconInk := "info", sub
+				icon := "info"
+				locked := false
 				audioOnly := p.host.Playback != nil && p.host.Playback.State().AudioOnly
 				if note == p.playbackLimitLabel(provider.PlaybackLogin, audioOnly) || note == p.playbackLimitLabel(provider.PlaybackMembership, audioOnly) {
-					icon, iconInk = "lock", paint(colors.Accent.Primary)
+					icon, locked = "lock", true
 				}
-				ui.Icon(c, p.Assets.Icon(icon)).Size(22, 22).TextColor(iconInk)
+				ui.Icon(p.Assets.Icon(icon)).Style(style.Width(22), style.Height(22), style.TextColor(func() style.Color {
+					if locked {
+						return paint(p.currentTheme().Colors.Accent.Primary)
+					}
+					return subFn()
+				}))
 			}
 		})
 	})
@@ -541,19 +596,17 @@ func playbackUpcomingEpisodes(state app.PlaybackState, item provider.MediaItem) 
 	return upcoming
 }
 
-func (p *PageContext) playbackDrawer(c *ui.Context, state app.PlaybackState, current playbackItem) {
+func (p *PageContext) playbackDrawer(state app.PlaybackState, current playbackItem) {
 	v, s, colors, d := p.host, &p.host.player, p.Theme.Colors, p.uiColors()
 	text := p.Assets.Text.Playback
-	drawer := ui.Column(c.Key("player-drawer")).Absolute().Top(0).Bottom(0).Right(0).Width(playerDrawerWidth).ZIndex(3).
-		Background(paint(colors.Surface.Panel)).Clip().Transition(menuTransition)
-	ui.Box(c.Key("player-drawer-edge")).Absolute().Top(0).Bottom(0).Right(playerDrawerWidth - 1).Width(1).ZIndex(3).
-		Background(paint(colors.Border.Subtle))
+	drawer := ui.Column().Key("player-drawer").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(0), style.Width(playerDrawerWidth), style.ZIndex(3), style.Background(paint(colors.Surface.Panel)), style.Overflow(style.Clip), menuTransition.attr(p.host.reduceMotionEnabled()))
+	ui.Box().Key("player-drawer-edge").Style(style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Right(playerDrawerWidth-1), style.Width(1), style.ZIndex(3), style.Background(paint(colors.Border.Subtle)))
 	if s.panel == playerComments {
 		if isLivePlayback(state, current) {
-			p.liveChatPanel(c, drawer, current)
+			p.liveChatPanel(drawer, current)
 			return
 		}
-		p.playbackDiscussion(c, drawer)
+		p.playbackDiscussion(drawer)
 		return
 	}
 	p.region(playerPanelGroup, focusEdges{})
@@ -567,18 +620,18 @@ func (p *PageContext) playbackDrawer(c *ui.Context, state app.PlaybackState, cur
 		p.bind(drawer.Focusable().Label(infoTitle), playerPanelExit, playerPanelGroup)
 	}
 	drawer.Children(func() {
-		ui.Scroll(c).Fill().TrackScroll(&s.panelScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(65, 42).Gap(22).Children(func() {
-				ui.Text(c, infoTitle).FontSize(32).FontWeight(550)
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).TrackScroll(s.panelScrollState()).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(65, 42), style.Gap(22)).Children(func() {
+				ui.Text(infoTitle).Style(style.FontSize(32), style.FontWeight(550))
 				if creator := current.item.Creator; creator != nil {
-					ui.Text(c, creator.Name).FontSize(16).Margin(5, 0, 0, 0).TextColor(paint(colors.Text.Secondary))
+					ui.Text(creator.Name).Style(style.FontSize(16), style.Margin(5, 0, 0, 0), style.TextColor(paint(colors.Text.Secondary)))
 				}
 				if current.item.Subtitle != "" {
-					synopsis := ui.Text(c, current.item.Subtitle).FontSize(22).Margin(12, 0, 0, 0).LineHeight(1.7).
-						TextColor(paint(colors.Text.Secondary))
+					synopsisStyle := []style.Attr{style.FontSize(22), style.Margin(12, 0, 0, 0), style.LineHeight(1.7), style.TextColor(paint(colors.Text.Secondary))}
 					if hasEpisodes {
-						synopsis.MaxLines(4)
+						synopsisStyle = append(synopsisStyle, style.MaxLines(4))
 					}
+					ui.Text(current.item.Subtitle).Style(synopsisStyle...)
 				}
 				if hasEpisodes {
 					episodesHeading := text.Episodes
@@ -587,13 +640,13 @@ func (p *PageContext) playbackDrawer(c *ui.Context, state app.PlaybackState, cur
 					} else if current.item.Ref.Kind == provider.Course {
 						episodesHeading = p.Assets.Text.Detail.CourseUnit
 					}
-					p.styledButton(c, episodesHeading, "following", playerPanelExit, playerPanelGroup,
+					p.styledButton(episodesHeading, "following", playerPanelExit, playerPanelGroup,
 						func() { v.moveFocus(playerEpisodeID(s.index), app.Down, true) }, buttonAppearance{
 							height: 62, padding: 27, radius: 12, fontSize: 22, iconSize: 28, iconGap: 13,
 							background: d.secondaryFill, foreground: d.secondaryText,
-						}).Margin(8, 0, 0, 0)
-					ui.Row(c).FillWidth().Margin(30, 0, 4, 0).AlignItems(ui.Baseline).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, episodesHeading).FontSize(24).TextColor(paint(colors.Text.Secondary))
+						}).Style(style.Margin(8, 0, 0, 0))
+					ui.Row().Style(style.Width(style.Fill), style.Margin(30, 0, 4, 0), style.Align(style.Baseline), style.Justify(style.SpaceBetween)).Children(func() {
+						ui.Text(episodesHeading).Style(style.FontSize(24), style.TextColor(paint(colors.Text.Secondary)))
 						total := len(s.items) + len(upcoming)
 						unlocked := 0
 						for _, row := range s.items {
@@ -602,14 +655,12 @@ func (p *PageContext) playbackDrawer(c *ui.Context, state app.PlaybackState, cur
 							}
 						}
 						if len(upcoming) > 0 || unlocked < len(s.items) {
-							ui.Text(c, fmt.Sprintf("%d / %d", unlocked, total)).FontSize(17).
-								TextColor(paint(colors.Text.Muted))
+							ui.Textf("%d / %d", unlocked, total).Style(style.FontSize(17), style.TextColor(paint(colors.Text.Muted)))
 						} else {
-							ui.Text(c, fmt.Sprintf("%d / %d", min(max(1, s.index+1), len(s.items)), len(s.items))).FontSize(17).
-								TextColor(paint(colors.Text.Muted))
+							ui.Textf("%d / %d", min(max(1, s.index+1), len(s.items)), len(s.items)).Style(style.FontSize(17), style.TextColor(paint(colors.Text.Muted)))
 						}
 					})
-					p.playbackVirtualEpisodes(c, upcoming)
+					p.playbackVirtualEpisodes(upcoming)
 				}
 			})
 		})
@@ -622,7 +673,7 @@ const (
 	playbackEpisodeStride    float32 = playbackEpisodeRowHeight + playbackEpisodeRowGap
 )
 
-func (p *PageContext) playbackVirtualEpisodes(c *ui.Context, upcoming []provider.VideoSegment) {
+func (p *PageContext) playbackVirtualEpisodes(upcoming []provider.VideoSegment) {
 	s := &p.host.player
 	total := len(s.items) + len(upcoming)
 	if total == 0 {
@@ -633,54 +684,71 @@ func (p *PageContext) playbackVirtualEpisodes(c *ui.Context, upcoming []provider
 	// window so fast scrolling never exposes blank rows.
 	const headerEstimate float32 = 420
 	const overscan = 5
-	y := s.panelScroll.Y - headerEstimate
-	first := min(total, max(0, int(y/playbackEpisodeStride)-overscan))
-	end := min(total, max(first, int((s.panelScroll.Y+p.Height)/playbackEpisodeStride)+overscan+1))
+	scroll := s.panelScrollState()
 
-	pinned := make([]int, 0, 6)
-	addPin := func(idx int) {
-		if idx < 0 || idx >= total || (idx >= first && idx < end) {
-			return
-		}
-		for _, existing := range pinned {
-			if existing == idx {
-				return
+	type episodeWindowKey struct {
+		first    int
+		end      int
+		focusIdx int
+	}
+	ui.Box().Key("player-episodes-virtual").Style(style.Width(style.Fill), style.Height(listHeight)).Children(func() {
+		ui.DynamicOn(func() episodeWindowKey {
+			scrollY := scroll.Y()
+			y := scrollY - headerEstimate
+			first := min(total, max(0, int(y/playbackEpisodeStride)-overscan))
+			end := min(total, max(first, int((scrollY+p.Height)/playbackEpisodeStride)+overscan+1))
+			focusIdx := -1
+			if raw, ok := strings.CutPrefix(string(p.host.focusSig.Get()), "player/episode/"); ok {
+				if idx, err := strconv.Atoi(raw); err == nil {
+					if idx-1 < first || idx+1 >= end {
+						focusIdx = idx
+					}
+				}
 			}
-		}
-		pinned = append(pinned, idx)
-	}
-	addPin(0)
-	addPin(total - 1)
-	addPin(s.index)
-	if raw, ok := strings.CutPrefix(string(p.State.Focus), "player/episode/"); ok {
-		if idx, err := strconv.Atoi(raw); err == nil {
-			addPin(idx - 1)
-			addPin(idx)
-			addPin(idx + 1)
-		}
-	}
+			return episodeWindowKey{first: first, end: end, focusIdx: focusIdx}
+		}, func(k episodeWindowKey) {
+			pinned := make([]int, 0, 6)
+			addPin := func(idx int) {
+				if idx < 0 || idx >= total || (idx >= k.first && idx < k.end) {
+					return
+				}
+				for _, existing := range pinned {
+					if existing == idx {
+						return
+					}
+				}
+				pinned = append(pinned, idx)
+			}
+			addPin(0)
+			addPin(total - 1)
+			addPin(s.index)
+			if k.focusIdx >= 0 {
+				addPin(k.focusIdx - 1)
+				addPin(k.focusIdx)
+				addPin(k.focusIdx + 1)
+			}
 
-	renderRow := func(idx int) {
-		top := float32(idx) * playbackEpisodeStride
-		ui.Box(c.Key(fmt.Sprintf("player/row-slot/%d", idx))).Absolute().Top(top).Left(0).Right(0).Height(playbackEpisodeRowHeight).Children(func() {
-			if idx < len(s.items) {
-				p.playbackEpisodeRow(c, s.items[idx], idx)
-			} else {
-				p.playbackUpcomingRow(c, upcoming[idx-len(s.items)], idx)
+			renderRow := func(idx int) {
+				top := float32(idx) * playbackEpisodeStride
+				ui.Box().Key(fmt.Sprintf("player/row-slot/%d", idx)).Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0), style.Height(playbackEpisodeRowHeight)).Children(func() {
+					if idx < len(s.items) {
+						p.playbackEpisodeRow(s.items[idx], idx)
+					} else {
+						p.playbackUpcomingRow(upcoming[idx-len(s.items)], idx)
+					}
+				})
+			}
+			for idx := k.first; idx < k.end; idx++ {
+				renderRow(idx)
+			}
+			for _, idx := range pinned {
+				renderRow(idx)
 			}
 		})
-	}
-	ui.Box(c.Key("player-episodes-virtual")).FillWidth().Height(listHeight).Children(func() {
-		for idx := first; idx < end; idx++ {
-			renderRow(idx)
-		}
-		for _, idx := range pinned {
-			renderRow(idx)
-		}
 	})
 }
 
-func (p *PageContext) playbackEpisodeRow(c *ui.Context, row playbackItem, index int) {
+func (p *PageContext) playbackEpisodeRow(row playbackItem, index int) {
 	v, s, colors, d := p.host, &p.host.player, p.Theme.Colors, p.uiColors()
 	id := playerEpisodeID(index)
 	title := row.label
@@ -688,26 +756,31 @@ func (p *PageContext) playbackEpisodeRow(c *ui.Context, row playbackItem, index 
 		title = row.item.Title
 	}
 	number := fmt.Sprintf("%02d", index+1)
-	selected, focused := index == s.index, p.paintFocus() == id
-	fill, ink := d.subtleFill, paint(colors.Text.Primary)
-	meta, icon := paint(colors.Text.Muted), "play"
+	selected := index == s.index
+	baseFill, baseInk := d.subtleFill, paint(colors.Text.Primary)
+	baseMeta, icon := paint(colors.Text.Muted), "play"
 	status := row.status
 	if selected {
-		fill, icon = d.subtleHoverFill, "check"
+		baseFill, icon = d.subtleHoverFill, "check"
 	} else if row.locked {
-		fill = withAlpha(colors.Surface.Raised, 0x55)
-		ink = paint(colors.Text.Muted)
-		meta = withAlpha(colors.Text.Muted, 0x99)
+		baseFill = withAlpha(colors.Surface.Raised, 0x55)
+		baseInk = paint(colors.Text.Muted)
+		baseMeta = withAlpha(colors.Text.Muted, 0x99)
 		icon = "lock"
 		if status == "" {
 			status = p.Assets.Text.Detail.EpisodeLocked
 		}
 	}
-	if focused {
-		fill, ink, meta = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(number+" "+title).FillWidth().Height(playbackEpisodeRowHeight).Radius(13).
-		Padding(14, 20).Background(fill).Border(1, d.subtleBorder).
+	button := ui.Button("").Key(string(id)).Label(number+" "+title).Style(
+		style.Width(style.Fill), style.Height(playbackEpisodeRowHeight), style.Radius(13), style.Padding(14, 20),
+		style.BorderWidth(1), style.BorderColor(d.subtleBorder),
+		style.Background(func() style.Color {
+			if p.isFocused(id) {
+				return paint(colors.Focus.Background)
+			}
+			return baseFill
+		}),
+	).
 		AccessSelected(selected).OnClick(func() {
 		p.dispatch(func() {
 			if !selected {
@@ -717,21 +790,33 @@ func (p *PageContext) playbackEpisodeRow(c *ui.Context, row playbackItem, index 
 		})
 	})
 	p.bind(button, id, playerPanelGroup)
+	inkFn := func() style.Color {
+		if p.isFocused(id) {
+			return paint(colors.Focus.Foreground)
+		}
+		return baseInk
+	}
+	metaFn := func() style.Color {
+		if p.isFocused(id) {
+			return d.focusSubtext
+		}
+		return baseMeta
+	}
 	button.Children(func() {
-		ui.Row(c).FillWidth().Gap(17).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, number).FontSize(25).FontWeight(450).TextColor(meta)
-			ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-				ui.Text(c, title).FillWidth().FontSize(20).MaxLines(1).TextColor(ink)
+		ui.Row().Style(style.Width(style.Fill), style.Gap(17), style.Align(style.Center)).Children(func() {
+			ui.Text(number).Style(style.FontSize(25), style.FontWeight(450), style.TextColor(metaFn))
+			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(4)).Children(func() {
+				ui.Text(title).Style(style.Width(style.Fill), style.FontSize(20), style.MaxLines(1), style.TextColor(inkFn))
 				if status != "" {
-					ui.Text(c, status).FillWidth().FontSize(14).MaxLines(1).TextColor(meta)
+					ui.Text(status).Style(style.Width(style.Fill), style.FontSize(14), style.MaxLines(1), style.TextColor(metaFn))
 				}
 			})
-			ui.Icon(c, p.Assets.Icon(icon)).Size(21, 21).TextColor(meta)
+			ui.Icon(p.Assets.Icon(icon)).Style(style.Width(21), style.Height(21), style.TextColor(metaFn))
 		})
 	})
 }
 
-func (p *PageContext) playbackUpcomingRow(c *ui.Context, segment provider.VideoSegment, index int) {
+func (p *PageContext) playbackUpcomingRow(segment provider.VideoSegment, index int) {
 	colors, d := p.Theme.Colors, p.uiColors()
 	number := fmt.Sprintf("%02d", index+1)
 	status := segment.Status
@@ -739,27 +824,25 @@ func (p *PageContext) playbackUpcomingRow(c *ui.Context, segment provider.VideoS
 		status = p.Assets.Text.Detail.EpisodeUpcoming
 	}
 	muted := withAlpha(colors.Text.Muted, 0xaa)
-	ui.Row(c.Key(fmt.Sprintf("player/upcoming/%d", index))).FillWidth().Height(playbackEpisodeRowHeight).Radius(13).
-		Padding(14, 20).Gap(17).AlignItems(ui.Center).
-		Background(withAlpha(colors.Surface.Raised, 0x55)).Border(1, d.subtleBorder).IgnoreInput(true).Children(func() {
-		ui.Text(c, number).FontSize(25).FontWeight(450).TextColor(muted)
-		ui.Column(c).Grow(1).Shrink(1).Gap(4).Children(func() {
-			ui.Text(c, segment.Title).FillWidth().FontSize(20).MaxLines(1).TextColor(muted)
-			ui.Text(c, status).FillWidth().FontSize(14).MaxLines(1).TextColor(muted)
+	ui.Row().Key(fmt.Sprintf("player/upcoming/%d", index)).Style(style.Width(style.Fill), style.Height(playbackEpisodeRowHeight), style.Radius(13), style.Padding(14, 20), style.Gap(17), style.Align(style.Center), style.Background(withAlpha(colors.Surface.Raised, 0x55)), style.BorderWidth(1), style.BorderColor(d.subtleBorder)).IgnoreInput(true).Children(func() {
+		ui.Text(number).Style(style.FontSize(25), style.FontWeight(450), style.TextColor(muted))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(4)).Children(func() {
+			ui.Text(segment.Title).Style(style.Width(style.Fill), style.FontSize(20), style.MaxLines(1), style.TextColor(muted))
+			ui.Text(status).Style(style.Width(style.Fill), style.FontSize(14), style.MaxLines(1), style.TextColor(muted))
 		})
-		ui.Icon(c, p.Assets.Icon("lock")).Size(21, 21).TextColor(muted)
+		ui.Icon(p.Assets.Icon("lock")).Style(style.Width(21), style.Height(21), style.TextColor(muted))
 	})
 }
 
-func (p *PageContext) playbackDiscussion(c *ui.Context, drawer ui.Element) {
+func (p *PageContext) playbackDiscussion(drawer ui.Element) {
 	detail := p.host.discussionDetail()
 	d := detail.videoDiscussion()
 	fill := paint(p.Theme.Colors.Surface.Panel)
 	p.region(videoDiscussionRegion, focusEdges{})
 	drawer.Children(func() {
-		p.videoDiscussionHeader(c, d, detail.item.VideoDetails, fill, playerDiscussionLayout)
-		p.videoDiscussionRows(c, d, detail.item.VideoDetails, playerDiscussionLayout)
-		p.videoDiscussionComposer(c, d, fill)
+		p.videoDiscussionHeader(d, detail.item.VideoDetails, fill, playerDiscussionLayout)
+		p.videoDiscussionRows(d, detail.item.VideoDetails, playerDiscussionLayout)
+		p.videoDiscussionComposer(d, fill)
 	})
 }
 
@@ -789,13 +872,13 @@ func (p *PageContext) playbackLimitLabel(limit provider.PlaybackLimit, audioOnly
 	return ""
 }
 
-func (p *PageContext) playbackToast(c *ui.Context, message string, expires time.Time) {
+func (p *PageContext) playbackToast(message string, expires time.Time) {
+	c := ui.Current()
 	if message == "" || !c.Now().Before(expires) {
 		return
 	}
 	colors := p.Theme.Colors
-	ui.Column(c).Absolute().Top(154).Left(p.Width/2 - 180).Width(360).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, message).FontSize(20).Padding(12, 22).Radius(11).
-			Background(paint(colors.Surface.Panel)).TextColor(paint(colors.Playback.Foreground))
+	ui.Column().Style(style.Position(style.Absolute), style.Top(154), style.Left(p.Width/2-180), style.Width(360), style.Align(style.Center)).Children(func() {
+		ui.Text(message).Style(style.FontSize(20), style.Padding(12, 22), style.Radius(11), style.Background(paint(colors.Surface.Panel)), style.TextColor(paint(colors.Playback.Foreground)))
 	})
 }

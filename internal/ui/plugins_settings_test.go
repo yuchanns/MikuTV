@@ -203,6 +203,12 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 		}
 	}
 
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	pluginCat := app.NewPluginCatalog(
 		[]app.InstalledPlugin{{
 			ID: "sample-source", Name: "SampleSource Source", Description: "Built-in video source",
@@ -211,11 +217,11 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 		fetcher,
 		nil,
 		func(fn func()) { queue <- fn },
-		func() {},
+		notify,
 	)
 	t.Cleanup(pluginCat.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State:         state,
 		PluginCatalog: pluginCat,
 		Pages:         pages,
@@ -229,6 +235,7 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 
 	// 1. Open Discover view -> fetches page 1 and automatically triggers page 2 when viewport reaches the end (virtualized infinite scroll).
 	view.State.Focus = pluginsDiscoverBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return pluginCat.Snapshot().Status == app.PluginCatalogReady })
@@ -245,6 +252,7 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 	}
 
 	view.State.Focus = pluginsFilterTheme
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -255,11 +263,13 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 	// Simulate search query narrowing to ocean-theme.
 	view.pluginsUI.query = "ocean-theme"
 	view.pluginsUI.input = "ocean-theme"
+	view.Notify()
 	tester.Frame()
 
 	// 3. Open Ocean Blue detail, verify detail state, then press Back -> restores query, filter, and exact card focus!
 	oceanFocus := pluginsCatalogFocus(itemTheme.Repository)
 	view.State.Focus = oceanFocus
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -280,8 +290,10 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 
 	// 4. Empty search result offers Clear Search exit returning focus to search input.
 	view.pluginsUI.query = "nonexistent-plugin-xyz"
+	view.Notify()
 	tester.Frame()
 	view.State.Focus = pluginsEmptyExitBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -294,6 +306,7 @@ func TestPluginsSettingsCatalogDiscoverySearchFilterDetailRestoreAndEntriesIsola
 	fetcher.err = errors.New("offline")
 	fetcher.mu.Unlock()
 	view.State.Focus = pluginsRefreshTopBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return pluginCat.Snapshot().Status == app.PluginCatalogOffline })
@@ -368,9 +381,9 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 
 	fetcher := &uiPluginFetcher{
 		resolved: map[string]plugin.CatalogItem{
-			"demo/media-source":   itemMedia,
+			"demo/media-source":         itemMedia,
 			"other/sample-source-clone": itemConflict,
-			"demo/ocean-theme":    itemTheme,
+			"demo/ocean-theme":          itemTheme,
 		},
 		assets: map[int64][]byte{201: mediaZip},
 	}
@@ -390,6 +403,7 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 
 	pkgRoot := filepath.Join(t.TempDir(), "plugins")
 	pkgStore := plugin.NewPackageStore(pkgRoot)
+	var view *View
 	pluginCat := app.NewPluginCatalog(
 		[]app.InstalledPlugin{{
 			ID: "sample-source", Name: "SampleSource Source", Description: "Built-in video source",
@@ -398,11 +412,13 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 		fetcher,
 		nil,
 		func(fn func()) { queue <- fn },
-		func() {},
+		func() {
+			if view != nil {
+				view.Notify()
+			}
+		},
 	)
 	t.Cleanup(pluginCat.Close)
-
-	var view *View
 	pluginCat.SetInstaller(pkgStore, "0.1.0", func(pkg plugin.InstalledPackage) error {
 		src := pkg.Source
 		info := src.Manifest()
@@ -435,6 +451,7 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 
 	// 1. Open "Install from Repository" modal from Installed page.
 	view.State.Focus = pluginsAddRepoBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -445,6 +462,7 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 	// 2. Invalid slug shows inline validation error without closing modal.
 	view.pluginsUI.repo.text = "not a valid repo"
 	view.State.Focus = pluginRepoSubmit
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -454,6 +472,7 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 
 	// 3. Same-ID conflict against bundled sample-source is rejected cleanly.
 	view.pluginsUI.repo.text = "https://github.com/other/sample-source-clone"
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return !view.pluginsUI.repo.busy })
@@ -464,9 +483,12 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 
 	// 4. Valid repository URL resolves and opens the catalog detail view.
 	view.pluginsUI.repo.text = "https://github.com/demo/media-source"
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
-	drain(func() bool { return state.Page == app.Settings && view.pluginsUI.selectedCatalogRepo == "demo/media-source" })
+	drain(func() bool {
+		return state.Page == app.Settings && view.pluginsUI.selectedCatalogRepo == "demo/media-source"
+	})
 	tester.Frame()
 	if state.Focus != pluginsDetailInstall {
 		t.Fatalf("expected focus on install row, got %q", state.Focus)
@@ -490,6 +512,7 @@ func TestPluginsInstallWorkflowRepoConfirmFailRetrySuccessAndEntries(t *testing.
 	fetcher.downloadErr = errors.New("network timeout")
 	fetcher.mu.Unlock()
 	view.State.Focus = pluginInstallConfirmBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return view.pluginsUI.install.phase == pluginInstallError })
@@ -600,6 +623,7 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 
 	pkgRoot := filepath.Join(t.TempDir(), "plugins")
 	pkgStore := plugin.NewPackageStore(pkgRoot)
+	var view *View
 	pluginCat := app.NewPluginCatalog(
 		[]app.InstalledPlugin{{
 			ID: "sample-source", Name: "SampleSource Source", Kind: plugin.SourceKind, Version: "0.1.0", Bundled: true, Enabled: true,
@@ -607,11 +631,14 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 		fetcher,
 		nil,
 		func(fn func()) { queue <- fn },
-		func() {},
+		func() {
+			if view != nil {
+				view.Notify()
+			}
+		},
 	)
 	t.Cleanup(pluginCat.Close)
 
-	var view *View
 	var stoppedSourceID string
 	var appliedGen uint64
 	pluginCat.SetInstaller(pkgStore, "0.1.0", func(pkg plugin.InstalledPackage) error {
@@ -684,6 +711,7 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 	tester.Frame()
 
 	view.State.Focus = pluginsCheckUpdatesBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool {
@@ -694,6 +722,7 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 
 	// Open media detail -> click Version row -> opens PluginUpdateDialog in confirm phase with expanded permission.
 	view.State.Focus = pluginsInstalledFocus("media")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -701,6 +730,7 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 		t.Fatalf("expected installed detail for media, got %q", view.pluginsUI.selectedInstalledID)
 	}
 	view.State.Focus = pluginsDetailVersion
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -713,6 +743,7 @@ func TestPluginsUpdateWorkflowCheckExpandedPermissionsFailPreserveRetryAndHotRel
 	fetcher.downloadErr = errors.New("connection dropped")
 	fetcher.mu.Unlock()
 	view.State.Focus = pluginUpdateConfirmBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return view.pluginsUI.update.phase == pluginUpdateError })
@@ -794,6 +825,7 @@ func TestPluginsRemoveUninstallDisableEmptyEntriesAndReEnable(t *testing.T) {
 
 	pkgRoot := filepath.Join(t.TempDir(), "plugins")
 	pkgStore := plugin.NewPackageStore(pkgRoot)
+	var view *View
 	pluginCat := app.NewPluginCatalog(
 		[]app.InstalledPlugin{{
 			ID: "sample-source", Name: "SampleSource Source", Kind: plugin.SourceKind, Version: "0.1.0", Bundled: true, Enabled: true,
@@ -801,12 +833,15 @@ func TestPluginsRemoveUninstallDisableEmptyEntriesAndReEnable(t *testing.T) {
 		fetcher,
 		nil,
 		func(fn func()) { queue <- fn },
-		func() {},
+		func() {
+			if view != nil {
+				view.Notify()
+			}
+		},
 	)
 	t.Cleanup(pluginCat.Close)
 
 	entriesByID := map[string]app.Entry{"sample-source": miniEntry}
-	var view *View
 	var lastRemovedClearData *bool
 	removeEntry := func(id string) {
 		cur := state.Entries()
@@ -861,10 +896,12 @@ func TestPluginsRemoveUninstallDisableEmptyEntriesAndReEnable(t *testing.T) {
 
 	// 1. Open external media detail -> click Remove -> opens PluginRemoveDialog -> Confirm uninstalls preserving data!
 	view.State.Focus = pluginsInstalledFocus("media")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = pluginsDetailRemove
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -882,10 +919,12 @@ func TestPluginsRemoveUninstallDisableEmptyEntriesAndReEnable(t *testing.T) {
 
 	// 2. Open bundled sample-source detail (current entry) -> toggle Enable -> opens PluginDisableDialog -> Confirm!
 	view.State.Focus = pluginsInstalledFocus("sample-source")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = pluginsDetailToggle
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -908,10 +947,12 @@ func TestPluginsRemoveUninstallDisableEmptyEntriesAndReEnable(t *testing.T) {
 		t.Fatalf("ManagePlugins did not open Settings/plugins: %+v", state.Route)
 	}
 	view.State.Focus = pluginsInstalledFocus("sample-source")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = pluginsDetailToggle
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()

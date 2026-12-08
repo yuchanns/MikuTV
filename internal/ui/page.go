@@ -1,6 +1,7 @@
 package tvui
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/theme"
@@ -18,35 +19,27 @@ type PageContext struct {
 	Title         string
 	Width, Height float32
 	active        bool
+	scope         *focusScope
 	host          *View
 	left          focusDestination
-	outlet        func(*ui.Context)
+	outlet        func()
 }
 
-type listKey struct {
-	location scrollKey
-	name     string
-}
-
-func (p *PageContext) listState(name string) *ui.ListState {
-	if p.host.lists == nil {
-		p.host.lists = make(map[listKey]*ui.ListState)
-	}
-	key := listKey{location: scrollKey{p.State.CurrentEntry, p.Location.Route}, name: name}
-	list := p.host.lists[key]
-	if list == nil {
-		list = &ui.ListState{}
-		p.host.lists[key] = list
-	}
-	return list
-}
-
-func (p *PageContext) Outlet(c *ui.Context) {
+func (p *PageContext) Outlet() {
 	if p.outlet != nil {
-		p.outlet(c)
+		p.outlet()
 	}
 }
+
 func (p *PageContext) dispatch(action func()) { p.host.dispatch(action) }
+
+func (p *PageContext) focusScope() *focusScope {
+	if p.scope != nil {
+		return p.scope
+	}
+	return p.host.focus.currentScope()
+}
+
 func (p *PageContext) region(id string, edges focusEdges) {
 	if edges[app.Left] == (focusDestination{}) && p.left != (focusDestination{}) {
 		if edges == nil {
@@ -54,22 +47,110 @@ func (p *PageContext) region(id string, edges focusEdges) {
 		}
 		edges[app.Left] = p.left
 	}
-	if p.active {
-		p.host.focus.groups[id] = focusRegion{edges: edges}
+	scope := p.focusScope()
+	if scope != nil {
+		scope.setRegion(id, focusRegion{edges: edges})
 	}
 }
+
 func (p *PageContext) bind(element ui.Element, id app.FocusID, group string) {
-	p.host.bind(element, id, group, p.active, nil)
+	p.host.bind(element, id, group, p.focusScope(), p.active, nil)
 }
+
 func (p *PageContext) bindDirection(element ui.Element, id app.FocusID, group string, direction func(app.Direction) bool) {
-	p.host.bind(element, id, group, p.active, direction)
+	p.host.bind(element, id, group, p.focusScope(), p.active, direction)
+}
+
+func (p *PageContext) bindTextInput(element ui.Element, id app.FocusID, group string) {
+	p.host.bindTextInput(element, id, group, p.focusScope(), p.active)
+}
+
+// isFocused reports whether id should paint as focused in this page context,
+// tracking reactive focus changes via the O(1) focus selector when active.
+func (p *PageContext) isFocused(id app.FocusID) bool {
+	if p.host == nil {
+		return p.State != nil && p.State.Focus == id
+	}
+	if p.scope != nil && p.host.activeScopeSig != nil && p.host.activeScopeSig.Get() != p.scope {
+		if p.Pages != nil && (p.Pages.components[p.Location.Route].PreserveFocusUnderlay || p.Pages.components[p.State.Route].PreserveFocusUnderlay) {
+			return p.Location.Focus == id
+		}
+		return false
+	}
+	if !p.active {
+		if p.Pages != nil && (p.Pages.components[p.Location.Route].PreserveFocusUnderlay || p.Pages.components[p.State.Route].PreserveFocusUnderlay) {
+			return p.Location.Focus == id
+		}
+		return false
+	}
+	return p.host.focusSel.Is(id)
+}
+
+// currentTheme returns the live resolved theme, subscribing reactive callers to theme updates.
+func (p *PageContext) currentTheme() theme.Theme {
+	if p.host != nil && p.host.themeSig != nil {
+		return p.host.themeSig.Get()
+	}
+	return p.Theme
+}
+
+// colors returns pre-derived component tints, subscribing reactive callers to theme updates.
+func (p *PageContext) colors() uiColors {
+	if p.host != nil && p.host.colorsSig != nil {
+		return p.host.colorsSig.Get()
+	}
+	return deriveColors(p.Theme)
+}
+
+// text returns the active localized labels, subscribing reactive callers to locale updates.
+func (p *PageContext) text() labels {
+	if p.host != nil && p.host.localeSig != nil {
+		return p.host.localeSig.Get().text
+	}
+	if p.Assets != nil {
+		return p.Assets.Text
+	}
+	return labels{}
+}
+
+// Reactive color method values for zero-boilerplate style bindings.
+func (p *PageContext) textSecondary() s.Color { return paint(p.currentTheme().Colors.Text.Secondary) }
+func (p *PageContext) surfacePanel() s.Color  { return paint(p.currentTheme().Colors.Surface.Panel) }
+func (p *PageContext) surfaceInput() s.Color  { return paint(p.currentTheme().Colors.Surface.Input) }
+func (p *PageContext) borderStrong() s.Color  { return p.colors().strongBorder }
+
+// coverImage returns a memoized reactive image source bound to catalog artwork updates.
+func (p *PageContext) coverImage(location string) func() ui.ImageSource {
+	if location == "" {
+		return func() ui.ImageSource { return nil }
+	}
+	memo := ui.NewMemo(func() ui.ImageSource {
+		if p.host != nil && p.host.catalogSig != nil {
+			p.host.catalogSig.Get()
+		}
+		if bmp := p.catalogCover(location); bmp != nil {
+			return bmp
+		}
+		return nil
+	})
+	return memo.Get
 }
 
 func (p *PageContext) paintFocus() app.FocusID {
+	if p.host != nil && p.scope != nil && p.host.activeScopeSig != nil && p.host.activeScopeSig.Get() != p.scope {
+		if p.Pages != nil &&
+			(p.Pages.components[p.Location.Route].PreserveFocusUnderlay || p.Pages.components[p.State.Route].PreserveFocusUnderlay) {
+			return p.Location.Focus
+		}
+		return ""
+	}
 	if !p.active && p.Pages != nil &&
 		(p.Pages.components[p.Location.Route].PreserveFocusUnderlay || p.Pages.components[p.State.Route].PreserveFocusUnderlay) {
 		// Keep the recorded highlight under a detail transition or modal.
 		return p.Location.Focus
+	}
+	if p.host != nil && p.host.focusSig != nil {
+		return p.host.focusSig.Get()
 	}
 	return p.State.Focus
 }
@@ -77,6 +158,9 @@ func (p *PageContext) paintFocus() app.FocusID {
 func (p *PageContext) scroll() *ui.ScrollState { return p.host.scrollFor(p.Location, p.active) }
 
 func (p *PageContext) langTag() string {
+	if p != nil && p.host != nil && p.host.localeSig != nil {
+		return p.host.localeSig.Get().tag
+	}
 	if p != nil && p.Assets != nil {
 		return p.Assets.LangTag()
 	}
@@ -84,6 +168,9 @@ func (p *PageContext) langTag() string {
 }
 
 func (p *PageContext) uiFont() string {
+	if p != nil && p.host != nil && p.host.localeSig != nil {
+		return p.host.localeSig.Get().font
+	}
 	if p != nil && p.Assets != nil {
 		return p.Assets.FontFamily()
 	}
@@ -92,14 +179,26 @@ func (p *PageContext) uiFont() string {
 
 type contentPage struct{}
 
-func (contentPage) Render(c *ui.Context, p *PageContext) {
+func (contentPage) Render(p *PageContext) {
 	p.region("content", nil)
-	p.heading(c, p.Title, "")
-	p.empty(c, p.Assets.Text.EmptyTitle, p.Assets.Text.EmptyNote, p.Assets.Text.SwitchEntry, app.ContentAction, "content", func() { p.State.OpenEntries("") })
+	p.headingFunc(func() string {
+		if p.host != nil && p.host.localeSig != nil {
+			if title := p.host.localeSig.Get().text.Nav[p.Location.Page]; title != "" {
+				return title
+			}
+		}
+		return p.Title
+	}, "")
+	p.emptyFunc(
+		func() string { return p.text().EmptyTitle },
+		func() string { return p.text().EmptyNote },
+		func() string { return p.text().SwitchEntry },
+		app.ContentAction, "content", func() { p.State.OpenEntries("") },
+	)
 }
 
-func (p *PageContext) renderUnavailableContent(c *ui.Context) {
-	ui.Column(c).FillWidth().Padding(148, 83, 0, 103).Gap(44).Children(func() {
-		contentPage{}.Render(c, p)
+func (p *PageContext) renderUnavailableContent() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(148, 83, 0, 103), s.Gap(44)).Children(func() {
+		contentPage{}.Render(p)
 	})
 }

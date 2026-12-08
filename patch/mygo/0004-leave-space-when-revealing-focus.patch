@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:10:34 +0800
+Subject: [PATCH 4/7] leave-space-when-revealing-focus
+
+---
+ ui/scrollto.go | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/ui/scrollto.go b/ui/scrollto.go
+index 0a7fd85b..ad5d2c49 100644
+--- a/ui/scrollto.go
++++ b/ui/scrollto.go
+@@ -29,6 +29,9 @@ type ScrollIntoViewOptions struct {
+ 	// left), Center in their middle, End at their bottom (their end), and,
+ 	// when zero, as little as shows it whole.
+ 	Align style.Alignment
++	// BlockEndMargin leaves extra space between the element and the bottom
++	// of each vertical scroll viewport, where its scroll range allows it.
++	BlockEndMargin float32
+ 	// Animation, if set, scrolls smoothly, as ScrollTo does.
+ 	Animation *Animation
+ }
+@@ -65,6 +68,7 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
+ 		return
+ 	}
+ 	r := e.shownBox(id)
++	r.H += max(o.BlockEndMargin, 0)
+ 	var a []Animation
+ 	if o.Animation != nil {
+ 		a = append(a, *o.Animation)

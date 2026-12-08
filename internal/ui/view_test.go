@@ -40,8 +40,13 @@ func (p *memoryPreferences) SaveHistorySync(_, _ string, enabled bool) error {
 
 func newTestView(t *testing.T, options Options) *View {
 	t.Helper()
+	var view *View
 	post := func(func()) {}
-	changed := func() {}
+	changed := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	preferences := &memoryPreferences{}
 	if options.Preferences == nil {
 		options.Preferences = preferences
@@ -70,7 +75,8 @@ func newTestView(t *testing.T, options Options) *View {
 		options.Series = app.NewSeriesCatalog(post, changed)
 		t.Cleanup(options.Series.Close)
 	}
-	return NewView(options)
+	view = NewView(options)
+	return view
 }
 
 func TestWindowBackUsesHistoryForNewPagesAndModals(t *testing.T) {
@@ -80,7 +86,7 @@ func TestWindowBackUsesHistoryForNewPagesAndModals(t *testing.T) {
 	}
 	page := app.Route{Page: "test-page"}
 	dialog := app.Route{Page: "test-dialog"}
-	empty := ComponentFunc(func(*ui.Context, *PageContext) {})
+	empty := ComponentFunc(func(*PageContext) {})
 	pages, err := NewPages(assets,
 		Registration{Policy: app.RouteSpec{Route: page, Transient: true}, Component: empty},
 		Registration{Policy: app.RouteSpec{Route: dialog, Parent: page, Modal: true}, Component: empty},
@@ -126,11 +132,15 @@ func TestHomeBackScrollsToTheCurrentTabBeforeExpandingRail(t *testing.T) {
 	}
 	session := viewCatalogSession{page: make(chan provider.CollectionPage, 1)}
 	completion := make(chan func(), 1)
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { completion <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { completion <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	t.Cleanup(catalog.Close)
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
-	var frame *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { frame = c; view.Render(c) }, 1920, 1080)
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	session.page <- provider.CollectionPage{}
 	(<-completion)()
@@ -154,35 +164,36 @@ func TestHomeBackScrollsToTheCurrentTabBeforeExpandingRail(t *testing.T) {
 	tester.Frame()
 	tab := homeTabID("popular")
 	tester.Key(0, ui.KeyDown)
-	if state.Focus == tab || view.activeScroll.Y != 0 {
-		t.Fatalf("did not select a card in the first viewport: focus=%q scroll=%v", state.Focus, view.activeScroll.Y)
+	if state.Focus == tab || view.activeScroll.Y() != 0 {
+		t.Fatalf("did not select a card in the first viewport: focus=%q scroll=%v", state.Focus, view.activeScroll.Y())
 	}
 	tester.Key(0, ui.KeyEscape)
-	if ui.FocusedValue(frame, &state.Focus) != tab || view.activeScroll.Y != 0 {
-		t.Fatalf("Menu skipped the tab in the first viewport: focus=%q scroll=%v", state.Focus, view.activeScroll.Y)
+	if view.FocusedID() != tab || view.activeScroll.Y() != 0 {
+		t.Fatalf("Menu skipped the tab in the first viewport: focus=%q scroll=%v", state.Focus, view.activeScroll.Y())
 	}
 
 	card := catalogCardFocus(feed.ID, feed.Items[36].Ref)
-	state.RecordPosition(app.Position{Focus: card, Y: view.activeScroll.MaxY})
-	view.activeScroll.Y = view.activeScroll.MaxY
+	state.RecordPosition(app.Position{Focus: card, Y: view.activeScroll.MaxY()})
+	view.activeScroll.ScrollTo(0, view.activeScroll.MaxY())
+	view.Notify()
 	tester.Frame()
-	start := view.activeScroll.Y
-	if start <= 1080 || ui.FocusedValue(frame, &state.Focus) != card {
+	start := view.activeScroll.Y()
+	if start <= 1080 || view.FocusedID() != card {
 		t.Fatalf("did not start from a deep card: focus=%q scroll=%v", state.Focus, start)
 	}
 
 	tester.Key(0, ui.KeyBack)
 	tester.Advance(homeReturnScroll.Duration / 2)
-	if offset := view.activeScroll.Y; offset <= 0 || offset >= start || ui.FocusedValue(frame, &state.Focus) != tab {
+	if offset := view.activeScroll.Y(); offset <= 0 || offset >= start || view.FocusedID() != tab {
 		t.Fatalf("Back did not animate toward the original tab: focus=%q scroll=%v", state.Focus, offset)
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Advance(homeReturnScroll.Duration/2 + time.Second/60)
-	if state.Area != app.ContentArea || state.Focus != tab || view.activeScroll.Y != 0 {
-		t.Fatalf("Menu interrupted the return to the tab: %+v scroll=%v", state.Location, view.activeScroll.Y)
+	if state.Area != app.ContentArea || state.Focus != tab || view.activeScroll.Y() != 0 {
+		t.Fatalf("Menu interrupted the return to the tab: %+v scroll=%v", state.Location, view.activeScroll.Y())
 	}
 	tester.Key(0, ui.KeyEscape)
-	if state.Area != app.NavigationArea || ui.FocusedValue(frame, &state.Focus) != app.RailFocus(app.Home) {
+	if state.Area != app.NavigationArea || view.FocusedID() != app.RailFocus(app.Home) {
 		t.Fatalf("Menu at the top did not expand the sidebar: %+v", state.Location)
 	}
 }
@@ -201,8 +212,7 @@ func TestNavigationConfirmationReturnsFocusToContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default(), Version: "test"})
-	var context *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { context = c; view.Render(c) }, 1920, 1080)
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	for _, step := range []struct {
 		key   ui.Key
 		page  app.Page
@@ -218,7 +228,7 @@ func TestNavigationConfirmationReturnsFocusToContent(t *testing.T) {
 			tester.Key(0, step.key)
 		}
 		tester.Key(0, ui.KeyEnter)
-		if state.Page != step.page || state.Area != app.ContentArea || ui.FocusedValue(context, &state.Focus) != step.focus {
+		if state.Page != step.page || state.Area != app.ContentArea || view.FocusedID() != step.focus {
 			t.Fatalf("confirming %s kept focus in navigation: %+v", step.page, state.Location)
 		}
 	}
@@ -279,15 +289,14 @@ func TestSettingsKeepFocusAndModalReturnsToItsTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default(), Version: "test"})
-	var context *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { context = c; v.Render(c) }, 1920, 1080)
+	tester := ui.NewTester(v.Render, 1920, 1080)
 	v.dispatch(func() { state.Navigate(app.Route{Page: app.Settings}) })
 	tester.Frame()
 	for range 5 {
 		tester.Key(0, ui.KeyDown)
 	}
 	tester.Key(0, ui.KeyEnter)
-	if state.Section != "about" || ui.FocusedValue(context, &state.Focus) != app.SectionFocus("about") {
+	if state.Section != "about" || v.FocusedID() != app.SectionFocus("about") {
 		t.Fatalf("section switch lost focus: %+v", state.Location)
 	}
 	for _, step := range []struct {
@@ -296,25 +305,25 @@ func TestSettingsKeepFocusAndModalReturnsToItsTrigger(t *testing.T) {
 	}{{ui.KeyUp, "plugins"}, {ui.KeyUp, "privacy"}, {ui.KeyDown, "plugins"}, {ui.KeyDown, "about"}} {
 		tester.Key(0, step.key)
 		tester.Key(0, ui.KeyEnter)
-		if state.Section != step.section || ui.FocusedValue(context, &state.Focus) != app.SectionFocus(step.section) {
+		if state.Section != step.section || v.FocusedID() != app.SectionFocus(step.section) {
 			t.Fatalf("revisiting %s restored another section's highlight: %+v", step.section, state.Location)
 		}
 	}
 	tester.Key(0, ui.KeyRight)
 	tester.Key(0, ui.KeyEnter)
-	if state.Page != app.Licenses || ui.FocusedValue(context, &state.Focus) != app.LicenseText {
+	if state.Page != app.Licenses || v.FocusedID() != app.LicenseText {
 		t.Fatalf("modal did not take focus: %+v", state.Location)
 	}
 	tester.Key(0, ui.KeyDown)
-	if v.activeScroll.Y <= 0 {
+	if v.activeScroll.Y() <= 0 {
 		t.Fatal("remote down did not scroll the license text")
 	}
 	tester.Key(0, ui.KeyLeft)
-	if focused := ui.FocusedValue(context, &state.Focus); state.Page != app.Licenses || (focused != app.LicenseText && focused != app.CloseModal) {
+	if focused := v.FocusedID(); state.Page != app.Licenses || (focused != app.LicenseText && focused != app.CloseModal) {
 		t.Fatal("modal focus escaped to the background")
 	}
 	tester.Key(0, ui.KeyEscape)
-	if state.Page != app.Settings || state.Section != "about" || ui.FocusedValue(context, &state.Focus) != app.ShowLicenses {
+	if state.Page != app.Settings || state.Section != "about" || v.FocusedID() != app.ShowLicenses {
 		t.Fatalf("Back did not restore the modal trigger: %+v", state.Location)
 	}
 }
@@ -333,12 +342,11 @@ func TestEmptyEntriesKeepManagementReachable(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default(), Version: "test"})
-	var context *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { context = c; v.Render(c) }, 1920, 1080)
+	tester := ui.NewTester(v.Render, 1920, 1080)
 	if len(pages.navigation(state, primaryNavigation)) != 0 || len(pages.navigation(state, utilityNavigation)) != 2 {
 		t.Fatal("content navigation remains available without an entry")
 	}
-	if ui.FocusedValue(context, &state.Focus) != app.ManagePlugins {
+	if v.FocusedID() != app.ManagePlugins {
 		t.Fatal("empty entry selection has no focused management action")
 	}
 	tester.Key(0, ui.KeyEnter)
@@ -346,7 +354,7 @@ func TestEmptyEntriesKeepManagementReachable(t *testing.T) {
 		t.Fatal("management action did not open the plugin settings")
 	}
 	tester.Key(0, ui.KeyEscape)
-	if state.Page != app.Entries || ui.FocusedValue(context, &state.Focus) != app.ManagePlugins {
+	if state.Page != app.Entries || v.FocusedID() != app.ManagePlugins {
 		t.Fatal("Back did not restore the empty entry action")
 	}
 }
@@ -433,15 +441,15 @@ func TestHomeKeepsFocusThroughArtworkPagingAndFiltering(t *testing.T) {
 		page: make(chan provider.CollectionPage, 1), artwork: make(chan image.Image, 1),
 	}
 	completion := make(chan func(), 1)
-	var frame *ui.Context
+	var view *View
 	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { completion <- fn }, func() {
-		if frame != nil {
-			frame.Invalidate()
+		if view != nil {
+			view.Notify()
 		}
 	})
 	defer catalog.Close()
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
-	tester := ui.NewTester(func(c *ui.Context) { frame = c; view.Render(c) }, 1920, 1080)
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	tester.Frame()
 	if state.Focus != homePlayAction || !tester.Focused(assets.Text.Home.Play) {
@@ -478,19 +486,21 @@ func TestHomeKeepsFocusThroughArtworkPagingAndFiltering(t *testing.T) {
 		t.Fatalf("down from the hero actions focused %s (expected first picks card when continue history is empty)", state.Focus)
 	}
 	tester.Key(0, ui.KeyUp)
-	view.activeScroll.Y = 90
+	view.activeScroll.ScrollTo(0, 90)
 	state.RecordPosition(app.Position{Focus: homePlayAction, Y: 90})
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyUp)
 	tester.Advance(2 * focusScroll.Duration)
-	if state.Focus != homeTabID("") || view.activeScroll.Y != 0 {
-		t.Fatalf("return to the home tabs left focus %s and scroll offset %v", state.Focus, view.activeScroll.Y)
+	if state.Focus != homeTabID("") || view.activeScroll.Y() != 0 {
+		t.Fatalf("return to the home tabs left focus %s and scroll offset %v", state.Focus, view.activeScroll.Y())
 	}
 	tester.Advance(homeFeatureInterval)
 	if view.home.selected != 1 {
 		t.Fatalf("idle hero did not rotate with focus on the tab bar: %d", view.home.selected)
 	}
 	state.RecordPosition(app.Position{Focus: homeFeatureID(2)})
+	view.Notify()
 	tester.Frame()
 	tester.Advance(2 * homeFeatureInterval)
 	if view.home.selected != 2 {
@@ -499,8 +509,9 @@ func TestHomeKeepsFocusThroughArtworkPagingAndFiltering(t *testing.T) {
 
 	card := catalogCardFocus("catalog", first)
 	y := view.home.layout.end - 900
-	view.activeScroll.Y = y
+	view.activeScroll.ScrollTo(0, y)
 	state.RecordPosition(app.Position{Focus: card, Y: y})
+	view.Notify()
 	tester.Frame()
 	if snapshot := catalog.Snapshot(); snapshot.Phase != app.CatalogLoading || !snapshot.Appending {
 		t.Fatalf("reaching the last row did not request continuation: %+v", snapshot)
@@ -533,7 +544,8 @@ func TestHomeKeepsFocusThroughArtworkPagingAndFiltering(t *testing.T) {
 		t.Fatal("a repeat-only page did not stop pagination")
 	}
 	rightmost := view.home.layout.sections[0].cards[4]
-	state.RecordPosition(app.Position{Focus: view.home.layout.sections[0].cards[3], Y: view.activeScroll.Y})
+	state.RecordPosition(app.Position{Focus: view.home.layout.sections[0].cards[3], Y: view.activeScroll.Y()})
+	view.Notify()
 	tester.Frame()
 	if peek := view.focus.item(rightmost); peek == nil || peek.target.X >= 1920 || peek.target.X+peek.target.W <= 1920 || peek.target.W != homeShelfCoverWidth {
 		t.Fatalf("the last thumbnail should extend past the screen at its full width: %+v", peek)
@@ -573,7 +585,8 @@ func TestHomeKeepsFocusThroughArtworkPagingAndFiltering(t *testing.T) {
 	}
 
 	state.RecordPosition(app.Position{Focus: homeTabID("")})
-	view.activeScroll.Y = 0
+	view.activeScroll.ScrollTo(0, 0)
+	view.Notify()
 	tester.Frame()
 	for _, tab := range []string{"popular", "ranking", "regions"} {
 		tester.Key(0, ui.KeyRight)
@@ -651,9 +664,14 @@ func TestCatalogHoldMovesAtConstantSpeedUntilRelease(t *testing.T) {
 	}
 	session := viewCatalogSession{page: make(chan provider.CollectionPage, 1)}
 	completion := make(chan func(), 1)
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { completion <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { completion <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	defer catalog.Close()
-	view := newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Pages: pages, Assets: assets, Theme: theme.Default()})
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	feed := provider.Collection{ID: "feed", Title: "Recommendations"}
@@ -667,41 +685,43 @@ func TestCatalogHoldMovesAtConstantSpeedUntilRelease(t *testing.T) {
 
 	tester.Key(0, ui.KeyUp)
 	playBounds := view.focus.item(homePlayAction).target
-	tester.KeyDown(ui.KeyDown)
+	tester.KeyPress(0, ui.KeyDown)
 	tester.Advance(500 * time.Millisecond)
 	if focused := view.focus.item(homePlayAction).target; focused != playBounds {
 		t.Fatalf("play button changed bounds when focused: %+v to %+v", playBounds, focused)
 	}
-	if state.Focus != homePlayAction || view.activeScroll.Y != 0 {
-		t.Fatalf("before the repeat, focus is %s and offset is %v", state.Focus, view.activeScroll.Y)
+	if state.Focus != homePlayAction || view.activeScroll.Y() != 0 {
+		t.Fatalf("before the repeat, focus is %s and offset is %v", state.Focus, view.activeScroll.Y())
 	}
-	const holdStep = time.Second / 60
-	tester.KeyRepeat(0, ui.KeyDown)
-	for n := 1; n <= 40; n++ {
-		tester.Advance(holdStep)
+	const holdStep = 16 * time.Millisecond
+	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyDown, Repeat: true}, view.focus.item(state.Focus).group)
+	tester.Frame()
+	for n := 1; n <= 42; n++ {
+		tester.Frame()
 		want := float32(float64(n) * holdStep.Seconds() * catalogHoldSpeed)
-		if got := view.activeScroll.Y; got < want-0.01 || got > want+0.01 {
+		if got := view.activeScroll.Y(); got < want-0.01 || got > want+0.01 {
 			t.Fatalf("frame %d offset = %.2f, want %.2f", n, got, want)
 		}
 	}
-	stopped := view.activeScroll.Y
-	tester.KeyUp(ui.KeyDown)
+	stopped := view.activeScroll.Y()
+	tester.KeyUp(0, ui.KeyDown)
 	tester.Advance(500 * time.Millisecond)
-	if view.home.hold.key != ui.KeyUnknown || view.activeScroll.Y != stopped {
-		t.Fatalf("release left hold active or moved from %.2f to %.2f", stopped, view.activeScroll.Y)
+	if view.home.hold.key != ui.KeyUnknown || view.activeScroll.Y() != stopped {
+		t.Fatalf("release left hold active or moved from %.2f to %.2f", stopped, view.activeScroll.Y())
 	}
-	tester.KeyDown(ui.KeyUp)
+	tester.KeyPress(0, ui.KeyUp)
 	tester.Advance(500 * time.Millisecond)
-	start := view.activeScroll.Y
-	tester.KeyRepeat(0, ui.KeyUp)
+	start := view.activeScroll.Y()
+	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyUp, Repeat: true}, view.focus.item(state.Focus).group)
+	tester.Frame()
 	for n := 1; n <= 15; n++ {
-		tester.Advance(holdStep)
+		tester.Frame()
 		want := start - float32(float64(n)*holdStep.Seconds()*catalogHoldSpeed)
-		if got := view.activeScroll.Y; got < want-0.01 || got > want+0.01 {
+		if got := view.activeScroll.Y(); got < want-0.01 || got > want+0.01 {
 			t.Fatalf("up frame %d offset = %.2f, want %.2f", n, got, want)
 		}
 	}
-	tester.KeyUp(ui.KeyUp)
+	tester.KeyUp(0, ui.KeyUp)
 }
 
 func TestCatalogBuildsTheViewportWithOneRowOfOverscan(t *testing.T) {
@@ -763,7 +783,7 @@ func TestCatalogBitmapInitializesLazilyAndEvictsLRU(t *testing.T) {
 	if view.home.images != nil {
 		t.Fatal("expected nil home.images before Home render")
 	}
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	// Request artwork without ever calling catalogPage.Render.
 	catalog.PrepareArtwork([]string{"https://img.example/first.jpg"})
 	for catalog.Artwork("https://img.example/first.jpg") == nil {
@@ -817,13 +837,12 @@ func TestRailLibraryAndSettingsHoverSwitchImmediately(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.DefaultLight(), Version: "test"})
-	var context *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { context = c; view.Render(c) }, 1920, 1080)
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	tester.Frame()
 
 	// 1. Expanding the rail keeps Home active; scrolling Down switches every rail page immediately without Enter.
 	tester.Key(0, ui.KeyLeft)
-	if state.Page != app.Home || state.Area != app.NavigationArea || ui.FocusedValue(context, &state.Focus) != app.RailFocus(app.Home) {
+	if state.Page != app.Home || state.Area != app.NavigationArea || view.FocusedID() != app.RailFocus(app.Home) {
 		t.Fatalf("Left did not expand rail on Home: %+v", state.Location)
 	}
 	wantRailOrder := []app.Page{
@@ -831,7 +850,7 @@ func TestRailLibraryAndSettingsHoverSwitchImmediately(t *testing.T) {
 	}
 	for _, want := range wantRailOrder {
 		tester.Key(0, ui.KeyDown)
-		if state.Page != want || state.Area != app.NavigationArea || ui.FocusedValue(context, &state.Focus) != app.RailFocus(want) {
+		if state.Page != want || state.Area != app.NavigationArea || view.FocusedID() != app.RailFocus(want) {
 			t.Fatalf("Down in rail did not switch immediately to %s while staying in rail: %+v", want, state.Location)
 		}
 	}
@@ -845,14 +864,14 @@ func TestRailLibraryAndSettingsHoverSwitchImmediately(t *testing.T) {
 	if state.Page != app.Settings || state.Area != app.ContentArea || state.Focus != app.SectionFocus("playback") {
 		t.Fatalf("Right from rail/settings did not enter playback section: %+v", state.Location)
 	}
-	tester.Advance(menuTransition.Duration + time.Millisecond)
+	tester.Advance(menuTransition.transition.Animation.Duration + time.Millisecond)
 	settingsTitleBefore, ok := tester.Find(assets.Text.SettingsTitle)
 	if !ok {
 		t.Fatal("settings title missing")
 	}
 	for _, wantSection := range []string{"danmaku", "appearance", "privacy", "plugins", "about"} {
 		tester.Key(0, ui.KeyDown)
-		tester.Advance(menuTransition.Duration / 4)
+		tester.Advance(menuTransition.transition.Animation.Duration / 4)
 		settingsTitleAfter, ok := tester.Find(assets.Text.SettingsTitle)
 		if !ok || math.Abs(float64(settingsTitleAfter.Y-settingsTitleBefore.Y)) > 0.01 {
 			t.Fatalf("switching settings section %s remounted or shifted the outer page: before=%+v after=%+v", wantSection, settingsTitleBefore, settingsTitleAfter)
@@ -889,7 +908,7 @@ func TestRailLibraryAndSettingsHoverSwitchImmediately(t *testing.T) {
 	}
 	state.Focus = app.FocusID("library/tab/" + provider.AccountHistory)
 	tester.Frame()
-	tester.Advance(menuTransition.Duration + time.Millisecond)
+	tester.Advance(menuTransition.transition.Animation.Duration + time.Millisecond)
 	libTabBefore, ok := tester.Find(assets.Text.Activity.LibraryHistory)
 	if !ok {
 		t.Fatal("library history tab missing")
@@ -899,7 +918,7 @@ func TestRailLibraryAndSettingsHoverSwitchImmediately(t *testing.T) {
 	}
 	for _, sec := range wantLibraryTabs {
 		tester.Key(0, ui.KeyRight)
-		tester.Advance(menuTransition.Duration / 4)
+		tester.Advance(menuTransition.transition.Animation.Duration / 4)
 		libTabAfter, ok := tester.Find(assets.Text.Activity.LibraryHistory)
 		if !ok || math.Abs(float64(libTabAfter.Y-libTabBefore.Y)) > 0.01 {
 			t.Fatalf("switching library tab %s remounted or shifted the top tab bar: before=%+v after=%+v", sec, libTabBefore, libTabAfter)

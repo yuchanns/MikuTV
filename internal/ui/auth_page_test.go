@@ -31,14 +31,20 @@ func TestExpiredQRCodeKeepsConfirmAndBackReachable(t *testing.T) {
 	queued := make(chan func(), 12)
 	post := func(f func()) { queued <- f }
 	source := &uiAuthSource{}
-	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return source }, post, notify)
 	store := uiTestKeychain{data: []byte(`{"accounts":[
 		{"account":{"id":"backup","name":"Backup viewer"},"data":{}},
 		{"account":{"id":"previous","name":"Saved viewer"},"data":{}}
 	]}`)}
-	auth := app.NewAuth(store, post, func() {}, catalog.Reload, func() {})
+	auth := app.NewAuth(store, post, notify, catalog.Reload, func() {})
 	defer auth.Close()
-	view := newTestView(t, Options{Auth: auth, Catalog: catalog, Assets: assets, Pages: pages, State: state, Theme: theme.Default()})
+	view = newTestView(t, Options{Auth: auth, Catalog: catalog, Assets: assets, Pages: pages, State: state, Theme: theme.Default()})
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	await := func(done func() bool) {
 		t.Helper()
@@ -79,6 +85,7 @@ func TestExpiredQRCodeKeepsConfirmAndBackReachable(t *testing.T) {
 		t.Fatal("sign-in did not use the entry's challenge title")
 	}
 	await(func() bool { return auth.SignIn().Phase == app.SignInWaiting })
+	tester.Advance(framelessTransition.transition.Animation.Duration)
 	codeRect, codeOK := tester.Find(assets.Text.Auth.QR)
 	await(func() bool { return auth.SignIn().Phase == app.SignInExpired })
 	refreshRect, refreshOK := tester.Find(assets.Text.Auth.Refresh)

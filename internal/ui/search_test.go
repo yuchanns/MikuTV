@@ -107,21 +107,26 @@ func TestSearchPageFlowFiltersSuggestionsAndDetailReturnRestore(t *testing.T) {
 	searchCallbacks := make(chan func(), 32)
 	runCatalog := func() { (<-catalogCallbacks)() }
 	runSearch := func() { (<-searchCallbacks)() }
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { catalogCallbacks <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { catalogCallbacks <- fn }, notify)
 	defer catalog.Close()
-	search := app.NewCatalogSearch(nil, func(fn func()) { searchCallbacks <- fn }, func() {})
+	search := app.NewCatalogSearch(nil, func(fn func()) { searchCallbacks <- fn }, notify)
 	defer search.Close()
 
-	view := newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
-	var frame *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { frame = c; view.Render(c) }, 1920, 1080)
+	view = newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	runCatalog()
 
 	// Navigate to Search page.
 	view.dispatch(func() { state.Navigate(app.Route{Page: app.Search}) })
 	tester.Frame()
-	if state.Page != app.Search || ui.FocusedValue(frame, &state.Focus) != searchInputFocus {
+	if state.Page != app.Search || view.FocusedID() != searchInputFocus {
 		t.Fatalf("entering search focused %s instead of search input", state.Focus)
 	}
 	if _, ok := tester.Find("Custom Search Hint"); !ok {
@@ -293,11 +298,17 @@ func TestNeutralSourceSearchUsesNeutralLabelsWithoutSuggestionsCapability(t *tes
 	}
 	session := &uiSearchSession{searches: make(chan uiSearchRequest, 4), suggests: make(chan uiSuggestRequest, 4)}
 	callbacks := make(chan func(), 16)
-	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { callbacks <- fn }, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return session }, func(fn func()) { callbacks <- fn }, notify)
 	defer catalog.Close()
-	search := app.NewCatalogSearch(nil, func(fn func()) { callbacks <- fn }, func() {})
+	search := app.NewCatalogSearch(nil, func(fn func()) { callbacks <- fn }, notify)
 	defer search.Close()
-	view := newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view = newTestView(t, Options{State: state, Catalog: catalog, Search: search, Pages: pages, Assets: assets, Theme: theme.Default()})
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.SyncEntry()
 	view.dispatch(func() { state.Navigate(app.Route{Page: app.Search}) })

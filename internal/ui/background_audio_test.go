@@ -120,7 +120,12 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	catalog.Open(entries[0])
 
 	var fullscreenLog []bool
@@ -136,10 +141,14 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		Fullscreen:        func(active bool) { fullscreenLog = append(fullscreenLog, active) },
 		SetNowPlaying:     func(info player.NowPlayingInfo) { lastNowPlaying = info },
 		SetRemoteHandlers: func(h player.RemoteHandlers) { remoteHandlers = h },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 
 	prefs := app.NewPlaybackSettings(nil, nil)
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State:            state,
 		Catalog:          catalog,
 		PlaybackSettings: prefs,
@@ -161,12 +170,12 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		for range n {
 			time.Sleep(20 * time.Millisecond)
 			drain()
-			tester.Frame()
+			tester.Advance(60 * time.Millisecond)
 		}
 	}
 
 	// Open a 2-track audio playlist.
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	tracks := []playbackItem{
 		{item: provider.MediaItem{
 			Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "track-1"},
@@ -225,6 +234,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Expanding rail and scrolling onto rail/now-playing must NOT navigate away.
 	state.Focus, state.Area, view.reveal = railNowPlaying, app.NavigationArea, true
+	view.Notify()
 	view.selectRailFocus(railNowPlaying)
 	if state.Page != app.Home {
 		t.Fatalf("scrolling over rail/now-playing must not navigate, got %s", state.Page)
@@ -244,6 +254,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Pressing KeySpace (tvOS Siri Remote Play/Pause) toggles background playback cleanly.
 	state.Focus, state.Area, view.reveal = homePlayAction, app.ContentArea, true
+	view.Notify()
 	tester.Frame()
 	if !pb.State().Playing {
 		t.Fatal("expected audio playing before Play/Pause press")
@@ -300,7 +311,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		t.Fatal("expected background audio active before starting new video")
 	}
 	clock.AudioOnly = false
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() {
 		page.openPlayback([]playbackItem{{item: provider.MediaItem{
 			Ref:   provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "vid-1"},
@@ -323,7 +334,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Verify entry switch also hard-closes background audio and clears NowPlaying.
 	clock.AudioOnly = true
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() { page.openPlayback(tracks, 0, true, nil) })
 	pump(6)
 	view.goBack()
@@ -352,7 +363,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 			Title: "Mixed Video Item",
 		}},
 	}
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() { page.openPlayback(mixed, 0, true, nil) })
 	pump(6)
 	view.goBack() // hide HUD

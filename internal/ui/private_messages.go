@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -52,7 +53,14 @@ type privateMessageDraft struct {
 	body           string
 	input          string
 	failure        string
-	preview        ui.ScrollState
+	preview        *ui.ScrollState
+}
+
+func (d *privateMessageDraft) previewScroll() *ui.ScrollState {
+	if d.preview == nil {
+		d.preview = ui.NewScrollState()
+	}
+	return d.preview
 }
 
 func (d *privateMessageDraft) canSend() bool {
@@ -60,12 +68,26 @@ func (d *privateMessageDraft) canSend() bool {
 }
 
 type privateMessagesUI struct {
-	contactScroll ui.ScrollState
-	threadScroll  ui.ScrollState
+	contactScroll *ui.ScrollState
+	threadScroll  *ui.ScrollState
 	lastConvID    string
 	lastRevision  uint64
 	stickFrames   int
 	draft         privateMessageDraft
+}
+
+func (u *privateMessagesUI) contactScrollState() *ui.ScrollState {
+	if u.contactScroll == nil {
+		u.contactScroll = ui.NewScrollState()
+	}
+	return u.contactScroll
+}
+
+func (u *privateMessagesUI) threadScrollState() *ui.ScrollState {
+	if u.threadScroll == nil {
+		u.threadScroll = ui.NewScrollState()
+	}
+	return u.threadScroll
 }
 
 func (v *View) selectMessagesTab(tab messagesTabKind) {
@@ -81,6 +103,7 @@ func (v *View) selectMessagesTab(tab messagesTabKind) {
 	} else if tab == messagesTabNotifications && v.Activity != nil {
 		v.Activity.Ensure(messagesQuery(v))
 	}
+	v.Notify()
 }
 
 func (v *View) openCreatorPrivateMessages(creator provider.Creator) {
@@ -146,19 +169,19 @@ func (p *PageContext) preparePrivateAvatars(conversations []provider.PrivateConv
 	}
 }
 
-func (p *PageContext) privatePeerAvatar(c *ui.Context, peer provider.PrivatePeer, size, fontSize float32) {
+func (p *PageContext) privatePeerAvatar(peer provider.PrivatePeer, size, fontSize float32) {
 	colors := p.Theme.Colors
-	ui.Box(c).Size(size, size).Shrink(0).Radius(size/2).Clip().Center().
-		Background(paint(colors.Surface.Raised)).Children(func() {
-		if avatar := p.accountRowImage(peer.AvatarURL); avatar != nil {
-			ui.Image(c, avatar).Fill().Fit(ui.Cover)
-			return
-		}
-		if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(peer.Name)); r != utf8.RuneError && r != 0 {
-			ui.Text(c, strings.ToUpper(string(r))).FontSize(fontSize).FontWeight(500).TextColor(paint(colors.Text.Primary))
-			return
-		}
-		ui.Icon(c, p.Assets.Icon("user")).Size(size*0.48, size*0.48).TextColor(paint(colors.Text.Secondary))
+	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(size/2), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(paint(colors.Surface.Raised))).Children(func() {
+		avatar := p.coverImage(peer.AvatarURL)
+		ui.Show(func() bool { return avatar() != nil }, func() {
+			ui.Image(avatar).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+		}, func() {
+			if r, _ := utf8.DecodeRuneInString(strings.TrimSpace(peer.Name)); r != utf8.RuneError && r != 0 {
+				ui.Text(strings.ToUpper(string(r))).Style(s.FontSize(fontSize), s.FontWeight(500), s.TextColor(paint(colors.Text.Primary)))
+				return
+			}
+			ui.Icon(p.Assets.Icon("user")).Style(s.Width(size*0.48), s.Height(size*0.48), s.TextColor(paint(colors.Text.Secondary)))
+		})
 	})
 }
 
@@ -195,7 +218,7 @@ func (p *PageContext) privateOperationError(err error, fallback string) string {
 	}
 }
 
-func (p *PageContext) renderPrivateMessages(c *ui.Context) {
+func (p *PageContext) renderPrivateMessages() {
 	pm := p.host.PrivateMessages
 	d, text := p.uiColors(), p.Assets.Text.Activity
 	convs := pm.Conversations()
@@ -246,101 +269,117 @@ func (p *PageContext) renderPrivateMessages(c *ui.Context) {
 		app.Left: activeContactTarget,
 	})
 
-	ui.Row(c.Key("private-layout")).FillWidth().Height(privatePanelHeight).Radius(19).Clip().
-		Border(1, d.subtleBorder).Background(d.subtleFill).Children(func() {
-		p.renderPrivateContactsPane(c, convs, active.ID, rightTarget)
-		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(d.subtleBorder)
-		p.renderPrivateThreadPane(c, active, hasActive, thread, canSend, text, d)
+	ui.Row().Key("private-layout").Style(s.Width(s.Fill), s.Height(privatePanelHeight), s.Radius(19), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(d.subtleBorder), s.Background(d.subtleFill)).Children(func() {
+		p.renderPrivateContactsPane(convs, active.ID, rightTarget)
+		ui.Box().Style(s.Width(1), s.Height(s.Fill), s.NoShrink(true), s.Background(d.subtleBorder))
+		p.renderPrivateThreadPane(active, hasActive, thread, canSend, text, d)
 	})
 }
 
-func (p *PageContext) renderPrivateContactsPane(c *ui.Context, convs app.PrivateConversationsSnapshot, activeID string, rightTarget focusDestination) {
+func (p *PageContext) renderPrivateContactsPane(convs app.PrivateConversationsSnapshot, activeID string, rightTarget focusDestination) {
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Activity
 	count := len(convs.Conversations)
-	scrollY := p.host.privateUI.contactScroll.Y
-	first, end := visibleItemRange(scrollY-privateContactPad, privatePanelHeight, privateContactRowStride, count, 2)
-	focusedIdx := -1
-	paintFocus := p.paintFocus()
-	for idx, conv := range convs.Conversations {
-		if paintFocus == privateContactFocus(conv.ID) {
-			focusedIdx = idx
-			break
-		}
+	contactScroll := p.host.privateUI.contactScrollState()
+
+	type contactWindow struct {
+		first, end, focusedIdx int
+		needMore               bool
 	}
-	if p.active && count > 0 {
-		p.preparePrivateAvatars(convs.Conversations[first:end])
-		totalHeight := float32(count)*privateContactRowStride - privateContactRowGap
-		nearBottom := end >= count ||
-			(focusedIdx >= 0 && focusedIdx >= count-2) ||
-			scrollY+privatePanelHeight+2*privateContactRowStride >= totalHeight+2*privateContactPad
-		if convs.NextCursor != "" && convs.Phase == app.CatalogReady && nearBottom {
-			p.host.PrivateMessages.LoadMoreConversations()
+	windowMemo := ui.NewMemo(func() contactWindow {
+		scrollY := contactScroll.Y()
+		first, end := visibleItemRange(scrollY-privateContactPad, privatePanelHeight, privateContactRowStride, count, 2)
+		focusedIdx := -1
+		curFocus := p.host.focusSig.Get()
+		for idx, conv := range convs.Conversations {
+			if curFocus == privateContactFocus(conv.ID) {
+				focusedIdx = idx
+				break
+			}
 		}
+		needMore := false
+		if p.active && count > 0 {
+			totalHeight := float32(count)*privateContactRowStride - privateContactRowGap
+			nearBottom := end >= count ||
+				(focusedIdx >= 0 && focusedIdx >= count-2) ||
+				scrollY+privatePanelHeight+2*privateContactRowStride >= totalHeight+2*privateContactPad
+			needMore = convs.NextCursor != "" && convs.Phase == app.CatalogReady && nearBottom
+		}
+		return contactWindow{first: first, end: end, focusedIdx: focusedIdx, needMore: needMore}
+	})
+	if count > 0 {
+		ui.Watch(windowMemo.Get, func(w, _ contactWindow) {
+			if p.active {
+				p.preparePrivateAvatars(convs.Conversations[w.first:w.end])
+				if w.needMore {
+					p.host.PrivateMessages.LoadMoreConversations()
+				}
+			}
+		})
 	}
-	ui.Box(c.Key("private-contacts-pane")).Width(privateContactsWidth).FillHeight().Shrink(0).Children(func() {
-		ui.Scroll(c.Key("private-contacts-scroll")).Fill().TrackScroll(&p.host.privateUI.contactScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(privateContactPad).Gap(privateContactRowGap).Children(func() {
+
+	ui.Box().Key("private-contacts-pane").Style(s.Width(privateContactsWidth), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+		ui.ScrollView().Key("private-contacts-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(contactScroll).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(privateContactPad), s.Gap(privateContactRowGap)).Children(func() {
 				if count > 0 {
 					totalHeight := float32(count)*privateContactRowStride - privateContactRowGap
-					ui.Box(c.Key("private-contacts-virtual")).FillWidth().Height(totalHeight).Children(func() {
-						for index := first; index < end; index++ {
-							conv := convs.Conversations[index]
-							p.renderPrivateContactRow(c, conv, float32(index*privateContactRowStride), conv.ID == activeID, index == count-1 && convs.NextCursor != "", rightTarget)
-						}
-						if focusedIdx >= 0 && (focusedIdx < first || focusedIdx >= end) {
-							conv := convs.Conversations[focusedIdx]
-							p.renderPrivateContactRow(c, conv, float32(focusedIdx*privateContactRowStride), conv.ID == activeID, focusedIdx == count-1 && convs.NextCursor != "", rightTarget)
-						}
+					ui.Box().Key("private-contacts-virtual").Style(s.Width(s.Fill), s.Height(totalHeight)).Children(func() {
+						ui.DynamicOn(func() [3]int {
+							w := windowMemo.Get()
+							extra := -1
+							if w.focusedIdx >= 0 && (w.focusedIdx < w.first || w.focusedIdx >= w.end) {
+								extra = w.focusedIdx
+							}
+							return [3]int{w.first, w.end, extra}
+						}, func(w [3]int) {
+							first, end, focusedIdx := w[0], w[1], w[2]
+							for index := first; index < end; index++ {
+								conv := convs.Conversations[index]
+								p.renderPrivateContactRow(conv, float32(index*privateContactRowStride), conv.ID == activeID, index == count-1 && convs.NextCursor != "", rightTarget)
+							}
+							if focusedIdx >= 0 && (focusedIdx < first || focusedIdx >= end) {
+								conv := convs.Conversations[focusedIdx]
+								p.renderPrivateContactRow(conv, float32(focusedIdx*privateContactRowStride), conv.ID == activeID, focusedIdx == count-1 && convs.NextCursor != "", rightTarget)
+							}
+						})
 					})
 				}
 				switch {
 				case convs.Phase == app.CatalogIdle || (convs.Phase == app.CatalogLoading && count == 0):
-					ui.Row(c).FillWidth().Padding(32, 0).Gap(12).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						p.loadingSpinner(c, 22)
-						ui.Text(c, p.Assets.Text.LoadingTitle).FontSize(19).TextColor(paint(colors.Text.Muted))
+					ui.Row().Style(s.Width(s.Fill), s.Padding(32, 0), s.Gap(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						p.loadingSpinner(22)
+						ui.Text(p.Assets.Text.LoadingTitle).Style(s.FontSize(19), s.TextColor(paint(colors.Text.Muted)))
 					})
 				case convs.Phase == app.CatalogFailed && count == 0:
-					ui.Column(c).FillWidth().Padding(28, 12).Gap(16).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, text.PrivateLoadFailed).TextAlign(ui.Center).FontSize(18).LineHeight(1.6).
-							TextColor(paint(colors.Text.Secondary))
-						p.button(c, p.Assets.Text.Retry, privateRetryContacts, privateContactsRegion, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(28, 12), s.Gap(16), s.Align(s.Center)).Children(func() {
+						ui.Text(text.PrivateLoadFailed).Style(s.TextAlign(s.Center), s.FontSize(18), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Secondary)))
+						p.button(p.Assets.Text.Retry, privateRetryContacts, privateContactsRegion, func() {
 							p.host.PrivateMessages.RetryConversations()
 						})
 					})
 				case count == 0:
-					ui.Text(c, text.EmptyConversations).FillWidth().Padding(48, 16).TextAlign(ui.Center).
-						FontSize(20).TextColor(paint(colors.Text.Muted))
+					ui.Text(text.EmptyConversations).Style(s.Width(s.Fill), s.Padding(48, 16), s.TextAlign(s.Center), s.FontSize(20), s.TextColor(paint(colors.Text.Muted)))
 				}
 				if convs.Phase == app.CatalogLoading && convs.Appending {
-					ui.Row(c).FillWidth().Padding(14, 0).Gap(10).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						p.loadingSpinner(c, 18)
-						ui.Text(c, p.Assets.Text.LoadingTitle).FontSize(17).TextColor(paint(colors.Text.Muted))
+					ui.Row().Style(s.Width(s.Fill), s.Padding(14, 0), s.Gap(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						p.loadingSpinner(18)
+						ui.Text(p.Assets.Text.LoadingTitle).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 					})
 				} else if convs.Phase == app.CatalogFailed && convs.Appending {
-					p.styledButton(c, p.Assets.Text.Retry, "", privateRetryContacts, privateContactsRegion, func() {
+					p.styledButton(p.Assets.Text.Retry, "", privateRetryContacts, privateContactsRegion, func() {
 						p.host.PrivateMessages.RetryConversations()
 					}, buttonAppearance{
 						height: 46, padding: 18, radius: 12, fontSize: 17,
 						background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
-					}).AlignSelf(ui.Center).Margin(8, 0, 0, 0)
+					}).Style(s.AlignSelf(s.Center), s.Margin(8, 0, 0, 0))
 				}
 			})
 		})
 	})
 }
 
-func (p *PageContext) renderPrivateContactRow(c *ui.Context, conv provider.PrivateConversation, top float32, selected, isLastWithMore bool, rightTarget focusDestination) {
-	colors, d := p.Theme.Colors, p.uiColors()
+func (p *PageContext) renderPrivateContactRow(conv provider.PrivateConversation, top float32, selected, isLastWithMore bool, rightTarget focusDestination) {
+	colors := p.Theme.Colors
 	id := privateContactFocus(conv.ID)
-	focused := p.paintFocus() == id
-
-	fill, nameColor, previewColor := ui.Transparent, paint(colors.Text.Primary), paint(colors.Text.Muted)
-	if selected {
-		fill, nameColor = d.privateSelectedFill, paint(colors.Accent.Soft)
-	}
-	if focused {
-		fill, nameColor, previewColor = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
-	}
 
 	preview := conv.Preview
 	if preview == "" {
@@ -351,12 +390,41 @@ func (p *PageContext) renderPrivateContactRow(c *ui.Context, conv provider.Priva
 		label += " " + strconv.Itoa(conv.Unread)
 	}
 
-	btn := ui.Button(c.Key(string(id)), "").Label(label).Absolute().Top(top).Left(0).Right(0).Height(privateContactRowHeight).
-		Padding(17, 15).Radius(13).Border(0, ui.Transparent).Background(fill).
-		AccessSelected(selected).OnClick(func() {
+	nameColorFn := func() s.Color {
+		th := p.currentTheme()
+		if p.isFocused(id) {
+			return paint(th.Colors.Focus.Foreground)
+		}
+		if selected {
+			return paint(th.Colors.Accent.Soft)
+		}
+		return paint(th.Colors.Text.Primary)
+	}
+	previewColorFn := func() s.Color {
+		th := p.currentTheme()
+		if p.isFocused(id) {
+			return deriveColors(th).focusSubtext
+		}
+		return paint(th.Colors.Text.Muted)
+	}
+
+	btn := ui.Button("").Key(string(id)).Label(label).Style(
+		s.Position(s.Absolute), s.Top(top), s.Left(0), s.Right(0), s.Height(privateContactRowHeight), s.Padding(17, 15), s.Radius(13), s.BorderWidth(0), s.BorderColor(s.Transparent),
+		ui.Animate(&focusColorTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			fill := s.Transparent
+			if selected {
+				fill = deriveColors(th).privateSelectedFill
+			}
+			if p.isFocused(id) {
+				fill = paint(th.Colors.Focus.Background)
+			}
+			return s.Of(s.Background(fill), s.TextColor(nameColorFn()))
+		}),
+	).AccessSelected(selected).OnClick(func() {
 		p.dispatch(func() { p.host.PrivateMessages.SelectConversation(conv.ID) })
 	})
-	p.animateFocus(btn, fill, nameColor)
 	p.bindDirection(btn, id, privateContactsRegion, func(direction app.Direction) bool {
 		if direction == app.Right {
 			if p.host.PrivateMessages.ActiveConversationID() != conv.ID {
@@ -378,20 +446,19 @@ func (p *PageContext) renderPrivateContactRow(c *ui.Context, conv provider.Priva
 		return false
 	})
 	btn.Children(func() {
-		ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
-			p.privatePeerAvatar(c, conv.Peer, 51, 21)
-			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, conv.Peer.Name).FillWidth().FontSize(21).FontWeight(450).MaxLines(1).TextColor(nameColor)
-				ui.Text(c, preview).FillWidth().Margin(10, 0, 0, 0).FontSize(16).MaxLines(1).TextColor(previewColor)
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center)).Children(func() {
+			p.privatePeerAvatar(conv.Peer, 51, 21)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(conv.Peer.Name).Style(s.Width(s.Fill), s.FontSize(21), s.FontWeight(450), s.MaxLines(1), s.TextColor(nameColorFn))
+				ui.Text(preview).Style(s.Width(s.Fill), s.Margin(10, 0, 0, 0), s.FontSize(16), s.MaxLines(1), s.TextColor(previewColorFn))
 			})
 			if conv.Unread > 0 {
 				badge := strconv.Itoa(conv.Unread)
 				if conv.Unread > 99 {
 					badge = "99+"
 				}
-				ui.Box(c).MinWidth(23).Height(23).Padding(0, 6).Shrink(0).Radius(11.5).Center().
-					Background(paint(colors.Accent.Primary)).Children(func() {
-					ui.Text(c, badge).FontSize(13).FontWeight(600).TextColor(paint(colors.Accent.Foreground))
+				ui.Box().Style(s.MinWidth(23), s.Height(23), s.Padding(0, 6), s.NoShrink(true), s.Radius(11.5), s.Align(s.Center), s.Justify(s.Center), s.Background(paint(colors.Accent.Primary))).Children(func() {
+					ui.Text(badge).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(paint(colors.Accent.Foreground)))
 				})
 			}
 		})
@@ -399,7 +466,6 @@ func (p *PageContext) renderPrivateContactRow(c *ui.Context, conv provider.Priva
 }
 
 func (p *PageContext) renderPrivateThreadPane(
-	c *ui.Context,
 	active provider.PrivateConversation,
 	hasActive bool,
 	thread app.PrivateThreadSnapshot,
@@ -407,55 +473,69 @@ func (p *PageContext) renderPrivateThreadPane(
 	text accountActivityLabels,
 	d uiColors,
 ) {
+	c := ui.Current()
 	colors := p.Theme.Colors
-	ui.Column(c.Key("private-thread-pane")).Grow(1).MinWidth(0).FillHeight().Children(func() {
+	ui.Column().Key("private-thread-pane").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		if !hasActive {
-			ui.Box(c).Fill().Center().Children(func() {
-				ui.Text(c, text.EmptyConversations).FontSize(22).TextColor(paint(colors.Text.Muted))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Text(text.EmptyConversations).Style(s.FontSize(22), s.TextColor(paint(colors.Text.Muted)))
 			})
 			return
 		}
 
 		// Conversation header (91px)
-		ui.Box(c.Key("private-thread-header")).FillWidth().Height(91).Shrink(0).Children(func() {
-			ui.Row(c).Fill().Padding(0, 30).Gap(19).AlignItems(ui.Center).Children(func() {
-				p.privatePeerAvatar(c, active.Peer, 43, 18)
-				ui.Text(c, active.Peer.Name).Grow(1).MinWidth(0).FontSize(24).FontWeight(450).MaxLines(1).
-					TextColor(paint(colors.Text.Primary))
-				ui.Text(c, text.PrivateConversation).Shrink(0).FontSize(16).TextColor(paint(colors.Text.Muted))
+		ui.Box().Key("private-thread-header").Style(s.Width(s.Fill), s.Height(91), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 30), s.Gap(19), s.Align(s.Center)).Children(func() {
+				p.privatePeerAvatar(active.Peer, 43, 18)
+				ui.Text(active.Peer.Name).Style(s.Grow(1), s.MinWidth(0), s.FontSize(24), s.FontWeight(450), s.MaxLines(1), s.TextColor(paint(colors.Text.Primary)))
+				ui.Text(text.PrivateConversation).Style(s.NoShrink(true), s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
 			})
-			ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(1).Background(d.subtleBorder)
+			ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(d.subtleBorder))
 		})
 
 		// Auto-scroll to bottom when opening a conversation or receiving a newly sent message.
 		pui := &p.host.privateUI
+		threadScroll := pui.threadScrollState()
 		if pui.lastConvID != active.ID || pui.lastRevision != thread.Revision {
 			pui.lastConvID = active.ID
 			pui.lastRevision = thread.Revision
 			pui.stickFrames = 2
 		}
 		if pui.stickFrames > 0 {
-			if pui.threadScroll.MaxY > 0 {
-				pui.threadScroll.Y = pui.threadScroll.MaxY
+			if maxY := threadScroll.MaxY(); maxY > 0 {
+				threadScroll.ScrollTo(0, maxY)
 			}
 			pui.stickFrames--
 			if pui.stickFrames > 0 {
-				c.After(16 * time.Millisecond)
+				cancel := c.After(16*time.Millisecond, func() { p.host.Notify() })
+				ui.OnCleanup(cancel)
 			}
 		}
 
 		// Messages scroll viewport
-		scrollWrap := ui.Box(c.Key("private-messages-wrap")).Grow(1).FillWidth().MinHeight(0)
+		wrapAttrs := []s.Attr{s.Grow(1), s.Width(s.Fill), s.MinHeight(0)}
+		if len(thread.Messages) > 0 {
+			wrapAttrs = append(wrapAttrs, s.Dynamic(func() s.Attr {
+				if p.isFocused(privateHistoryFocus) {
+					return s.Of(s.Radius(12), s.BorderWidth(2), s.BorderColor(paint(p.currentTheme().Colors.Focus.Ring)))
+				}
+				return s.Of(s.BorderWidth(0), s.BorderColor(s.Transparent))
+			}))
+		}
+		scrollWrap := ui.Box().Key("private-messages-wrap").Style(wrapAttrs...)
 		if len(thread.Messages) > 0 {
 			scrollWrap.Label(text.PrivateScrollMessages)
 			p.bindDirection(scrollWrap, privateHistoryFocus, privateThreadRegion, func(direction app.Direction) bool {
 				const step = 140
+				curY := threadScroll.Y()
+				maxY := threadScroll.MaxY()
 				switch direction {
 				case app.Up:
-					if pui.threadScroll.Y > 1 {
+					if curY > 1 {
 						pui.stickFrames = 0
-						pui.threadScroll.Y = max(0, pui.threadScroll.Y-step)
-						if pui.threadScroll.Y <= step && thread.HasMore && thread.Phase == app.CatalogReady {
+						nextY := max(0, curY-step)
+						threadScroll.ScrollTo(0, nextY)
+						if nextY <= step && thread.HasMore && thread.Phase == app.CatalogReady {
 							p.host.PrivateMessages.LoadOlderMessages(active.ID)
 						}
 						return true
@@ -469,9 +549,9 @@ func (p *PageContext) renderPrivateThreadPane(
 					}
 					return false
 				case app.Down:
-					if pui.threadScroll.Y+1 < pui.threadScroll.MaxY {
+					if curY+1 < maxY {
 						pui.stickFrames = 0
-						pui.threadScroll.Y = min(pui.threadScroll.MaxY, pui.threadScroll.Y+step)
+						threadScroll.ScrollTo(0, min(maxY, curY+step))
 						return true
 					}
 					if canSend {
@@ -482,25 +562,22 @@ func (p *PageContext) renderPrivateThreadPane(
 				}
 				return false
 			})
-			if p.paintFocus() == privateHistoryFocus {
-				scrollWrap.Radius(12).Border(2, paint(colors.Focus.Ring))
-			}
 		}
 
 		bubbleMaxW := max(320, (p.Width-186-privateContactsWidth-64)*0.78)
 		scrollWrap.Children(func() {
-			ui.Scroll(c.Key("private-thread-" + active.ID)).Fill().TrackScroll(&pui.threadScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(24, 32).Gap(18).Children(func() {
+			ui.ScrollView().Key("private-thread-"+active.ID).Style(s.Width(s.Fill), s.Height(s.Fill)).TrackScroll(threadScroll).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(24, 32), s.Gap(18)).Children(func() {
 					if thread.Phase == app.CatalogLoading && thread.Prepending {
-						ui.Row(c).AlignSelf(ui.Center).Gap(10).AlignItems(ui.Center).Children(func() {
-							p.loadingSpinner(c, 18)
-							ui.Text(c, p.Assets.Text.LoadingTitle).FontSize(17).TextColor(paint(colors.Text.Muted))
+						ui.Row().Style(s.AlignSelf(s.Center), s.Gap(10), s.Align(s.Center)).Children(func() {
+							p.loadingSpinner(18)
+							ui.Text(p.Assets.Text.LoadingTitle).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 						})
 					}
 					if thread.Phase == app.CatalogFailed && thread.Prepending {
-						ui.Row(c).AlignSelf(ui.Center).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, text.PrivateLoadFailed).FontSize(17).TextColor(paint(colors.Status.Warning.Foreground))
-							p.styledButton(c, p.Assets.Text.Retry, "", privateRetryThread, privateThreadRegion, func() {
+						ui.Row().Style(s.AlignSelf(s.Center), s.Gap(12), s.Align(s.Center)).Children(func() {
+							ui.Text(text.PrivateLoadFailed).Style(s.FontSize(17), s.TextColor(paint(colors.Status.Warning.Foreground)))
+							p.styledButton(p.Assets.Text.Retry, "", privateRetryThread, privateThreadRegion, func() {
 								p.host.PrivateMessages.RetryMessages(active.ID)
 							}, buttonAppearance{
 								height: 42, padding: 16, radius: 10, fontSize: 16,
@@ -510,21 +587,19 @@ func (p *PageContext) renderPrivateThreadPane(
 					}
 					switch {
 					case (thread.Phase == app.CatalogIdle || thread.Phase == app.CatalogLoading) && len(thread.Messages) == 0:
-						ui.Text(c, p.Assets.Text.LoadingTitle).FillWidth().Padding(48, 0).TextAlign(ui.Center).
-							FontSize(20).TextColor(paint(colors.Text.Muted))
+						ui.Text(p.Assets.Text.LoadingTitle).Style(s.Width(s.Fill), s.Padding(48, 0), s.TextAlign(s.Center), s.FontSize(20), s.TextColor(paint(colors.Text.Muted)))
 					case thread.Phase == app.CatalogFailed && len(thread.Messages) == 0:
-						ui.Column(c).FillWidth().Padding(48, 24).Gap(18).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, text.PrivateLoadFailed).FontSize(20).TextColor(paint(colors.Text.Secondary))
-							p.button(c, p.Assets.Text.Retry, privateRetryThread, privateThreadRegion, func() {
+						ui.Column().Style(s.Width(s.Fill), s.Padding(48, 24), s.Gap(18), s.Align(s.Center)).Children(func() {
+							ui.Text(text.PrivateLoadFailed).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
+							p.button(p.Assets.Text.Retry, privateRetryThread, privateThreadRegion, func() {
 								p.host.PrivateMessages.RetryMessages(active.ID)
 							})
 						})
 					case len(thread.Messages) == 0:
-						ui.Text(c, text.NewConversation).FillWidth().Padding(64, 24).TextAlign(ui.Center).
-							FontSize(20).LineHeight(1.6).TextColor(paint(colors.Text.Muted))
+						ui.Text(text.NewConversation).Style(s.Width(s.Fill), s.Padding(64, 24), s.TextAlign(s.Center), s.FontSize(20), s.LineHeight(1.6), s.TextColor(paint(colors.Text.Muted)))
 					default:
 						for _, msg := range thread.Messages {
-							p.renderPrivateBubble(c, msg, bubbleMaxW, d)
+							p.renderPrivateBubble(msg, bubbleMaxW, d)
 						}
 					}
 				})
@@ -533,22 +608,34 @@ func (p *PageContext) renderPrivateThreadPane(
 
 		// Bottom compose trigger (only when source supports writing private messages)
 		if canSend {
-			ui.Box(c.Key("private-compose-bar")).FillWidth().Shrink(0).Padding(12, 24, 18, 24).Children(func() {
-				ui.Box(c).Absolute().Left(0).Right(0).Top(0).Height(1).Background(d.subtleBorder)
-				focused := p.paintFocus() == privateComposeFocus
-				bg, ink := d.subtleFill, paint(colors.Text.Secondary)
-				if focused {
-					bg, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
+			ui.Box().Key("private-compose-bar").Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(12, 24, 18, 24)).Children(func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Height(1), s.Background(d.subtleBorder))
+				inkFn := func() s.Color {
+					th := p.currentTheme()
+					if p.isFocused(privateComposeFocus) {
+						return paint(th.Colors.Focus.Foreground)
+					}
+					return paint(th.Colors.Text.Secondary)
 				}
-				trigger := ui.Button(c.Key(string(privateComposeFocus)), "").Label(text.WritePrivateMessage).
-					FillWidth().Height(48).Padding(0, 19).Radius(12).Border(1, d.subtleBorder).Background(bg).
+				trigger := ui.Button("").Key(string(privateComposeFocus)).Label(text.WritePrivateMessage).
+					Style(
+						s.Width(s.Fill), s.Height(48), s.Padding(0, 19), s.Radius(12), s.BorderWidth(1), s.BorderColor(d.subtleBorder),
+						ui.Animate(&focusColorTransition),
+						s.Dynamic(func() s.Attr {
+							th := p.currentTheme()
+							bg := deriveColors(th).subtleFill
+							if p.isFocused(privateComposeFocus) {
+								bg = paint(th.Colors.Focus.Background)
+							}
+							return s.Of(s.Background(bg), s.TextColor(inkFn()))
+						}),
+					).
 					OnClick(func() { p.dispatch(func() { p.openPrivateCompose(active) }) })
-				p.animateFocus(trigger, bg, ink)
 				p.bind(trigger, privateComposeFocus, privateComposeRegion)
 				trigger.Children(func() {
-					ui.Row(c).Fill().Gap(13).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, p.Assets.Icon("comment")).Size(22, 22).TextColor(ink)
-						ui.Text(c, text.WritePrivateMessage).FontSize(20).TextColor(ink)
+					ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(13), s.Align(s.Center)).Children(func() {
+						ui.Icon(p.Assets.Icon("comment")).Style(s.Width(22), s.Height(22), s.TextColor(inkFn))
+						ui.Text(text.WritePrivateMessage).Style(s.FontSize(20), s.TextColor(inkFn))
 					})
 				})
 			})
@@ -556,26 +643,26 @@ func (p *PageContext) renderPrivateThreadPane(
 	})
 }
 
-func (p *PageContext) renderPrivateBubble(c *ui.Context, msg provider.PrivateMessage, maxW float32, d uiColors) {
+func (p *PageContext) renderPrivateBubble(msg provider.PrivateMessage, maxW float32, d uiColors) {
 	colors := p.Theme.Colors
-	align := ui.Start
+	align := s.Start
 	bg := paint(colors.Surface.Raised)
-	border := ui.Transparent
+	border := s.Transparent
 	if msg.FromSelf {
-		align = ui.End
+		align = s.End
 		bg = d.privateOwnBubble
 		border = d.privateOwnBorder
 	}
-	ui.Column(c.Key("pm-" + msg.ID)).FillWidth().AlignItems(align).Children(func() {
-		bubble := ui.Box(c).MaxWidth(maxW).Padding(13, 20).Radius(15).Background(bg)
+	ui.Column().Key("pm-"+msg.ID).Style(s.Width(s.Fill), s.Align(align)).Children(func() {
+		bubbleAttrs := []s.Attr{s.MaxWidth(maxW), s.Padding(13, 20), s.Radius(15), s.Background(bg)}
 		if border.A != 0 {
-			bubble.Border(1, border)
+			bubbleAttrs = append(bubbleAttrs, s.BorderWidth(1), s.BorderColor(border))
 		}
-		bubble.Children(func() {
-			ui.Text(c, msg.Body).FontSize(23).LineHeight(1.65).TextColor(paint(colors.Text.Primary))
+		ui.Box().Style(bubbleAttrs...).Children(func() {
+			ui.Text(msg.Body).Style(s.FontSize(23), s.LineHeight(1.65), s.TextColor(paint(colors.Text.Primary)))
 		})
 		if ts := formatPrivateTime(msg.SentAt); ts != "" {
-			ui.Text(c, ts).Margin(8, 4, 0, 4).FontSize(14).TextColor(paint(colors.Text.Muted))
+			ui.Text(ts).Style(s.Margin(8, 4, 0, 4), s.FontSize(14), s.TextColor(paint(colors.Text.Muted)))
 		}
 	})
 }
@@ -607,11 +694,12 @@ func (p *PageContext) editPrivateDraft() {
 	draft := &p.host.privateUI.draft
 	draft.editing, draft.input, draft.failure = true, draft.body, ""
 	p.host.moveFocus(privateComposeInput, app.Right, false)
+	p.host.Notify()
 }
 
 func (p *PageContext) finishPrivateDraftEdit(key ui.TextKey) bool {
 	draft := &p.host.privateUI.draft
-	return p.finishTextComposeEdit(key, &draft.editing, &draft.body, &draft.preview, draft.canSend, privateComposeEdit, privateComposeSend)
+	return p.finishTextComposeEdit(key, &draft.editing, &draft.body, draft.previewScroll(), draft.canSend, privateComposeEdit, privateComposeSend)
 }
 
 func (p *PageContext) sendPrivateDraft() {
@@ -624,60 +712,64 @@ func (p *PageContext) sendPrivateDraft() {
 	convID := draft.conversationID
 	body := draft.body
 	pm.SendMessage(convID, body, func(_ provider.PrivateMessage, err error) {
-		if err != nil {
-			if p.host.privateUI.draft.conversationID == convID {
-				p.host.privateUI.draft.failure = p.privateOperationError(err, p.Assets.Text.Activity.PrivateSendFailed)
+		p.dispatch(func() {
+			if err != nil {
+				if p.host.privateUI.draft.conversationID == convID {
+					p.host.privateUI.draft.failure = p.privateOperationError(err, p.Assets.Text.Activity.PrivateSendFailed)
+				}
+				return
 			}
-			return
-		}
-		p.host.privateUI.draft = privateMessageDraft{}
-		if p.State.Page == app.PrivateMessageCompose {
-			p.State.Back()
-		}
-		p.host.showNoticeFeedback(p.Assets.Text.Activity.MessageSent)
+			p.host.privateUI.draft = privateMessageDraft{}
+			if p.State.Page == app.PrivateMessageCompose {
+				p.State.Back()
+			}
+			p.host.showNoticeFeedback(p.Assets.Text.Activity.MessageSent)
+		})
 	})
 }
 
 type privateComposePage struct{}
 
-func (privateComposePage) Render(c *ui.Context, p *PageContext) {
-	draft := &p.host.privateUI.draft
-	text, detailText, colors := p.Assets.Text.Activity, p.Assets.Text.Detail, p.Theme.Colors
-	sending := p.host.PrivateMessages != nil && p.host.PrivateMessages.Sending()
-	sendLabel := text.SendMessage
-	if sending {
-		sendLabel = text.SendingMessage
-	}
-	p.renderTextComposeModal(c, textComposeModalSpec{
-		region:  "private-compose-modal",
-		eyebrow: "PRIVATE MESSAGE",
-		title:   text.WritePrivateMessage,
-		renderAuthor: func(c *ui.Context) {
-			p.privatePeerAvatar(c, draft.peer, 40, 17)
-			ui.Text(c, draft.peer.Name).FontSize(20).TextColor(paint(colors.Text.Secondary))
-		},
-		editing:            draft.editing,
-		inputKey:           "private-compose-input",
-		input:              &draft.input,
-		inputFocus:         privateComposeInput,
-		inputPlaceholder:   detailText.KeyboardPlaceholder,
-		maxLength:          provider.PrivateMessageLimit,
-		onTextKey:          p.finishPrivateDraftEdit,
-		body:               draft.body,
-		hasDraft:           draft.canSend(),
-		previewFocus:       privateComposePreview,
-		previewScroll:      &draft.preview,
-		previewPlaceholder: text.PrivateDraftPlaceholder,
-		mutedPlaceholder:   true,
-		failureKey:         "private-compose-failure",
-		failure:            draft.failure,
-		actionsKey:         "private-compose-actions",
-		editLabel:          text.EditMessage,
-		editFocus:          privateComposeEdit,
-		onEdit:             p.editPrivateDraft,
-		sendLabel:          sendLabel,
-		sendFocus:          privateComposeSend,
-		onSend:             p.sendPrivateDraft,
-		sending:            sending,
+func (privateComposePage) Render(p *PageContext) {
+	p.renderTextComposeModal(p.host.privateMsgSig, func() textComposeModalSpec {
+		draft := &p.host.privateUI.draft
+		text, detailText, colors := p.Assets.Text.Activity, p.Assets.Text.Detail, p.Theme.Colors
+		sending := p.host.PrivateMessages != nil && p.host.PrivateMessages.Sending()
+		sendLabel := text.SendMessage
+		if sending {
+			sendLabel = text.SendingMessage
+		}
+		return textComposeModalSpec{
+			region:  "private-compose-modal",
+			eyebrow: "PRIVATE MESSAGE",
+			title:   text.WritePrivateMessage,
+			renderAuthor: func() {
+				p.privatePeerAvatar(draft.peer, 40, 17)
+				ui.Text(draft.peer.Name).Style(s.FontSize(20), s.TextColor(paint(colors.Text.Secondary)))
+			},
+			editing:            draft.editing,
+			inputKey:           "private-compose-input",
+			input:              &draft.input,
+			inputFocus:         privateComposeInput,
+			inputPlaceholder:   detailText.KeyboardPlaceholder,
+			maxLength:          provider.PrivateMessageLimit,
+			onTextKey:          p.finishPrivateDraftEdit,
+			body:               draft.body,
+			hasDraft:           draft.canSend(),
+			previewFocus:       privateComposePreview,
+			previewScroll:      draft.previewScroll(),
+			previewPlaceholder: text.PrivateDraftPlaceholder,
+			mutedPlaceholder:   true,
+			failureKey:         "private-compose-failure",
+			failure:            draft.failure,
+			actionsKey:         "private-compose-actions",
+			editLabel:          text.EditMessage,
+			editFocus:          privateComposeEdit,
+			onEdit:             p.editPrivateDraft,
+			sendLabel:          sendLabel,
+			sendFocus:          privateComposeSend,
+			onSend:             p.sendPrivateDraft,
+			sending:            sending,
+		}
 	})
 }
