@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	nowPlayingSyncInterval = 2 * time.Second
-	backgroundAudioPoll    = 220 * time.Millisecond
+	nowPlayingDriftThreshold       = 2.0
+	nowPlayingPausedDriftThreshold = 0.5
+	backgroundAudioPoll            = 220 * time.Millisecond
 )
 
 type nowPlayingSyncKey struct {
@@ -27,6 +28,7 @@ type nowPlayingSyncKey struct {
 	playing  bool
 	rate     float64
 	duration int64
+	art      *app.CatalogArtwork
 	hasArt   bool
 }
 
@@ -119,7 +121,8 @@ func (v *View) hasBackgroundPlaybackSession() bool {
 	return true
 }
 
-func (v *View) tickBackgroundAudio(c *ui.Context) {
+func (v *View) tickBackgroundAudio() {
+	c := ui.Current()
 	if !v.hasBackgroundPlaybackSession() {
 		return
 	}
@@ -141,9 +144,6 @@ func (v *View) tickBackgroundAudio(c *ui.Context) {
 		v.Catalog.PrepareArtwork([]string{cover})
 	}
 	v.syncNowPlaying(now)
-	if state.Playing || state.Loading || state.Switching {
-		c.After(backgroundAudioPoll)
-	}
 }
 
 func (v *View) syncNowPlaying(now time.Time) {
@@ -183,6 +183,9 @@ func (v *View) syncNowPlaying(now time.Time) {
 	}
 
 	rate := v.Playback.EffectiveRate()
+	if state.Loading || state.Switching || state.Clock.Buffering || state.Clock.Ended {
+		rate = 0
+	}
 	key := nowPlayingSyncKey{
 		active:   true,
 		revision: state.Revision,
@@ -192,10 +195,19 @@ func (v *View) syncNowPlaying(now time.Time) {
 		playing:  state.Playing,
 		rate:     rate,
 		duration: int64(state.Duration),
+		art:      art,
 		hasArt:   len(s.nowPlayingArtJPG) > 0,
 	}
-	jumped := math.Abs(state.Position-s.nowPlayingPos) >= 3.0
-	if key == s.nowPlayingKey && !jumped && !s.nowPlayingAt.IsZero() && now.Sub(s.nowPlayingAt) < nowPlayingSyncInterval {
+	expectedPos := s.nowPlayingPos
+	if s.nowPlayingKey.rate > 0 && !s.nowPlayingAt.IsZero() && now.After(s.nowPlayingAt) {
+		expectedPos += now.Sub(s.nowPlayingAt).Seconds() * s.nowPlayingKey.rate
+	}
+	driftLimit := nowPlayingDriftThreshold
+	if rate == 0 {
+		driftLimit = nowPlayingPausedDriftThreshold
+	}
+	drifted := math.Abs(state.Position-expectedPos) >= driftLimit
+	if key == s.nowPlayingKey && !drifted && !s.nowPlayingAt.IsZero() {
 		return
 	}
 	s.nowPlayingKey = key

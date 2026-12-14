@@ -192,17 +192,27 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 		}
 	}
 
-	cat := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
-	live := app.NewLiveCatalog(post, func() {})
-	view := newTestView(t, Options{State: state, Catalog: cat, Live: live, Pages: pages, Assets: assets, Theme: theme.Default()})
-	view.Auth = app.NewAuth(nil, post, func() {}, func() {}, func() {})
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	cat := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
+	live := app.NewLiveCatalog(post, notify)
+	view = newTestView(t, Options{State: state, Catalog: cat, Live: live, Pages: pages, Assets: assets, Theme: theme.Default()})
+	view.Auth = app.NewAuth(nil, post, notify, notify, notify)
 	var clock player.Status
 	view.Playback = app.NewPlayback(cat, player.Engine{
 		Open:     func(string, float64) bool { clock = player.Status{HasFrame: true}; return true },
 		SetRate:  func(float64) {},
 		Stop:     func() {},
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	view.SyncEntry()
 	drain()
 
@@ -231,7 +241,7 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 	}
 
 	// Enter live playback directly from the hero room.
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	page.openLivePlayback(*live.Snapshot().Hero, false)
 	drain()
 	tester.Frame()
@@ -265,6 +275,7 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 	}
 	view.Playback.ChooseLine("ts-1")
 	view.player.panel = ""
+	view.Notify()
 	drain()
 	tester.Frame()
 	if view.Playback.State().SelectedLine != "ts-1" {
@@ -314,7 +325,7 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 	if !view.Playback.State().LiveEnded || view.focus.item(playerStatus) == nil || view.focus.item(playerStatusLine) != nil {
 		t.Fatalf("expected LiveEnded screen with single primary action, state=%+v", view.Playback.State())
 	}
-	view.context(state.Location, true, 1920, 1080).leaveLiveToBrowse()
+	view.context(state.Location, nil, true, 1920, 1080).leaveLiveToBrowse()
 	if state.Page != app.Live {
 		t.Fatalf("expected leaveLiveToBrowse to navigate to app.Live, got %s", state.Page)
 	}

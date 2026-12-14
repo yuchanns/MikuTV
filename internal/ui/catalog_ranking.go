@@ -1,15 +1,15 @@
 package tvui
 
 import (
-	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
 )
 
-func (p *PageContext) catalogPodium(c *ui.Context, section catalogSection) {
+func (p *PageContext) catalogPodium(section catalogSection) {
 	const gap, numberWidth, numberGap = 36, 60, 14
 	const widthCount = 3
 	// Balance the different side bearings of the three visible labels.
@@ -17,67 +17,76 @@ func (p *PageContext) catalogPodium(c *ui.Context, section catalogSection) {
 	colors, labels := p.Theme.Colors, p.Assets.Text.Home
 	width := (p.Width - section.grid.left - homeGridRight - (widthCount-1)*gap) / widthCount
 	size := catalogCardSize{width: max(1, width-numberWidth), height: 287, cover: 205, title: 23}
-	ui.Row(c.Key("ranking-podium")).Absolute().Left(section.grid.left).Right(homeGridRight).Top(5).
-		Gap(gap).Children(func() {
+	ui.Row().Key("ranking-podium").Style(s.Position(s.Absolute), s.Left(section.grid.left), s.Right(homeGridRight), s.Top(5), s.Gap(gap)).Children(func() {
 		for index, item := range section.group.Items[:min(len(section.cards), section.grid.podium)] {
-			ui.Box(c.Key("podium/" + string(section.cards[index]))).Width(width).Height(335).Shrink(0).Children(func() {
-				ui.Text(c, fmt.Sprintf("%02d", index+1)).Absolute().Left(-numberGap + numberShifts[index]).Top(0).Width(numberWidth).
-					SingleLine().TextAlign(ui.End).FontFeatures("pnum").FontSize(56).FontWeight(350).
-					LetterSpacing(-4).TextColor(paint(colors.Accent.Soft))
-				ui.Box(c).Absolute().Top(0).Left(numberWidth).Children(func() {
-					p.catalogCardInList(c, section.cards[index], homeCards, item, section.group.Items, index, size, nil)
+			ui.Box().Key("podium/"+string(section.cards[index])).Style(s.Width(width), s.Height(335), s.NoShrink(true)).Children(func() {
+				ui.Textf("%02d", index+1).Style(s.Position(s.Absolute), s.Left(-numberGap+numberShifts[index]), s.Top(0), s.Width(numberWidth), s.SingleLine(true), s.TextAlign(s.End), s.FontFeatures("pnum"), s.FontSize(56), s.FontWeight(350), s.LetterSpacing(-4), s.TextColor(paint(colors.Accent.Soft)))
+				ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(numberWidth)).Children(func() {
+					p.catalogCardInList(section.cards[index], homeCards, item, section.group.Items, index, size, nil)
 				})
 				if item.RankScore != nil {
-					ui.Text(c, fmt.Sprintf("%s %s", labels.RankingHeat, catalogViews(*item.RankScore, labels))).
-						Absolute().Left(numberWidth).Top(300).FontSize(16).TextColor(paint(colors.Text.Secondary))
+					ui.Textf("%s %s", labels.RankingHeat, catalogViews(*item.RankScore, labels)).
+						Style(s.Position(s.Absolute), s.Left(numberWidth), s.Top(300), s.FontSize(16), s.TextColor(paint(colors.Text.Secondary)))
 				}
 			})
 		}
 	})
 }
 
-func (p *PageContext) catalogRankingRow(c *ui.Context, id app.FocusID, item provider.MediaItem, list []provider.MediaItem, index, rank int, width float32, direction func(app.Direction) bool) {
+func (p *PageContext) catalogRankingRow(id app.FocusID, item provider.MediaItem, list []provider.MediaItem, index, rank int, width float32, direction func(app.Direction) bool) {
 	colors, d, labels := p.Theme.Colors, p.uiColors(), p.Assets.Text.Home
-	background, foreground, secondary := ui.Transparent, paint(colors.Text.Primary), paint(colors.Text.Secondary)
-	if p.paintFocus() == id {
-		background, foreground, secondary = paint(colors.Focus.Background), paint(colors.Focus.Foreground), d.focusSubtext
+	secondaryColor := func() s.Color {
+		th := p.currentTheme()
+		if p.isFocused(id) {
+			return deriveColors(th).focusSubtext
+		}
+		return paint(th.Colors.Text.Secondary)
 	}
-	row := ui.Button(c.Key(string(id)), "").Label(item.Title).Size(width, rankingGridMetrics.height).
-		Radius(8).Border(0, ui.Transparent).Padding(0, 0).Shrink(0).Background(background).TextColor(foreground)
+	row := ui.Button("").Key(string(id)).Label(item.Title).
+		Style(
+			s.Width(width), s.Height(rankingGridMetrics.height), s.Radius(8),
+			s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0, 0), s.NoShrink(true),
+			ui.Animate(&focusColorTransition),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				if p.isFocused(id) {
+					return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+				}
+				return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Primary)))
+			}),
+		)
 	if p.canOpenVideoDetail(item.Ref) {
 		row.OnClick(func() { p.dispatch(func() { p.openMediaFromList(item, list, index) }) })
 	}
-	p.animateFocus(row, background, foreground)
 	p.bindDirection(row, id, homeCards, direction)
 	row.Children(func() {
-		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(1).Background(paint(colors.Border.Subtle))
-		ui.Row(c).Fill().Padding(0, 12).Gap(18).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, fmt.Sprintf("%02d", rank)).Width(45).Shrink(0).FontSize(28).TextColor(secondary)
-			ui.Box(c).Size(120, rankingGridMetrics.cover).Shrink(0).Clip().Radius(7).
-				Background(d.coverFill).Children(func() {
-				if image := p.catalogCover(item.CoverURL); image != nil {
-					ui.Image(c, image).Fill().Fit(ui.Cover)
-				}
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(1), s.Background(paint(colors.Border.Subtle)))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 12), s.Gap(18), s.Align(s.Center)).Children(func() {
+			ui.Textf("%02d", rank).Style(s.Width(45), s.NoShrink(true), s.FontSize(28), s.TextColor(secondaryColor))
+			ui.Box().Style(s.Width(120), s.Height(rankingGridMetrics.cover), s.NoShrink(true), s.Overflow(s.Clip), s.Radius(7), s.Background(d.coverFill)).Children(func() {
+				cover := p.coverImage(item.CoverURL)
+				ui.Show(func() bool { return cover() != nil }, func() {
+					ui.Image(cover).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
 			})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(7).Children(func() {
-				ui.Text(c, item.Title).FillWidth().SingleLine().FontSize(21).FontWeight(450)
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(7)).Children(func() {
+				ui.Text(item.Title).Style(s.Width(s.Fill), s.SingleLine(true), s.FontSize(21), s.FontWeight(450))
 				metadata := item.Category
 				hasCreator := item.Creator != nil && !item.Creator.HideName && strings.TrimSpace(item.Creator.Name) != ""
 				if hasCreator {
 					metadata = strings.TrimSuffix(item.Creator.Name+" \u00b7 "+metadata, " \u00b7 ")
 				}
 				if metadata != "" {
-					ui.Row(c).FillWidth().Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 						if hasCreator {
-							p.catalogCreatorPortrait(c, item.Creator.AvatarURL)
+							p.catalogCreatorPortrait(item.Creator.AvatarURL)
 						}
-						ui.Text(c, metadata).Shrink(1).SingleLine().FontSize(15).TextColor(secondary)
+						ui.Text(metadata).Style(s.Shrink(1), s.SingleLine(true), s.FontSize(15), s.TextColor(secondaryColor))
 					})
 				}
 			})
 			if item.Views != nil {
-				ui.Text(c, catalogViews(*item.Views, labels)+labels.Plays).SingleLine().Shrink(0).
-					FontSize(16).TextColor(secondary)
+				ui.Text(catalogViews(*item.Views, labels)+labels.Plays).Style(s.SingleLine(true), s.NoShrink(true), s.FontSize(16), s.TextColor(secondaryColor))
 			}
 		})
 	})

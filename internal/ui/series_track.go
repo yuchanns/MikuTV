@@ -80,10 +80,16 @@ func (p *PageContext) performSeriesTrack(entry provider.SeriesEntry, enabled boo
 				return
 			}
 			p.setSeriesTrackFeedback(p.videoOperationError(err, p.Assets.Text.Detail.UpdateFailed))
+			v.NotifySeries()
+			v.NotifyVideoDetail()
+			v.NotifyFeedback()
 			return
 		}
 		v.syncSeriesTracked(entry, result.Tracked, true)
 		p.setSeriesTrackFeedback(p.sourceSeriesTrackFeedback(result.Tracked))
+		v.NotifySeries()
+		v.NotifyVideoDetail()
+		v.NotifyFeedback()
 	})
 }
 

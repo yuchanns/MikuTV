@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -80,7 +81,7 @@ func favoriteDialogPresentation(v *View) modalPresentation {
 	}
 }
 
-func (p *PageContext) favoriteAction(c *ui.Context, label, icon string, id app.FocusID, region string, action func()) ui.Element {
+func (p *PageContext) favoriteAction(label, icon string, id app.FocusID, region string, action func()) ui.Element {
 	d := p.uiColors()
 	style := buttonAppearance{height: 56, padding: 23, radius: 12, fontSize: 20, fontWeight: 550, iconSize: 21,
 		background: d.secondaryFill, foreground: d.secondaryText}
@@ -92,7 +93,7 @@ func (p *PageContext) favoriteAction(c *ui.Context, label, icon string, id app.F
 		style.padding, style.fontSize, style.iconSize, style.iconGap = 20, 19, 24, 13
 		style.border = d.secondaryBorder
 	}
-	return p.styledButton(c, label, icon, id, region, action, style)
+	return p.styledButton(label, icon, id, region, action, style)
 }
 
 func (p *PageContext) canManageLibrary(query provider.AccountQuery) bool {
@@ -124,14 +125,14 @@ func hasRemovableLibraryRows(rows []provider.AccountRow, managing bool) bool {
 	return false
 }
 
-func (p *PageContext) libraryHeaderActions(c *ui.Context, query provider.AccountQuery, rows []provider.AccountRow, managing bool) {
+func (p *PageContext) libraryHeaderActions(query provider.AccountQuery, rows []provider.AccountRow, managing bool) {
 	text := p.Assets.Text.Activity
 	if !p.canManageLibrary(query) {
 		return
 	}
 	directory := query.Section == provider.AccountFavorites && query.Folder == ""
 	if directory {
-		p.favoriteAction(c, p.sourceFolderText(text.CreateFolder), "plus", app.ContentAction, favoriteHeader, func() {
+		p.favoriteAction(p.sourceFolderText(text.CreateFolder), "plus", app.ContentAction, favoriteHeader, func() {
 			p.openFavoriteDialog(favoriteDialog{mode: favoriteCreate}, favoriteDialogName)
 		})
 		return
@@ -141,7 +142,7 @@ func (p *PageContext) libraryHeaderActions(c *ui.Context, query provider.Account
 		if managing {
 			label, icon = text.DoneManaging, "check"
 		}
-		p.favoriteAction(c, label, icon, libraryManageID(query.Folder != ""), favoriteHeader, func() {
+		p.favoriteAction(label, icon, libraryManageID(query.Folder != ""), favoriteHeader, func() {
 			if p.host.favorites.management.pending {
 				return
 			}
@@ -153,20 +154,20 @@ func (p *PageContext) libraryHeaderActions(c *ui.Context, query provider.Account
 		})
 	}
 	if query.Folder != "" {
-		p.favoriteAction(c, p.sourceFolderText(text.FolderSettings), "folder", app.ContentAction, favoriteHeader, func() {
+		p.favoriteAction(p.sourceFolderText(text.FolderSettings), "folder", app.ContentAction, favoriteHeader, func() {
 			p.openFavoriteDialog(favoriteDialog{mode: favoriteSettings}, favoriteDialogEdit)
 		})
 	}
 }
 
-func (p *PageContext) favoritePageStatus(c *ui.Context, query provider.AccountQuery, snapshot app.AccountSnapshot) {
+func (p *PageContext) favoritePageStatus(query provider.AccountQuery, snapshot app.AccountSnapshot) {
 	text := p.Assets.Text
 	if snapshot.Phase == app.CatalogFailed || snapshot.Phase == app.CatalogCanceled {
-		ui.Column(c).FillWidth().Padding(0, 83, 0, 103).Gap(15).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(0, 83, 0, 103), s.Gap(15)).Children(func() {
 			if snapshot.Error != "" {
-				ui.Text(c, p.requestError(snapshot.Error)).FontSize(19).TextColor(paint(p.Theme.Colors.Text.Secondary))
+				ui.Text(p.requestError(snapshot.Error)).Style(s.FontSize(19), s.TextColor(paint(p.Theme.Colors.Text.Secondary)))
 			}
-			p.favoriteAction(c, text.Retry, "", "favorites/retry", favoriteStatus, func() {
+			p.favoriteAction(text.Retry, "", "favorites/retry", favoriteStatus, func() {
 				p.State.Focus = app.ContentAction
 				p.host.Activity.Retry(query)
 			})
@@ -174,11 +175,11 @@ func (p *PageContext) favoritePageStatus(c *ui.Context, query provider.AccountQu
 		return
 	}
 	if snapshot.Phase == app.CatalogLoading && len(snapshot.Page.Rows) != 0 {
-		ui.Text(c, text.LoadingTitle).Margin(0, 83, 0, 103).FontSize(19).TextColor(paint(p.Theme.Colors.Text.Secondary))
+		ui.Text(text.LoadingTitle).Style(s.Margin(0, 83, 0, 103), s.FontSize(19), s.TextColor(paint(p.Theme.Colors.Text.Secondary)))
 	}
 }
 
-func (p *PageContext) favoriteManagementBar(c *ui.Context, snapshot app.AccountSnapshot, top float32) {
+func (p *PageContext) favoriteManagementBar(snapshot app.AccountSnapshot, top float32) {
 	text := p.Assets.Text.Activity
 	m := &p.host.favorites.management
 	resources := m.resources(snapshot.Page.Rows)
@@ -191,13 +192,13 @@ func (p *PageContext) favoriteManagementBar(c *ui.Context, snapshot app.AccountS
 	if m.pending {
 		label = text.SavingFolder
 	}
-	ui.Row(c).Absolute().Top(top).Left(103).Right(83).Height(58).Gap(18).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf(text.SelectedFavorites, len(resources))).FontSize(21).TextColor(paint(p.Theme.Colors.Text.Secondary))
+	ui.Row().Style(s.Position(s.Absolute), s.Top(top), s.Left(103), s.Right(83), s.Height(58), s.Gap(18), s.Align(s.Center)).Children(func() {
+		ui.Textf(text.SelectedFavorites, len(resources)).Style(s.FontSize(21), s.TextColor(paint(p.Theme.Colors.Text.Secondary)))
 		if m.err != "" {
-			ui.Text(c, p.requestError(m.err)).FontSize(19).TextColor(paint(p.Theme.Colors.Status.Error.Foreground))
+			ui.Text(p.requestError(m.err)).Style(s.FontSize(19), s.TextColor(paint(p.Theme.Colors.Status.Error.Foreground)))
 		}
-		ui.Box(c).Grow(1)
-		p.libraryManagementButton(c, all, "", favoriteSelectAll, func() {
+		ui.Box().Style(s.Grow(1))
+		p.libraryManagementButton(all, "", favoriteSelectAll, func() {
 			if m.pending {
 				return
 			}
@@ -205,7 +206,7 @@ func (p *PageContext) favoriteManagementBar(c *ui.Context, snapshot app.AccountS
 			clear(m.picked)
 		})
 		if canRemove {
-			p.libraryManagementButton(c, label, "trash", favoriteRemove, func() {
+			p.libraryManagementButton(label, "trash", favoriteRemove, func() {
 				if m.query.Section == provider.AccountFavorites {
 					p.openFavoriteDialog(favoriteDialog{mode: favoriteConfirmRemove, resources: resources}, app.CloseModal)
 				} else {
@@ -213,24 +214,23 @@ func (p *PageContext) favoriteManagementBar(c *ui.Context, snapshot app.AccountS
 				}
 			})
 		} else {
-			p.libraryManagementButton(c, label, "trash", favoriteRemove, nil)
+			p.libraryManagementButton(label, "trash", favoriteRemove, nil)
 		}
 	})
 }
 
-func (p *PageContext) libraryManagementButton(c *ui.Context, label, icon string, id app.FocusID, action func()) {
+func (p *PageContext) libraryManagementButton(label, icon string, id app.FocusID, action func()) {
 	d := p.uiColors()
 	style := buttonAppearance{height: 49, padding: 25, radius: 25, fontSize: 19, iconSize: 19, iconGap: 10,
 		background: d.subtleFill, foreground: paint(p.Theme.Colors.Text.Secondary), border: d.subtleBorder}
 	if action != nil {
-		p.styledButton(c, label, icon, id, favoriteTools, action, style).AlignSelf(ui.Center)
+		p.styledButton(label, icon, id, favoriteTools, action, style).Style(s.AlignSelf(s.Center))
 		return
 	}
-	ui.Button(c.Key(string(id)), "").Label(label).Disabled(true).Opacity(.35).Height(style.height).Padding(0, style.padding).
-		Radius(style.radius).Border(1, style.border).Background(style.background).TextColor(style.foreground).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon(icon)).Size(style.iconSize, style.iconSize)
-			ui.Text(c, label).FontSize(style.fontSize)
+	ui.Button("").Key(string(id)).Label(label).Disabled(true).Style(s.Opacity(.35), s.Height(style.height), s.Padding(0, style.padding), s.Radius(style.radius), s.BorderWidth(1), s.BorderColor(style.border), s.Background(style.background), s.TextColor(style.foreground)).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon(icon)).Style(s.Width(style.iconSize), s.Height(style.iconSize))
+			ui.Text(label).Style(s.FontSize(style.fontSize))
 		})
 	})
 }
@@ -280,6 +280,8 @@ func (p *PageContext) removeLibraryItems(query provider.AccountQuery, rows []pro
 		}
 		if p.State.Page == app.Library && libraryQuery(p.host) == query {
 			p.dispatch(func() { p.State.Focus, p.host.reveal = app.ContentAction, true })
+		} else {
+			p.host.Notify()
 		}
 	}
 	management.pending = activity.RemoveAccountItems(query, resources, done)
@@ -312,15 +314,15 @@ func (p *PageContext) toggleFavoriteSelection(resource string) {
 	}
 }
 
-func (p *PageContext) favoriteSelectionMark(c *ui.Context, selected bool) {
+func (p *PageContext) favoriteSelectionMark(selected bool) {
 	colors := p.Theme.Colors
 	fill, border := withAlpha(colors.Overlay.PlayerBottom, 0xb3), withAlpha(colors.Playback.Foreground, 0xbb)
 	if selected {
 		fill, border = paint(colors.Accent.Primary), paint(colors.Accent.Primary)
 	}
-	ui.Box(c).Absolute().Right(16).Top(16).Size(29, 29).Radius(15).Border(2, border).Background(fill).Center().Children(func() {
+	ui.Box().Style(s.Position(s.Absolute), s.Right(16), s.Top(16), s.Radius(15), s.BorderWidth(2), s.BorderColor(border), s.Background(fill), s.Align(s.Center), s.Justify(s.Center), s.Width(29), s.Height(29)).Children(func() {
 		if selected {
-			ui.Icon(c, p.Assets.Icon("check")).Size(19, 19).TextColor(paint(colors.Accent.Foreground))
+			ui.Icon(p.Assets.Icon("check")).Style(s.Width(19), s.Height(19), s.TextColor(paint(colors.Accent.Foreground)))
 		}
 	})
 }
@@ -349,112 +351,151 @@ func (p *PageContext) openFavoriteDialog(dialog favoriteDialog, focus app.FocusI
 
 type favoriteDialogPage struct{}
 
-func (favoriteDialogPage) Render(c *ui.Context, p *PageContext) {
-	text := p.Assets.Text
-	dialog := &p.host.favorites.dialog
-	folder := p.host.Activity.Folder()
-	p.region(favoriteDialogRegion, focusEdges{app.Down: {Focus: app.CloseModal}})
-	p.region(favoriteNameRegion, focusEdges{app.Down: {Focus: favoriteDialogPrivacy}})
-	p.region(favoritePrivacyRegion, focusEdges{app.Up: {Focus: favoriteDialogName}, app.Down: {Focus: favoriteDialogSave}})
-	aboveActions := focusDestination{Region: favoriteDialogRegion}
-	if dialog.mode == favoriteCreate || dialog.mode == favoriteEdit {
-		aboveActions = focusDestination{Focus: favoriteDialogPrivacy}
-	}
-	p.region(favoriteDialogActions, focusEdges{app.Up: aboveActions})
-	title := folder.Title
-	switch dialog.mode {
-	case favoriteCreate:
-		title = p.sourceFolderText(text.Activity.CreateFolder)
-	case favoriteEdit:
-		title = p.sourceFolderText(text.Activity.EditFolder)
-	case favoriteDelete:
-		title = p.sourceFolderText(text.Activity.DeleteFolderTitle)
-	case favoriteConfirmRemove:
-		title = text.Activity.RemoveSelected
-	}
-	if dialog.mode == favoriteDelete || dialog.mode == favoriteConfirmRemove {
-		note := p.sourceFolderText(text.Activity.DeleteFolderNote)
-		if dialog.mode == favoriteConfirmRemove {
-			note = p.sourceFolderText(fmt.Sprintf(text.Activity.RemoveFavoritesNote, len(dialog.resources)))
+func (favoriteDialogPage) Render(p *PageContext) {
+	v := p.host
+	dialog := &v.favorites.dialog
+
+	modeSig := ui.NewMemo(func() favoriteDialogMode {
+		v.activitySig.Get()
+		return dialog.mode
+	})
+	editingSig := ui.NewMemo(func() bool {
+		v.activitySig.Get()
+		return dialog.editing
+	})
+
+	ui.DynamicOn(modeSig.Get, func(mode favoriteDialogMode) {
+		p.region(favoriteDialogRegion, focusEdges{app.Down: {Focus: app.CloseModal}})
+		p.region(favoriteNameRegion, focusEdges{app.Down: {Focus: favoriteDialogPrivacy}})
+		p.region(favoritePrivacyRegion, focusEdges{app.Up: {Focus: favoriteDialogName}, app.Down: {Focus: favoriteDialogSave}})
+		aboveActions := focusDestination{Region: favoriteDialogRegion}
+		if mode == favoriteCreate || mode == favoriteEdit {
+			aboveActions = focusDestination{Focus: favoriteDialogPrivacy}
 		}
-		ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-			p.framelessHeader(c, "COLLECTION \u00b7 CONFIRM", "trash", title, note)
-			if dialog.errorText != "" {
-				ui.Text(c, dialog.errorText).FillWidth().Margin(18, 0, 0, 0).
-					FontSize(18).LineHeight(1.6).TextColor(paint(p.Theme.Colors.Status.Warning.Foreground))
+		p.region(favoriteDialogActions, focusEdges{app.Up: aboveActions})
+
+		if mode == favoriteDelete || mode == favoriteConfirmRemove {
+			ui.Dynamic(func() {
+				v.activitySig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				text := cp.Assets.Text
+				title := cp.sourceFolderText(text.Activity.DeleteFolderTitle)
+				note := cp.sourceFolderText(text.Activity.DeleteFolderNote)
+				if mode == favoriteConfirmRemove {
+					title = text.Activity.RemoveSelected
+					note = cp.sourceFolderText(fmt.Sprintf(text.Activity.RemoveFavoritesNote, len(dialog.resources)))
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+					cp.framelessHeader("COLLECTION \u00b7 CONFIRM", "trash", title, note)
+					if dialog.errorText != "" {
+						ui.Text(dialog.errorText).Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.FontSize(18), s.LineHeight(1.6), s.TextColor(s.Palette.Warning))
+					}
+					ui.Box().Style(s.Height(38))
+					cp.favoriteDialogButtons(dialog)
+				})
+			})
+			return
+		}
+
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag()).Children(func() {
+			ui.Dynamic(func() {
+				v.activitySig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				text := cp.Assets.Text
+				folder := v.Activity.Folder()
+				title := folder.Title
+				switch mode {
+				case favoriteCreate:
+					title = cp.sourceFolderText(text.Activity.CreateFolder)
+				case favoriteEdit:
+					title = cp.sourceFolderText(text.Activity.EditFolder)
+				}
+				cp.drawerHeader("COLLECTION", title, "", "")
+			})
+
+			switch mode {
+			case favoriteSettings:
+				ui.Dynamic(func() {
+					v.activitySig.Get()
+					v.themeSig.Get()
+					v.localeSig.Get()
+					cp := *p
+					cp.Theme = p.currentTheme()
+					text := cp.Assets.Text
+					folder := v.Activity.Folder()
+					ui.Column().Style(s.Width(s.Fill), s.Margin(24, 0, 0, 0), s.Gap(6)).Children(func() {
+						cp.favoriteFolderOption(cp.sourceFolderText(text.Activity.EditFolder), "settings", favoriteDialogEdit, func() {
+							*dialog = favoriteDialog{mode: favoriteEdit, title: folder.Title, private: folder.Private != nil && *folder.Private}
+							p.State.Focus = favoriteDialogName
+						})
+						if folder.CanDelete {
+							cp.favoriteFolderOption(cp.sourceFolderText(text.Activity.DeleteFolder), "trash", favoriteDialogDelete, func() {
+								dialog.mode = favoriteDelete
+								p.State.Focus = app.CloseModal
+							})
+						}
+					})
+				})
+			case favoriteCreate, favoriteEdit:
+				p.favoriteNameFields(dialog, editingSig)
 			}
-			ui.Box(c).Height(38)
-			p.favoriteDialogButtons(c, dialog)
+
+			ui.Dynamic(func() {
+				v.activitySig.Get()
+				v.themeSig.Get()
+				v.localeSig.Get()
+				cp := *p
+				cp.Theme = p.currentTheme()
+				errorHeight := float32(28)
+				if dialog.errorText != "" {
+					errorHeight = 32
+				}
+				if mode == favoriteCreate || mode == favoriteEdit || dialog.errorText != "" {
+					ui.Text(dialog.errorText).Style(s.Width(s.Fill), s.Height(errorHeight), s.Margin(15, 0, 0, 0), s.FontSize(18), s.LineHeight(1.8), s.TextColor(s.Palette.Warning))
+				}
+				ui.Box().Style(s.Height(28))
+				cp.favoriteDialogButtons(dialog)
+			})
+			ui.Spacer().Style(s.Grow(1))
+			ui.Dynamic(func() {
+				v.localeSig.Get()
+				p.drawerFooter(p.Assets.Text.Modal.HintSelect, p.Assets.Text.Modal.HintSave)
+			})
 		})
-		return
-	}
-	ui.Column(c).Fill().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.drawerHeader(c, "COLLECTION", title, "", "")
-		p.favoriteDialogContent(c, dialog, folder)
-		ui.Box(c).Height(28)
-		p.favoriteDialogButtons(c, dialog)
-		ui.Spacer(c).Grow(1)
-		p.drawerFooter(c, text.Modal.HintSelect, text.Modal.HintSave)
 	})
 }
 
-func (p *PageContext) favoriteDialogContent(c *ui.Context, dialog *favoriteDialog, folder provider.AccountRow) {
-	text, colors := p.Assets.Text, p.Theme.Colors
-	switch dialog.mode {
-	case favoriteSettings:
-		ui.Column(c).FillWidth().Margin(24, 0, 0, 0).Gap(6).Children(func() {
-			p.favoriteFolderOption(c, p.sourceFolderText(text.Activity.EditFolder), "settings", favoriteDialogEdit, func() {
-				*dialog = favoriteDialog{mode: favoriteEdit, title: folder.Title, private: folder.Private != nil && *folder.Private}
-				p.State.Focus = favoriteDialogName
-			})
-			if folder.CanDelete {
-				p.favoriteFolderOption(c, p.sourceFolderText(text.Activity.DeleteFolder), "trash", favoriteDialogDelete, func() {
-					dialog.mode = favoriteDelete
-					p.State.Focus = app.CloseModal
-				})
+func (p *PageContext) favoriteFolderOption(label, icon string, id app.FocusID, action func()) {
+	button := ui.Button("").Key(string(id)).Label(label).Style(
+		s.Width(s.Fill), s.Height(62), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0),
+		ui.Animate(&focusColorTransition),
+		s.Dynamic(func() s.Attr {
+			th := p.currentTheme()
+			if p.isFocused(id) {
+				return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
 			}
-		})
-	case favoriteCreate, favoriteEdit:
-		p.favoriteNameFields(c, dialog)
-	case favoriteDelete, favoriteConfirmRemove:
-		note := p.sourceFolderText(text.Activity.DeleteFolderNote)
-		if dialog.mode == favoriteConfirmRemove {
-			note = p.sourceFolderText(fmt.Sprintf(text.Activity.RemoveFavoritesNote, len(dialog.resources)))
-		}
-		ui.Text(c, note).Margin(21, 0, 0, 0).FontSize(21).TextColor(paint(colors.Text.Secondary)).LineHeight(1.8)
-	}
-	errorHeight := float32(28)
-	if dialog.errorText != "" {
-		errorHeight = 32
-	}
-	if dialog.mode == favoriteCreate || dialog.mode == favoriteEdit || dialog.errorText != "" {
-		ui.Text(c, dialog.errorText).FillWidth().Height(errorHeight).Margin(15, 0, 0, 0).
-			FontSize(18).LineHeight(1.8).TextColor(paint(colors.Status.Warning.Foreground))
-	}
-}
-
-func (p *PageContext) favoriteFolderOption(c *ui.Context, label, icon string, id app.FocusID, action func()) {
-	colors := p.Theme.Colors
-	fill, ink := ui.Transparent, paint(colors.Text.Secondary)
-	if p.State.Focus == id {
-		fill, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(label).FillWidth().Height(62).
-		Radius(10).Border(0, ui.Transparent).Padding(0).OnClick(func() { p.dispatch(action) })
-	p.animateFocus(button, fill, ink)
+			return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Secondary)))
+		}),
+	).OnClick(func() { p.dispatch(action) })
 	p.bind(button, id, favoriteDialogRegion)
 	button.Children(func() {
-		ui.Row(c).Fill().Padding(0, 18).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon(icon)).Size(23, 23)
-			ui.Spacer(c).Grow(1)
-			ui.Text(c, label).FontSize(23)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 18), s.Align(s.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon(icon)).Style(s.Width(23), s.Height(23))
+			ui.Spacer().Style(s.Grow(1))
+			ui.Text(label).Style(s.FontSize(23))
 		})
 	})
 }
 
-func (p *PageContext) favoriteDialogButtons(c *ui.Context, dialog *favoriteDialog) {
+func (p *PageContext) favoriteDialogButtons(dialog *favoriteDialog) {
 	text := p.Assets.Text
-	ui.Row(c).Gap(6).Children(func() {
+	ui.Row().Style(s.Gap(6)).Children(func() {
 		if dialog.mode != favoriteSettings {
 			label, icon := text.Activity.SaveFolder, ""
 			switch dialog.mode {
@@ -466,88 +507,135 @@ func (p *PageContext) favoriteDialogButtons(c *ui.Context, dialog *favoriteDialo
 			if dialog.pending {
 				label = text.Activity.SavingFolder
 			}
-			p.favoriteAction(c, label, icon, favoriteDialogSave, favoriteDialogActions, p.saveFavoriteDialog).
+			p.favoriteAction(label, icon, favoriteDialogSave, favoriteDialogActions, p.saveFavoriteDialog).
 				Disabled(dialog.pending || dialog.editing)
 		}
 		label := text.Activity.CancelFolder
 		if dialog.mode == favoriteSettings {
 			label = text.Close
 		}
-		p.favoriteAction(c, label, "", app.CloseModal, favoriteDialogActions, func() { p.State.Back() }).Disabled(dialog.pending)
+		p.favoriteAction(label, "", app.CloseModal, favoriteDialogActions, func() { p.State.Back() }).Disabled(dialog.pending)
 	})
 }
 
-func (p *PageContext) favoriteNameFields(c *ui.Context, dialog *favoriteDialog) {
-	text, colors, d := p.Assets.Text.Activity, p.Theme.Colors, p.uiColors()
-	ui.Text(c, text.FolderName).Height(28).Margin(28, 0, 15, 0).FontSize(20).LineHeight(1.4).
-		TextColor(paint(colors.Text.Secondary))
-	if dialog.editing {
-		field := ui.TextInput(c.Key("favorite-folder-name"), &dialog.input).FillWidth().Height(71).
-			Radius(12).Padding(0, 22).Background(paint(colors.Surface.Input)).
-			Border(1, d.strongBorder).TextColor(paint(colors.Text.Primary)).
-			Label(text.FolderName).Placeholder(text.FolderNamePlaceholder).PlaceholderColor(paint(colors.Text.Muted)).
+func (p *PageContext) favoriteNameFields(dialog *favoriteDialog, editingSig *ui.Memo[bool]) {
+	v := p.host
+	ui.Text(func() string {
+		return p.text().Activity.FolderName
+	}).Style(s.Height(28), s.Margin(28, 0, 15, 0), s.FontSize(20), s.LineHeight(1.4), s.TextColor(p.textSecondary))
+
+	ui.Show(editingSig, func() {
+		inputSig := ui.NewSignal(dialog.input)
+		text, colors, d := p.Assets.Text.Activity, p.currentTheme().Colors, p.colors()
+		field := ui.TextInput(inputSig).
+			Placeholder(text.FolderNamePlaceholder).
 			MaxLength(provider.FavoriteFolderTitleLimit).
-			FontSize(25).ReturnKey(ui.ReturnDone).OnTextKey(func(key ui.TextKey) bool {
-			switch key.Key {
-			case ui.KeyEnter:
-				dialog.title = key.Text()
-			case ui.KeyEscape:
-			default:
-				return false
-			}
-			dialog.editing = false
-			dialog.errorText = ""
-			p.State.Focus = favoriteDialogName
-			return true
-		})
+			ReturnKey(ui.ReturnDone).
+			OnChange(func() {
+				dialog.input = inputSig.Peek()
+			}).
+			OnTextKey(func(key ui.TextKey) bool {
+				switch key.Key {
+				case ui.KeyEnter:
+					v.dispatch(func() {
+						dialog.title = key.Text()
+						dialog.editing = false
+						dialog.errorText = ""
+						p.State.Focus = favoriteDialogName
+					})
+					return true
+				case ui.KeyEscape:
+					v.dispatch(func() {
+						dialog.editing = false
+						dialog.errorText = ""
+						p.State.Focus = favoriteDialogName
+					})
+					return true
+				default:
+					return false
+				}
+			})
+		attrs := []s.Attr{
+			s.Width(s.Fill), s.Height(71), s.Radius(12), s.Padding(0, 22),
+			s.Background(p.surfaceInput), s.BorderWidth(1), s.BorderColor(d.strongBorder),
+			s.TextColor(s.Palette.Text), s.PlaceholderColor(s.Palette.TextMuted), s.FontSize(25),
+		}
 		if p.active {
-			field.FocusRing(false).Shadow(0, 0, 0, 2, paint(colors.Focus.Ring))
-			field.FocusBind(&p.State.Focus, favoriteDialogInput)
-			field.Focus(ui.FocusOptions{PreventScroll: true})
+			attrs = append(attrs, s.Shadow(s.BoxShadow{Spread: 2, Color: paint(colors.Focus.Ring)}))
 		}
-	} else {
-		name, ink := dialog.title, paint(colors.Text.Primary)
-		if name == "" {
-			name, ink = text.FolderNamePlaceholder, paint(colors.Text.Muted)
+		el := field.Key("favorite-folder-name").Style(attrs...).Label(text.FolderName)
+		p.bindTextInput(el, favoriteDialogInput, favoriteNameRegion)
+		if p.active {
+			el.AutoFocus(ui.FocusOptions{PreventScroll: true})
 		}
-		field := ui.Button(c.Key(string(favoriteDialogName)), "").Label(name).FillWidth().Height(71).
-			Radius(12).Padding(0).Background(paint(colors.Surface.Input)).Border(1, d.strongBorder).
-			TextColor(ink).Disabled(dialog.pending).OnClick(func() {
-			p.dispatch(func() {
-				dialog.input, dialog.editing = dialog.title, true
-				p.State.Focus = favoriteDialogInput
+	}, func() {
+		ui.Dynamic(func() {
+			v.activitySig.Get()
+			v.themeSig.Get()
+			v.localeSig.Get()
+			cp := *p
+			cp.Theme = p.currentTheme()
+			text, colors, d := cp.Assets.Text.Activity, cp.Theme.Colors, cp.uiColors()
+			name, ink := dialog.title, paint(colors.Text.Primary)
+			if name == "" {
+				name, ink = text.FolderNamePlaceholder, paint(colors.Text.Muted)
+			}
+			field := ui.Button("").Key(string(favoriteDialogName)).Label(name).Style(
+				s.Width(s.Fill), s.Height(71), s.Radius(12), s.Padding(0),
+				s.Background(paint(colors.Surface.Input)), s.BorderWidth(1), s.BorderColor(d.strongBorder), s.TextColor(ink),
+				s.Dynamic(func() s.Attr {
+					if p.isFocused(favoriteDialogName) {
+						return s.Shadow(s.BoxShadow{Spread: 2, Color: paint(p.currentTheme().Colors.Focus.Ring)})
+					}
+					return s.Shadow(s.BoxShadow{})
+				}),
+			).Disabled(dialog.pending).OnClick(func() {
+				p.dispatch(func() {
+					dialog.input, dialog.editing = dialog.title, true
+					p.State.Focus = favoriteDialogInput
+				})
+			})
+			cp.bind(field, favoriteDialogName, favoriteNameRegion)
+			field.Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 22), s.Align(s.Center)).Children(func() {
+					ui.Text(name).Style(s.SingleLine(true), s.FontSize(25), s.TextColor(ink))
+				})
 			})
 		})
-		if p.State.Focus == favoriteDialogName {
-			field.Shadow(0, 0, 0, 2, paint(colors.Focus.Ring))
+	})
+
+	ui.Dynamic(func() {
+		v.activitySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		text := cp.Assets.Text.Activity
+		status := text.FolderPublic
+		if dialog.private {
+			status = text.FolderPrivate
 		}
-		p.bind(field, favoriteDialogName, favoriteNameRegion)
-		field.Children(func() {
-			ui.Row(c).Fill().Padding(0, 22).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, name).SingleLine().FontSize(25).TextColor(ink)
+		toggle := ui.Button("").Key(string(favoriteDialogPrivacy)).Label(text.PrivateFolder+" "+status).
+			Role(ui.RoleSwitch).Checked(dialog.private).Style(
+			s.Width(s.Fill), s.Margin(25, 0, 0, 0), s.Height(70), s.Radius(10), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Padding(0),
+			ui.Animate(&focusColorTransition),
+			s.Dynamic(func() s.Attr {
+				th := p.currentTheme()
+				if p.isFocused(favoriteDialogPrivacy) {
+					return s.Of(s.Background(paint(th.Colors.Focus.Background)), s.TextColor(paint(th.Colors.Focus.Foreground)))
+				}
+				return s.Of(s.Background(s.Transparent), s.TextColor(paint(th.Colors.Text.Primary)))
+			}),
+		).Disabled(dialog.pending).
+			OnClick(func() { p.dispatch(func() { dialog.private = !dialog.private }) })
+		cp.bind(toggle, favoriteDialogPrivacy, favoritePrivacyRegion)
+		toggle.Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 15), s.Gap(14), s.Align(s.Center)).Children(func() {
+				ui.Icon(cp.Assets.Icon("lock")).Style(s.Width(22), s.Height(22))
+				ui.Text(text.PrivateFolder).Style(s.FontSize(22))
+				ui.Spacer().Style(s.Grow(1))
+				cp.preferenceSwitch(dialog.private)
 			})
-		})
-	}
-	fill, ink := ui.Transparent, paint(colors.Text.Primary)
-	if p.State.Focus == favoriteDialogPrivacy {
-		fill, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	status := text.FolderPublic
-	if dialog.private {
-		status = text.FolderPrivate
-	}
-	toggle := ui.Button(c.Key(string(favoriteDialogPrivacy)), "").Label(text.PrivateFolder+" "+status).
-		Role(ui.RoleSwitch).Checked(dialog.private).FillWidth().Margin(25, 0, 0, 0).Height(70).Radius(10).
-		Border(0, ui.Transparent).Padding(0).Disabled(dialog.pending).
-		OnClick(func() { p.dispatch(func() { dialog.private = !dialog.private }) })
-	p.animateFocus(toggle, fill, ink)
-	p.bind(toggle, favoriteDialogPrivacy, favoritePrivacyRegion)
-	toggle.Children(func() {
-		ui.Row(c).Fill().Padding(0, 15).Gap(14).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon("lock")).Size(22, 22)
-			ui.Text(c, text.PrivateFolder).FontSize(22)
-			ui.Spacer(c).Grow(1)
-			p.preferenceSwitch(c, dialog.private)
 		})
 	})
 }
@@ -591,6 +679,7 @@ func (p *PageContext) saveFavoriteDialog() {
 		if err != nil {
 			dialog.errorText = p.requestError(provider.CodeOf(err))
 			dialog.resources = dialog.resources[completed:]
+			view.Notify()
 			return
 		}
 		view.dispatch(func() {

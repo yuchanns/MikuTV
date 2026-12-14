@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -24,9 +25,16 @@ type playerFavoriteChooser struct {
 	folders []provider.VideoFavoriteFolder
 	checked map[string]bool
 	cancel  context.CancelFunc
-	scroll  ui.ScrollState
+	scroll  *ui.ScrollState
 	failure provider.ErrorCode
 	writing bool
+}
+
+func (c *playerFavoriteChooser) scrollState() *ui.ScrollState {
+	if c.scroll == nil {
+		c.scroll = ui.NewScrollState()
+	}
+	return c.scroll
 }
 
 func (s *playbackContent) overlay() bool { return s.chooser != nil || s.draft != nil }
@@ -127,6 +135,7 @@ func (p *PageContext) toggleLiveFollow() {
 					return
 				}
 				s.content.notice(text.UpdateFailed)
+				v.NotifyPlayback()
 				return
 			}
 			v.syncCreatorFollowing(creator, result.Following)
@@ -135,6 +144,7 @@ func (p *PageContext) toggleLiveFollow() {
 			} else {
 				s.content.notice(text.Unfollowed)
 			}
+			v.NotifyPlayback()
 		})
 	})
 }
@@ -174,6 +184,7 @@ func (p *PageContext) loadPlayerFavorites(preserve bool) {
 		chooser.cancel = nil
 		if err != nil {
 			chooser.failure = provider.CodeOf(err)
+			p.host.NotifyPlayback()
 			return
 		}
 		checks := make(map[string]bool, len(folders))
@@ -188,6 +199,7 @@ func (p *PageContext) loadPlayerFavorites(preserve bool) {
 		if len(folders) > 0 && p.State.Page == app.Player {
 			p.State.Focus, p.host.reveal = playerFolderID(folders[0].ID), true
 		}
+		p.host.NotifyPlayback()
 	})
 }
 
@@ -220,6 +232,7 @@ func (p *PageContext) savePlayerFavorites() {
 		chooser.cancel, chooser.writing = nil, false
 		if err != nil {
 			chooser.failure = provider.CodeOf(err)
+			v.NotifyPlayback()
 			return
 		}
 		request := provider.VideoEdit{Ref: edit.Ref, Interaction: provider.VideoFavorite}
@@ -229,12 +242,13 @@ func (p *PageContext) savePlayerFavorites() {
 		v.Activity.Refresh(provider.AccountQuery{Section: provider.AccountFavorites})
 		s.backFromContent(v)
 		s.content.notice(p.Assets.Text.Playback.FavoriteSaved)
+		v.NotifyPlayback()
 	})
 }
 
 func playerFolderID(id string) app.FocusID { return "player/folder/" + app.FocusID(id) }
 
-func (p *PageContext) drawFavoriteChooser(c *ui.Context, chooser *playerFavoriteChooser) {
+func (p *PageContext) drawFavoriteChooser(chooser *playerFavoriteChooser) {
 	colors := p.Theme.Colors
 	text, library := p.Assets.Text.Playback, p.Assets.Text.Activity
 	entry, _ := p.State.Current()
@@ -251,82 +265,111 @@ func (p *PageContext) drawFavoriteChooser(c *ui.Context, chooser *playerFavorite
 	}
 	p.region(playerFavoritesArea, actionEdges)
 	modalText := p.Assets.Text.Modal
-	p.renderPlayerDrawer(c, "player-favorites", 620, func() {
-		p.drawerHeader(c, "COLLECTION \u00b7 SAVE", p.sourceFolderText(text.PickFavoriteFolders), "", p.host.player.current().item.Title)
+	p.renderPlayerDrawer("player-favorites", 620, func() {
+		p.drawerHeader("COLLECTION \u00b7 SAVE", p.sourceFolderText(text.PickFavoriteFolders), "", p.host.player.current().item.Title)
 		switch {
 		case chooser.failure != "":
-			ui.Text(c, p.requestError(chooser.failure)).FontSize(18).TextColor(paint(colors.Status.Error.Foreground))
+			ui.Text(p.requestError(chooser.failure)).Style(style.FontSize(18), style.TextColor(paint(colors.Status.Error.Foreground)))
 		case chooser.cancel != nil && !chooser.writing:
-			ui.Text(c, p.Assets.Text.LoadingTitle).FontSize(18).TextColor(paint(colors.Text.Secondary))
+			ui.Text(p.Assets.Text.LoadingTitle).Style(style.FontSize(18), style.TextColor(paint(colors.Text.Secondary)))
 		default:
-			ui.Scroll(c).FillWidth().Grow(1).Margin(0, 0, 18, 0).TrackScroll(&chooser.scroll).Children(func() {
-				ui.Column(c).Gap(10).FillWidth().Children(func() {
+			ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.Margin(0, 0, 18, 0)).TrackScroll(chooser.scrollState()).Children(func() {
+				ui.Column().Style(style.Gap(10), style.Width(style.Fill)).Children(func() {
 					for _, folder := range chooser.folders {
-						p.drawFavoriteFolder(c, folder, chooser)
+						p.drawFavoriteFolder(folder, chooser)
 					}
 				})
 			})
 		}
 		if canCreate {
-			p.styledButton(c, p.sourceFolderText(library.CreateFolder), "plus", playerFavoritesNew, playerFavoritesArea, func() {
+			p.styledButton(p.sourceFolderText(library.CreateFolder), "plus", playerFavoritesNew, playerFavoritesArea, func() {
 				p.openFavoriteDialog(favoriteDialog{mode: favoriteCreate, saved: func() { p.loadPlayerFavorites(true) }}, favoriteDialogName)
 			}, buttonAppearance{
 				height: 46, padding: 12, radius: 10, fontSize: 19, iconSize: 21,
 				foreground: paint(colors.Text.Secondary), focusShadow: true,
-			}).Margin(0, 0, 18, 0).Disabled(chooser.writing)
+			}).Style(style.Margin(0, 0, 18, 0)).Disabled(chooser.writing)
 		}
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Gap(12)).Children(func() {
 			if chooser.failure != "" {
-				p.styledButton(c, p.Assets.Text.Retry, "", playerFavoritesSave, playerFavoritesArea, func() { p.loadPlayerFavorites(false) }, p.drawerButtonAppearance())
+				p.styledButton(p.Assets.Text.Retry, "", playerFavoritesSave, playerFavoritesArea, func() { p.loadPlayerFavorites(false) }, p.drawerButtonAppearance())
 			} else {
-				p.styledButton(c, library.SaveFolder, "", playerFavoritesSave, playerFavoritesArea, p.savePlayerFavorites, p.drawerButtonAppearance()).
+				p.styledButton(library.SaveFolder, "", playerFavoritesSave, playerFavoritesArea, p.savePlayerFavorites, p.drawerButtonAppearance()).
 					Disabled(chooser.cancel != nil)
 			}
-			p.styledButton(c, p.Assets.Text.Detail.Reconsider, "", playerFavoritesBack, playerFavoritesArea, func() {
+			p.styledButton(p.Assets.Text.Detail.Reconsider, "", playerFavoritesBack, playerFavoritesArea, func() {
 				p.host.player.backFromContent(p.host)
 			}, p.drawerButtonAppearance()).Disabled(chooser.writing)
 		})
-		p.drawerFooter(c, modalText.HintSelect, modalText.HintSave)
+		p.drawerFooter(modalText.HintSelect, modalText.HintSave)
 	})
 }
 
-func (p *PageContext) drawFavoriteFolder(c *ui.Context, folder provider.VideoFavoriteFolder, chooser *playerFavoriteChooser) {
+func (p *PageContext) drawFavoriteFolder(folder provider.VideoFavoriteFolder, chooser *playerFavoriteChooser) {
 	id := playerFolderID(folder.ID)
 	selected := chooser.checked[folder.ID]
 	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Activity
-	background, ink := d.subtleFill, paint(colors.Text.Primary)
-	secondary, glyph := paint(colors.Text.Muted), paint(colors.Accent.Soft)
-	checkBorder := withAlpha(colors.Text.Primary, 0x50)
-	if p.paintFocus() == id {
-		background, ink, secondary = paint(colors.Focus.Background), paint(colors.Focus.Foreground), paint(colors.Focus.Foreground)
-		glyph = ink
-		checkBorder = withAlpha(colors.Focus.Foreground, 0x50)
-	}
-	button := ui.Button(c.Key(string(id)), "").Label(folder.Title).FillWidth().Height(91).Radius(12).Padding(16, 20).
-		Background(background).Border(0, ui.Transparent).Role(ui.RoleCheckBox).Checked(selected).
+	button := ui.Button("").Key(string(id)).Label(folder.Title).Style(
+		style.Width(style.Fill), style.Height(91), style.Radius(12), style.Padding(16, 20),
+		style.BorderWidth(0), style.BorderColor(style.Transparent),
+		style.Background(func() style.Color {
+			if p.isFocused(id) {
+				return paint(colors.Focus.Background)
+			}
+			return d.subtleFill
+		}),
+	).Role(ui.RoleCheckBox).Checked(selected).
 		OnClick(func() {
 			p.dispatch(func() {
 				if !chooser.writing {
-					chooser.checked[folder.ID] = !selected
+					chooser.checked[folder.ID] = !chooser.checked[folder.ID]
 				}
 			})
 		})
 	p.bind(button, id, playerFavoritesRows)
 	button.Children(func() {
-		ui.Row(c).Fill().Gap(20).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, p.Assets.Icon("folder")).Size(27, 27).TextColor(glyph)
-			ui.Column(c).Grow(1).Gap(7).Children(func() {
-				ui.Text(c, folder.Title).FontSize(23).FontWeight(450).TextColor(ink).MaxLines(1)
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Gap(20), style.Align(style.Center)).Children(func() {
+			ui.Icon(p.Assets.Icon("folder")).Style(style.Width(27), style.Height(27), style.TextColor(func() style.Color {
+				if p.isFocused(id) {
+					return paint(colors.Focus.Foreground)
+				}
+				return paint(colors.Accent.Soft)
+			}))
+			ui.Column().Style(style.Grow(1), style.Gap(7)).Children(func() {
+				ui.Text(folder.Title).Style(style.FontSize(23), style.FontWeight(450), style.MaxLines(1), style.TextColor(func() style.Color {
+					if p.isFocused(id) {
+						return paint(colors.Focus.Foreground)
+					}
+					return paint(colors.Text.Primary)
+				}))
 				privacy := text.FolderPublic
 				if folder.Private {
 					privacy = text.FolderPrivate
 				}
-				ui.Text(c, videoDetailNumbers.Sprintf(text.FolderCount, folder.Count)+" · "+privacy).FontSize(16).TextColor(secondary)
+				ui.Text(videoDetailNumbers.Sprintf(text.FolderCount, folder.Count)+" · "+privacy).Style(style.FontSize(16), style.TextColor(func() style.Color {
+					if p.isFocused(id) {
+						return paint(colors.Focus.Foreground)
+					}
+					return paint(colors.Text.Muted)
+				}))
 			})
-			check := ui.Box(c).Size(27, 27).Radius(7).Center().Border(1, checkBorder)
+			checkStyle := []style.Attr{
+				style.Width(27), style.Height(27), style.Radius(7), style.Align(style.Center), style.Justify(style.Center),
+				style.BorderWidth(1),
+			}
 			if selected {
-				check.Background(paint(colors.Accent.Primary)).Border(1, paint(colors.Accent.Primary)).Children(func() {
-					ui.Icon(c, p.Assets.Icon("check")).Size(19, 19).TextColor(paint(colors.Accent.Foreground))
+				checkStyle = append(checkStyle, style.Background(paint(colors.Accent.Primary)), style.BorderColor(paint(colors.Accent.Primary)))
+			} else {
+				checkStyle = append(checkStyle, style.BorderColor(func() style.Color {
+					if p.isFocused(id) {
+						return withAlpha(colors.Focus.Foreground, 0x50)
+					}
+					return withAlpha(colors.Text.Primary, 0x50)
+				}))
+			}
+			check := ui.Box().Style(checkStyle...)
+			if selected {
+				check.Children(func() {
+					ui.Icon(p.Assets.Icon("check")).Style(style.Width(19), style.Height(19), style.TextColor(paint(colors.Accent.Foreground)))
 				})
 			}
 		})
@@ -344,7 +387,7 @@ func commentTimeSeconds(label string) float64 {
 	return float64(seconds)
 }
 
-func (p *PageContext) videoCommentTimestamp(c *ui.Context, comment provider.VideoComment, inPlayer bool) bool {
+func (p *PageContext) videoCommentTimestamp(comment provider.VideoComment, inPlayer bool) bool {
 	match := commentTimestamp.FindStringIndex(comment.Body)
 	if match == nil || match[0] != 0 {
 		return false
@@ -373,12 +416,11 @@ func (p *PageContext) videoCommentTimestamp(c *ui.Context, comment provider.Vide
 			return false
 		}
 	}
-	ui.Row(c).FillWidth().Gap(8).Margin(11, 0, 9, 0).AlignItems(ui.Start).Children(func() {
-		p.commentTimeButton(c, comment.ID, label, 22, action).Shrink(0)
+	ui.Row().Style(style.Width(style.Fill), style.Gap(8), style.Margin(11, 0, 9, 0), style.Align(style.Start)).Children(func() {
+		p.commentTimeButton(comment.ID, label, 22, action).Style(style.NoShrink(true))
 		trimmed := comment
 		trimmed.Body = strings.TrimSpace(comment.Body[match[1]:])
-		p.videoCommentText(c, trimmed).Grow(1).Shrink(1).FontSize(22).FontWeight(400).LineHeight(1.65).
-			TextColor(paint(p.Theme.Colors.Text.Primary))
+		p.videoCommentText(trimmed).Style(style.Grow(1), style.Shrink(1), style.FontSize(22), style.FontWeight(400), style.LineHeight(1.65), style.TextColor(paint(p.Theme.Colors.Text.Primary)))
 	})
 	return true
 }
@@ -388,21 +430,26 @@ func (p *PageContext) seekPlaybackComment(seconds float64) {
 	p.host.player.closePanel(p.host)
 }
 
-func (p *PageContext) commentTimeButton(c *ui.Context, comment, label string, size float32, action func()) ui.Element {
+func (p *PageContext) commentTimeButton(comment, label string, size float32, action func()) ui.Element {
 	id := app.FocusID("video-discussion/time/" + comment + "/" + label)
-	colors := p.Theme.Colors
-	fill, ink := ui.Transparent, paint(colors.Accent.Soft)
-	if p.paintFocus() == id {
-		fill, ink = paint(colors.Focus.Background), paint(colors.Focus.Foreground)
-	}
-	button := ui.Button(c.Key(string(id)), label).Label(fmt.Sprintf(p.Assets.Text.Playback.SeekTo, label)).
-		Height(36).Padding(0, 3).Radius(4).FontSize(size).TextColor(ink).Background(fill).Border(0, ui.Transparent).
+	button := ui.Button(label).Key(string(id)).Label(fmt.Sprintf(p.Assets.Text.Playback.SeekTo, label)).
+		Style(
+			style.Height(36), style.Padding(0, 3), style.Radius(4), style.FontSize(size), style.BorderWidth(0), style.BorderColor(style.Transparent),
+			ui.Animate(&focusColorTransition),
+			style.Dynamic(func() style.Attr {
+				th := p.currentTheme()
+				if p.isFocused(id) {
+					return style.Of(style.Background(paint(th.Colors.Focus.Background)), style.TextColor(paint(th.Colors.Focus.Foreground)))
+				}
+				return style.Of(style.Background(style.Transparent), style.TextColor(paint(th.Colors.Accent.Soft)))
+			}),
+		).
 		OnClick(func() { p.dispatch(action) })
 	p.bind(button, id, videoDiscussionRegion)
 	return button
 }
 
-func (p *PageContext) playbackCommentLinks(c *ui.Context, comment provider.VideoComment) {
+func (p *PageContext) playbackCommentLinks(comment provider.VideoComment) {
 	state := p.host.Playback.State()
 	if state.Duration <= 0 {
 		return
@@ -411,7 +458,7 @@ func (p *PageContext) playbackCommentLinks(c *ui.Context, comment provider.Video
 	if len(matches) == 0 {
 		return
 	}
-	ui.Row(c).Gap(8).Children(func() {
+	ui.Row().Style(style.Gap(8)).Children(func() {
 		seen := make(map[string]bool)
 		for _, label := range matches {
 			if seen[label] {
@@ -422,7 +469,7 @@ func (p *PageContext) playbackCommentLinks(c *ui.Context, comment provider.Video
 			if seconds >= state.Duration {
 				continue
 			}
-			p.commentTimeButton(c, comment.ID, label, 17, func() { p.seekPlaybackComment(seconds) })
+			p.commentTimeButton(comment.ID, label, 17, func() { p.seekPlaybackComment(seconds) })
 		}
 	})
 }

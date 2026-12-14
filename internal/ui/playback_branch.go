@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 )
@@ -55,7 +56,7 @@ func isValidBranchFocus(focus app.FocusID, count int) bool {
 	return err == nil && idx >= 0 && idx < count
 }
 
-func (p *PageContext) drawPlaybackBranch(c *ui.Context, state app.PlaybackState) {
+func (p *PageContext) drawPlaybackBranch(state app.PlaybackState) {
 	v, s := p.host, &p.host.player
 	branch := state.Resolution.Plan.Branch
 	if branch == nil || len(branch.Options) == 0 {
@@ -92,51 +93,48 @@ func (p *PageContext) drawPlaybackBranch(c *ui.Context, state app.PlaybackState)
 		cardWidth = min(cardWidth, contentWidth)
 	}
 
-	ui.Box(c.Key("playback-branch")).Absolute().Top(0).Left(0).Fill().ZIndex(15).
-		LinearGradient(ui.LinearGradient{
-			Angle: 0,
-			Stops: []ui.GradientStop{
-				{Color: withAlpha(colors.Surface.Canvas, 0xfc)},
-				{Color: withAlpha(colors.Surface.Canvas, 0xd4), At: 0.46},
-				{Color: withAlpha(colors.Surface.Canvas, 0x54), At: 0.74},
-				{Color: ui.Transparent, At: 0.94},
-			},
-		}).Children(func() {
-		ui.Column(c).Fill().Padding(padTop, padX, padBot, padX).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, text.Interactive).FontSize(18).LetterSpacing(4).TextAlign(ui.Center).
-				TextColor(paint(colors.Accent.Soft))
-			ui.Text(c, question).FillWidth().Margin(23, 0, 42, 0).FontSize(46).FontWeight(450).
-				TextAlign(ui.Center).MaxLines(2).TextColor(paint(colors.Playback.Foreground))
+	ui.Box().Key("playback-branch").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.ZIndex(15), ui.GradientFill(ui.LinearGradient{
+		Angle: 0,
+		Stops: []ui.GradientStop{
+			{Color: withAlpha(colors.Surface.Canvas, 0xfc)},
+			{Color: withAlpha(colors.Surface.Canvas, 0xd4), At: 0.46},
+			{Color: withAlpha(colors.Surface.Canvas, 0x54), At: 0.74},
+			{Color: style.Transparent, At: 0.94},
+		},
+	})).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(padTop, padX, padBot, padX), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+			ui.Text(text.Interactive).Style(style.FontSize(18), style.LetterSpacing(4), style.TextAlign(style.Center), style.TextColor(paint(colors.Accent.Soft)))
+			ui.Text(question).Style(style.Width(style.Fill), style.Margin(23, 0, 42, 0), style.FontSize(46), style.FontWeight(450), style.TextAlign(style.Center), style.MaxLines(2), style.TextColor(paint(colors.Playback.Foreground)))
 			rows := (len(options) + cols - 1) / cols
-			ui.Column(c.Key("playback-branch-options")).FillWidth().Gap(rowGap).AlignItems(ui.Center).Children(func() {
+			ui.Column().Key("playback-branch-options").Style(style.Width(style.Fill), style.Gap(rowGap), style.Align(style.Center)).Children(func() {
 				for row := 0; row < rows; row++ {
 					start := row * cols
 					end := min(start+cols, len(options))
-					ui.Row(c.Key(fmt.Sprintf("playback-branch-row-%d", row))).FillWidth().Gap(colGap).
-						Justify(ui.Center).AlignItems(ui.Stretch).Children(func() {
+					ui.Row().Key(fmt.Sprintf("playback-branch-row-%d", row)).Style(style.Width(style.Fill), style.Gap(colGap), style.Justify(style.Center), style.Align(style.Stretch)).Children(func() {
 						for idx := start; idx < end; idx++ {
 							opt := options[idx]
 							id := playerBranchOptionID(idx)
-							focused := p.paintFocus() == id
 							ordinal := fmt.Sprintf("%02d", idx+1)
-							fill := withAlpha(colors.Surface.Raised, 0xc9)
-							border := withAlpha(colors.Playback.Foreground, 0x28)
-							borderWidth := float32(1)
-							numInk := paint(colors.Accent.Soft)
-							titleInk := paint(colors.Playback.Foreground)
-							subInk := paint(colors.Playback.Secondary)
-							if focused {
-								fill = paint(colors.Focus.Background)
-								border = paint(colors.Focus.Ring)
-								borderWidth = 3
-								numInk = d.focusSubtext
-								titleInk = paint(colors.Focus.Foreground)
-								subInk = d.focusSubtext
-							}
 							optionID := opt.ID
-							btn := ui.Button(c.Key(string(id)), "").Label(ordinal+" "+opt.Title).
-								Width(cardWidth).MinHeight(cardMinH).Padding(28, 30).Radius(19).
-								Background(fill).Border(borderWidth, border).
+							btn := ui.Button("").Key(string(id)).Label(ordinal+" "+opt.Title).
+								Style(
+									style.Width(cardWidth), style.MinHeight(cardMinH), style.Padding(28, 30), style.Radius(19),
+									style.Dynamic(func() style.Attr {
+										if p.isFocused(id) {
+											return style.Of(
+												style.Background(paint(colors.Focus.Background)),
+												style.BorderWidth(3),
+												style.BorderColor(paint(colors.Focus.Ring)),
+												style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 36, Color: withAlpha(colors.Overlay.Shadow, 0x66)}),
+											)
+										}
+										return style.Of(
+											style.Background(withAlpha(colors.Surface.Raised, 0xc9)),
+											style.BorderWidth(1),
+											style.BorderColor(withAlpha(colors.Playback.Foreground, 0x28)),
+										)
+									}),
+								).
 								OnClick(func() {
 									p.dispatch(func() {
 										if v.Playback.SelectBranch(optionID) {
@@ -146,17 +144,29 @@ func (p *PageContext) drawPlaybackBranch(c *ui.Context, state app.PlaybackState)
 										}
 									})
 								})
-							if focused {
-								btn.Shadow(0, 8, 36, 0, withAlpha(colors.Overlay.Shadow, 0x66))
-							}
 							p.bind(btn, id, playerBranchGroup)
 							btn.Children(func() {
-								ui.Row(c).FillWidth().Gap(26).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, ordinal).FontSize(39).FontWeight(300).Shrink(0).TextColor(numInk)
-									ui.Column(c).Grow(1).Shrink(1).Gap(10).Children(func() {
-										ui.Text(c, opt.Title).FillWidth().FontSize(29).FontWeight(450).MaxLines(2).TextColor(titleInk)
+								ui.Row().Style(style.Width(style.Fill), style.Gap(26), style.Align(style.Center)).Children(func() {
+									ui.Text(ordinal).Style(style.FontSize(39), style.FontWeight(300), style.NoShrink(true), style.TextColor(func() style.Color {
+										if p.isFocused(id) {
+											return d.focusSubtext
+										}
+										return paint(colors.Accent.Soft)
+									}))
+									ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(10)).Children(func() {
+										ui.Text(opt.Title).Style(style.Width(style.Fill), style.FontSize(29), style.FontWeight(450), style.MaxLines(2), style.TextColor(func() style.Color {
+											if p.isFocused(id) {
+												return paint(colors.Focus.Foreground)
+											}
+											return paint(colors.Playback.Foreground)
+										}))
 										if opt.Subtitle != "" {
-											ui.Text(c, opt.Subtitle).FillWidth().FontSize(20).MaxLines(2).TextColor(subInk)
+											ui.Text(opt.Subtitle).Style(style.Width(style.Fill), style.FontSize(20), style.MaxLines(2), style.TextColor(func() style.Color {
+												if p.isFocused(id) {
+													return d.focusSubtext
+												}
+												return paint(colors.Playback.Secondary)
+											}))
 										}
 									})
 								})

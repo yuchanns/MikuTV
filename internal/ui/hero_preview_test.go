@@ -191,6 +191,7 @@ func TestHomeHeroHoverAutoPreviewLifecycle(t *testing.T) {
 	// Moving focus to left navigation rail immediately stops preview.
 	view.State.Area = app.NavigationArea
 	view.State.Focus = app.RailFocus(app.Home)
+	view.Notify()
 	tester.Frame()
 	if previewOn || pb.InlinePreviewState().Active {
 		t.Fatal("moving into navigation rail must stop hero preview immediately")
@@ -202,6 +203,7 @@ func TestHomeHeroHoverAutoPreviewLifecycle(t *testing.T) {
 	}
 	view.State.Area = app.ContentArea
 	view.State.Focus = homePlayAction
+	view.Notify()
 	tester.Frame()
 	tester.Advance(1500 * time.Millisecond)
 	if pb.InlinePreviewState().Active {

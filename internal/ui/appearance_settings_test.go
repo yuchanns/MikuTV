@@ -202,6 +202,11 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 	pkgStore := plugin.NewPackageStore(filepath.Join(t.TempDir(), "plugins"))
 	var view *View
 	var pluginCat *app.PluginCatalog
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	appearance := app.NewAppearanceSettings(
 		pkgStore,
 		nil,
@@ -215,7 +220,7 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 				pluginCat.SyncActiveTheme(activeID)
 			}
 		},
-		func() {},
+		notify,
 	)
 	pluginCat = app.NewPluginCatalog(
 		[]app.InstalledPlugin{{
@@ -224,7 +229,7 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 		fetcher,
 		nil,
 		func(fn func()) { queue <- fn },
-		func() {},
+		notify,
 	)
 	t.Cleanup(pluginCat.Close)
 
@@ -259,6 +264,7 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 
 	// 1. Toggle HoverPreview & ReduceMotion in Settings/appearance and verify persistence + helpers.
 	view.State.Focus = appearanceHoverPreviewRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -266,15 +272,17 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 		t.Fatal("expected hoverPreview disabled after toggle")
 	}
 	view.State.Focus = appearanceReduceMotionRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if !view.reduceMotionEnabled(nil) {
+	if !view.reduceMotionEnabled() {
 		t.Fatal("expected reduceMotion enabled after toggle")
 	}
 
 	// 2. Open Night ThemePicker -> built-in only initially; click [发现更多主题] -> Discover pre-filtered to ThemeKind!
 	view.State.Focus = appearanceDarkThemeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -282,6 +290,7 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 		t.Fatalf("expected ThemePicker focused on mikutv-dark, got page=%v focus=%q", state.Page, state.Focus)
 	}
 	view.State.Focus = themePickerDiscoverBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return pluginCat.Snapshot().Status == app.PluginCatalogReady })
@@ -303,11 +312,13 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 	// 4. Re-enter Discover from ThemePicker -> open Twilight detail -> confirm install ->
 	// MUST return directly to ThemePicker focused on Twilight while KEEPING MikuTV Dark active!
 	view.State.Focus = themePickerDiscoverBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 
 	view.State.Focus = pluginsCatalogFocus("demo/twilight-theme")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -321,6 +332,7 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 		t.Fatalf("expected confirm install modal, got page=%v phase=%v", state.Page, view.pluginsUI.install.phase)
 	}
 	view.State.Focus = pluginInstallConfirmBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return state.Page == app.ThemePicker })
@@ -374,14 +386,17 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 	view.pluginsUI.view = pluginsViewDiscover
 	view.pluginsUI.filter = plugin.ThemeKind
 	view.pluginsUI.returnToThemePicker = false
+	view.Notify()
 	tester.Frame()
 	view.State.Focus = pluginsCatalogFocus("demo/ocean-theme")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = pluginInstallConfirmBtn
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	drain(func() bool { return view.pluginsUI.install.phase == pluginInstallSuccess })
@@ -403,12 +418,15 @@ func TestAppearanceThemePickerDiscoverInstallApplyErrorAndTeardown(t *testing.T)
 	// 8. Uninstall active Twilight from Settings/plugins -> restores MikuTV Dark without touching sample-source entry!
 	state.Navigate(app.Route{Page: app.Settings, Section: "plugins"})
 	view.pluginsUI.view = pluginsViewInstalled
+	view.Notify()
 	tester.Frame()
 	view.State.Focus = pluginsInstalledFocus("twilight")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = pluginsDetailRemove
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -498,7 +516,11 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 			}
 		},
 		nil,
-		func() {},
+		func() {
+			if view != nil {
+				view.Notify()
+			}
+		},
 	)
 	appearance.SetSystemDark(true)
 
@@ -517,6 +539,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 
 	// 1. Open Appearance Mode picker -> switch to System (跟随系统) -> verify Scheme A drawer and focus return.
 	view.State.Focus = appearanceModeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -524,6 +547,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 		t.Fatalf("expected AppearanceModePicker focused on dark, got page=%v focus=%q", state.Page, state.Focus)
 	}
 	view.State.Focus = appearanceModeOptionID(app.AppearanceModeSystem)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -533,6 +557,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 
 	// 2. Open Daytime theme picker -> initially focused on MikuTV Light -> select Daylight.
 	view.State.Focus = appearanceLightThemeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -540,6 +565,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 		t.Fatalf("unexpected daytime picker state: page=%v slot=%v focus=%q", state.Page, view.appearanceUI.pickerSlot, state.Focus)
 	}
 	view.State.Focus = themePickerOptionID("daylight")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -553,6 +579,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 
 	// 3. Open Nighttime theme picker -> select Twilight Purple -> applies live immediately!
 	view.State.Focus = appearanceDarkThemeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -560,6 +587,7 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 		t.Fatalf("unexpected nighttime picker state: page=%v slot=%v focus=%q", state.Page, view.appearanceUI.pickerSlot, state.Focus)
 	}
 	view.State.Focus = themePickerOptionID("twilight")
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -569,10 +597,12 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 
 	// 4. Switch Mode to Light (白天) while OS is dark -> immediately forces Daylight theme!
 	view.State.Focus = appearanceModeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = appearanceModeOptionID(app.AppearanceModeLight)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -582,10 +612,12 @@ func TestAppearanceDualThemeUIFollowSystemDayNightPickersAndLiveSwitch(t *testin
 
 	// 5. Switch Mode back to System -> OS dark restores Twilight; live OS switch to light swaps to Daylight without touching route or focus!
 	view.State.Focus = appearanceModeRow
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	view.State.Focus = appearanceModeOptionID(app.AppearanceModeSystem)
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()

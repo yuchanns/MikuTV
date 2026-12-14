@@ -137,16 +137,28 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	t.Cleanup(catalog.Close)
 	clock := player.Status{HasFrame: true, Duration: 30, Position: 5}
 	playback := app.NewPlayback(catalog, player.Engine{
-		Open:     func(string, float64) bool { return true },
+		Open: func(_ string, pos float64) bool {
+			clock.Position, clock.Ended = pos, false
+			return true
+		},
 		Snapshot: func() player.Status { return clock },
-	}, nil, post, func() {})
+	}, nil, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 	t.Cleanup(playback.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog,
 		Pages: pages, Assets: assets, Theme: theme.Default(),
 	})
@@ -158,7 +170,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 	drain()
 
 	tester := ui.NewTester(view.Render, 1920, 1080)
-	pageCtx := view.context(state.Location, true, 1920, 1080)
+	pageCtx := view.context(state.Location, nil, true, 1920, 1080)
 	pageCtx.openVideoDetail(sess.item)
 	for view.videoDetail.loading {
 		drainOne()
@@ -169,6 +181,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 	// 1. Play interactive video from VideoDetail -> resolves root branch.
 	state.Focus = videoDetailPlay
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	for playback.State().Loading {
@@ -183,7 +196,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 
 	// 2. Advance position past TriggerSeconds (20s) -> pauses and shows branch overlay focused on option 0!
 	clock.Position = 20.5
-	tester.Frame()
+	tester.Advance(150 * time.Millisecond)
 	if !view.player.branchVisible || !playback.State().BranchPending || playback.State().Playing || state.Focus != playerBranchOptionID(0) {
 		t.Fatalf("expected paused branch overlay focused on option 0, got visible=%t pending=%t playing=%t focus=%q",
 			view.player.branchVisible, playback.State().BranchPending, playback.State().Playing, state.Focus)
@@ -200,6 +213,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 	// 4. Clicking player/branch button re-opens the branch overlay cleanly!
 	state.Focus = playerBranchControl
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -219,6 +233,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 	}
 	drain()
 	clock = player.Status{HasFrame: true, Duration: 25, Position: 3}
+	view.NotifyPlayback()
 	tester.Frame()
 	if playback.State().Target.PartID != "cid-b2" || playback.State().BranchHistory != 1 || view.player.branchVisible || state.Focus != playerWake {
 		t.Fatalf("expected transition to level 2 branch cid-b2 with wake focus, got part=%q history=%d visible=%t focus=%q",
@@ -227,7 +242,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 
 	// 6. Reach level 2 branch point -> select leaf ending -> reaches Ended -> Escape returns cleanly to VideoDetail!
 	clock.Position = 18.5
-	tester.Frame()
+	tester.Advance(150 * time.Millisecond)
 	if !view.player.branchVisible || state.Focus != playerBranchOptionID(0) {
 		t.Fatalf("expected level 2 branch prompt focused on option 0, got visible=%t focus=%q", view.player.branchVisible, state.Focus)
 	}
@@ -237,6 +252,7 @@ func TestInteractiveBranchOverlayDismissReopenMultiStepAndBackHierarchy(t *testi
 	}
 	drain()
 	clock = player.Status{HasFrame: true, Duration: 12, Position: 12, Ended: true}
+	view.NotifyPlayback()
 	tester.Frame()
 	if playback.State().Target.PartID != "cid-end" || view.player.feedback != playbackFeedbackEnded {
 		t.Fatalf("expected leaf ending to reach Ended feedback screen, got part=%q feedback=%v", playback.State().Target.PartID, view.player.feedback)

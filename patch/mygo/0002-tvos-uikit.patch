@@ -1,5 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hanchin Hsieh <me@yuchanns.xyz>
+Date: Mon, 7 Dec 2026 13:09:53 +0800
+Subject: [PATCH 2/7] tvos-uikit
+
+---
+ backend_mobile.go            |   2 +-
+ backend_tvos.go              |  10 ++
+ internal/platform/surface.go |   4 +
+ internal/tvos/app.go         | 208 +++++++++++++++++++++++++++
+ internal/tvos/desktop.go     | 107 ++++++++++++++
+ internal/tvos/objc.go        | 152 ++++++++++++++++++++
+ internal/tvos/remote.go      | 138 ++++++++++++++++++
+ internal/tvos/remote_test.go | 128 +++++++++++++++++
+ internal/tvos/text_input.go  | 123 ++++++++++++++++
+ internal/tvos/theme.go       |  82 +++++++++++
+ internal/tvos/window.go      | 262 +++++++++++++++++++++++++++++++++++
+ ui/textedit_input.go         |   6 +-
+ 12 files changed, 1219 insertions(+), 3 deletions(-)
+ create mode 100644 backend_tvos.go
+ create mode 100644 internal/tvos/app.go
+ create mode 100644 internal/tvos/desktop.go
+ create mode 100644 internal/tvos/objc.go
+ create mode 100644 internal/tvos/remote.go
+ create mode 100644 internal/tvos/remote_test.go
+ create mode 100644 internal/tvos/text_input.go
+ create mode 100644 internal/tvos/theme.go
+ create mode 100644 internal/tvos/window.go
+
 diff --git a/backend_mobile.go b/backend_mobile.go
-index 3a67b15..e34cfd2 100644
+index 3a67b151..e34cfd28 100644
 --- a/backend_mobile.go
 +++ b/backend_mobile.go
 @@ -1,4 +1,4 @@
@@ -10,7 +39,7 @@ index 3a67b15..e34cfd2 100644
  
 diff --git a/backend_tvos.go b/backend_tvos.go
 new file mode 100644
-index 0000000..2cf4892
+index 00000000..2cf48923
 --- /dev/null
 +++ b/backend_tvos.go
 @@ -0,0 +1,10 @@
@@ -24,12 +53,27 @@ index 0000000..2cf4892
 +)
 +
 +func newBackend() platform.Backend { return tvos.New() }
+diff --git a/internal/platform/surface.go b/internal/platform/surface.go
+index fb0d5625..814c7ee7 100644
+--- a/internal/platform/surface.go
++++ b/internal/platform/surface.go
+@@ -394,6 +394,10 @@ type TextInputState struct {
+ 	NoInputMethod bool
+ 	// Traits describe the input to on-screen keyboards.
+ 	Traits TextTraits
++	// Placeholder and the edit limits travel with the focused input to a
++	// backend that presents a native field.
++	Placeholder string
++	MaxLength   int
+ 	// ShowKeyboard counts the requests for the on-screen keyboard to show,
+ 	// as a finger taps the input again after the keyboard was dismissed
+ 	// while it kept the focus.
 diff --git a/internal/tvos/app.go b/internal/tvos/app.go
 new file mode 100644
-index 0000000..1b12a76
+index 00000000..ad2ee29a
 --- /dev/null
 +++ b/internal/tvos/app.go
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,208 @@
 +//go:build ios && tvos && arm64
 +
 +// Package tvos implements the single-window UIKit backend using Go and purego.
@@ -54,6 +98,9 @@ index 0000000..1b12a76
 +	loop, source uintptr
 +	active       bool
 +	loadErr      error
++	themeSource  string
++	lastStyle    uintptr
++	styleKnown   bool
 +}
 +
 +func New() *Backend                 { return &Backend{loadErr: load()} }
@@ -101,8 +148,25 @@ index 0000000..1b12a76
 +	if err := register("MyGoTVAppDelegate", "UIResponder", []objc.MethodDef{
 +		{Cmd: sel("application:didFinishLaunchingWithOptions:"), Fn: func(_ id, _ objc.SEL, app id, _ id) bool {
 +			b.active = send(app, "applicationState") != 2
++			b.lastStyle = b.systemInterfaceStyle()
++			b.styleKnown = true
 +			log.Print("mygo: tvos/uikit ready on main thread")
 +			b.h.Ready()
++			return true
++		}},
++		{Cmd: sel("application:openURL:options:"), Fn: func(_ id, _ objc.SEL, _ id, urlObj id, _ id) bool {
++			if urlObj == 0 {
++				return false
++			}
++			abs := send(urlObj, "absoluteString")
++			if abs == 0 {
++				return false
++			}
++			raw := objc.Send[string](abs, sel("UTF8String"))
++			if raw == "" {
++				return false
++			}
++			b.h.OpenURLs([]string{raw})
 +			return true
 +		}},
 +		{Cmd: sel("window"), Fn: func(id, objc.SEL) id {
@@ -114,7 +178,12 @@ index 0000000..1b12a76
 +		{Cmd: sel("applicationDidBecomeActive:"), Fn: func(id, objc.SEL, id) {
 +			b.active = true
 +			b.h.DidBecomeActive()
++			b.syncSystemTheme()
 +			if b.window != nil {
++				if b.window.IsVisible() && b.window.textField == 0 {
++					send(b.window.native, "makeKeyAndVisible")
++					send(b.window.view, "becomeFirstResponder")
++				}
 +				b.window.h.Focused()
 +				b.window.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 +				b.window.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceShown})
@@ -124,6 +193,7 @@ index 0000000..1b12a76
 +		{Cmd: sel("applicationWillResignActive:"), Fn: func(id, objc.SEL, id) {
 +			b.active = false
 +			if b.window != nil {
++				b.window.cancelRemotePresses()
 +				send(b.window.link, "setPaused:", true)
 +				b.window.h.Blurred()
 +				b.window.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
@@ -138,7 +208,10 @@ index 0000000..1b12a76
 +			}
 +			b.h.PowerEvent("suspend")
 +		}},
-+		{Cmd: sel("applicationWillEnterForeground:"), Fn: func(id, objc.SEL, id) { b.h.PowerEvent("resume") }},
++		{Cmd: sel("applicationWillEnterForeground:"), Fn: func(id, objc.SEL, id) {
++			b.syncSystemTheme()
++			b.h.PowerEvent("resume")
++		}},
 +		{Cmd: sel("applicationDidReceiveMemoryWarning:"), Fn: func(id, objc.SEL, id) {
 +			b.h.MemoryWarning()
 +			if b.window != nil {
@@ -152,11 +225,34 @@ index 0000000..1b12a76
 +	if err := register("MyGoTVView", "UIView", []objc.MethodDef{
 +		{Cmd: sel("canBecomeFirstResponder"), Fn: func(id, objc.SEL) bool { return true }},
 +		{Cmd: sel("canBecomeFocused"), Fn: func(id, objc.SEL) bool { return true }},
++		{Cmd: sel("textFieldShouldReturn:"), Fn: func(_ id, _ objc.SEL, field id) bool {
++			send(field, "resignFirstResponder")
++			return false
++		}},
++		{Cmd: sel("textFieldDidEndEditing:reason:"), Fn: func(_ id, _ objc.SEL, field id, reason int) {
++			if b.window != nil {
++				b.window.finishTextField(field, reason)
++			}
++		}},
++		{Cmd: sel("textFieldChanged:"), Fn: func(_ id, _ objc.SEL, field id) {
++			if b.window != nil {
++				b.window.limitTextField(field)
++			}
++		}},
 +		{Cmd: sel("layoutSubviews"), Fn: func(self id, cmd objc.SEL) {
 +			sendViewSuper(self, cmd)
 +			if b.window != nil {
 +				b.window.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceResize})
 +				b.window.RequestFrame()
++			}
++		}},
++		{Cmd: sel("traitCollectionDidChange:"), Fn: func(self id, cmd objc.SEL, prev id) {
++			sendViewSuper(self, cmd, prev)
++			b.syncSystemTheme()
++		}},
++		{Cmd: sel("remotePan:"), Fn: func(self id, _ objc.SEL, recognizer id) {
++			if w := b.window; w != nil && w.view == self && w.IsFocused() {
++				w.updateRemotePan(recognizer)
 +			}
 +		}},
 +		{Cmd: sel("pressesBegan:withEvent:"), Fn: func(self id, cmd objc.SEL, presses, event id) {
@@ -180,27 +276,18 @@ index 0000000..1b12a76
 +	}
 +	return register("MyGoTVFrameTarget", "NSObject", []objc.MethodDef{
 +		{Cmd: sel("displayFrame:"), Fn: func(id, objc.SEL, id) {
-+			w := b.window
-+			if w == nil {
-+				return
-+			}
-+			send(w.link, "setPaused:", true)
-+			if !b.active || !w.visible || !w.pending {
-+				return
-+			}
-+			w.pending = false
-+			if w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: true}) {
-+				w.RequestFrame()
++			if w := b.window; w != nil {
++				w.displayFrame()
 +			}
 +		}},
 +	})
 +}
 diff --git a/internal/tvos/desktop.go b/internal/tvos/desktop.go
 new file mode 100644
-index 0000000..85e1157
+index 00000000..871e8ed3
 --- /dev/null
 +++ b/internal/tvos/desktop.go
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,107 @@
 +//go:build ios && tvos && arm64
 +
 +package tvos
@@ -254,6 +341,7 @@ index 0000000..85e1157
 +func (desktopWindow) SetWindowButtonsTheme(string)               {}
 +func (desktopWindow) SetProgressBar(string, float64)             {}
 +func (desktopWindow) FlashFrame(bool)                            {}
++func (desktopWindow) SetAspectRatio(float64)                     {}
 +func (desktopWindow) SetSkipTaskbar(bool)                        {}
 +func (desktopWindow) SetVisibleOnAllWorkspaces(bool)             {}
 +func (desktopWindow) SetIcon([]byte) error                       { return platform.ErrUnsupported }
@@ -309,10 +397,10 @@ index 0000000..85e1157
 +func (desktopWindow) Print()                 {}
 diff --git a/internal/tvos/objc.go b/internal/tvos/objc.go
 new file mode 100644
-index 0000000..d65692f
+index 00000000..4f06a14a
 --- /dev/null
 +++ b/internal/tvos/objc.go
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,152 @@
 +//go:build ios && tvos && arm64
 +
 +package tvos
@@ -329,6 +417,7 @@ index 0000000..d65692f
 +
 +type id = objc.ID
 +type rect struct{ X, Y, Width, Height float64 }
++type point struct{ X, Y float64 }
 +
 +var native struct {
 +	applicationMain func(int32, uintptr, id, id) int32
@@ -342,6 +431,7 @@ index 0000000..d65692f
 +	poolPush        func() uintptr
 +	poolPop         func(uintptr)
 +	getRect         func(id, objc.SEL) rect
++	panTranslation  func(id, objc.SEL, id) point
 +	initRect        func(id, objc.SEL, rect) id
 +	commonModes     uintptr
 +	defaultMode     uintptr
@@ -391,6 +481,7 @@ index 0000000..d65692f
 +	purego.RegisterLibFunc(&native.poolPush, libobjc, "objc_autoreleasePoolPush")
 +	purego.RegisterLibFunc(&native.poolPop, libobjc, "objc_autoreleasePoolPop")
 +	purego.RegisterLibFunc(&native.getRect, libobjc, "objc_msgSend")
++	purego.RegisterLibFunc(&native.panTranslation, libobjc, "objc_msgSend")
 +	purego.RegisterLibFunc(&native.initRect, libobjc, "objc_msgSend")
 +	for name, destination := range map[string]*uintptr{
 +		"kCFRunLoopCommonModes": &native.commonModes, "kCFRunLoopDefaultMode": &native.defaultMode,
@@ -464,13 +555,18 @@ index 0000000..d65692f
 +}
 diff --git a/internal/tvos/remote.go b/internal/tvos/remote.go
 new file mode 100644
-index 0000000..45d1441
+index 00000000..531bc481
 --- /dev/null
 +++ b/internal/tvos/remote.go
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,138 @@
 +package tvos
 +
-+import "github.com/egoist/mygo/internal/platform"
++import (
++	"math"
++	"time"
++
++	"github.com/egoist/mygo/internal/platform"
++)
 +
 +// UIPressType values are stable public UIKit constants, independent of key codes.
 +func remoteKey(press int) platform.Key {
@@ -493,16 +589,125 @@ index 0000000..45d1441
 +		return platform.KeyUnknown
 +	}
 +}
++
++func panKey(x, y float64) platform.Key {
++	if x == 0 && y == 0 {
++		return platform.KeyUnknown
++	}
++	if math.Abs(x) >= math.Abs(y) {
++		if x < 0 {
++			return platform.KeyLeft
++		}
++		return platform.KeyRight
++	}
++	if y < 0 {
++		return platform.KeyUp
++	}
++	return platform.KeyDown
++}
++
++// A consumed press also owns its release, even when the press changed the view.
++type remotePresses map[platform.Key]bool
++
++func (p remotePresses) take(key platform.Key, kind platform.SurfaceEventKind, taken bool) bool {
++	switch kind {
++	case platform.KeyPressed:
++		if taken {
++			p[key] = true
++		}
++	case platform.KeyReleased:
++		taken = p[key] || taken
++		delete(p, key)
++	}
++	return taken
++}
++
++const (
++	remoteHoldDelay    = 525 * time.Millisecond
++	remoteRepeatSlow   = 125 * time.Millisecond
++	remoteRepeatFast   = 105 * time.Millisecond
++	remoteSpeedUpAfter = 950 * time.Millisecond
++)
++
++func isRemoteDirection(key platform.Key) bool {
++	switch key {
++	case platform.KeyLeft, platform.KeyRight, platform.KeyUp, platform.KeyDown:
++		return true
++	default:
++		return false
++	}
++}
++
++type remotePan struct {
++	x, y    float64
++	started bool
++	key     platform.Key
++}
++
++func (p *remotePan) move(x, y float64) platform.Key {
++	if !p.started {
++		// Indirect pans may begin with an offset from the touch surface.
++		p.x, p.y, p.started = x, y, true
++		return platform.KeyUnknown
++	}
++	dx, dy := x-p.x, y-p.y
++	if p.key != platform.KeyUnknown || max(math.Abs(dx), math.Abs(dy)) < 4 {
++		return platform.KeyUnknown
++	}
++	p.key = panKey(dx, dy)
++	return p.key
++}
++
++type remoteInput uint8
++
++const (
++	remoteButton remoteInput = iota
++	remoteTouch
++)
++
++type remoteRepeat struct {
++	key          platform.Key
++	input        remoteInput
++	next, fastAt time.Time
++}
++
++func (r *remoteRepeat) begin(key platform.Key, input remoteInput, now time.Time) bool {
++	if !isRemoteDirection(key) {
++		return false
++	}
++	*r = remoteRepeat{key: key, input: input, next: now.Add(remoteHoldDelay), fastAt: now.Add(remoteSpeedUpAfter)}
++	return true
++}
++
++func (r *remoteRepeat) end(key platform.Key, input remoteInput) {
++	if r.key == key && r.input == input {
++		*r = remoteRepeat{}
++	}
++}
++
++func (r *remoteRepeat) poll(now time.Time) platform.Key {
++	if r.next.IsZero() || now.Before(r.next) {
++		return platform.KeyUnknown
++	}
++	interval := remoteRepeatFast
++	if now.Before(r.fastAt) {
++		interval = remoteRepeatSlow
++	}
++	// A late frame emits one step and restarts the interval from that frame.
++	r.next = now.Add(interval)
++	return r.key
++}
 diff --git a/internal/tvos/remote_test.go b/internal/tvos/remote_test.go
 new file mode 100644
-index 0000000..61df972
+index 00000000..22adaad3
 --- /dev/null
 +++ b/internal/tvos/remote_test.go
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,128 @@
 +package tvos
 +
 +import (
 +	"testing"
++	"time"
 +
 +	"github.com/egoist/mygo/internal/platform"
 +)
@@ -521,12 +726,334 @@ index 0000000..61df972
 +		}
 +	}
 +}
++
++func TestConsumedBackOwnsItsMatchingRelease(t *testing.T) {
++	presses := make(remotePresses)
++	if !presses.take(platform.KeyEscape, platform.KeyPressed, true) {
++		t.Fatal("consumed Back was forwarded to UIKit")
++	}
++	if presses.take(platform.KeyRight, platform.KeyReleased, false) {
++		t.Fatal("an unrelated release was consumed")
++	}
++	if !presses.take(platform.KeyEscape, platform.KeyReleased, false) {
++		t.Fatal("Back release was forwarded after its press was consumed")
++	}
++	if presses.take(platform.KeyEscape, platform.KeyReleased, false) {
++		t.Fatal("completed Back left a stale consumed press")
++	}
++	if presses.take(platform.KeyEscape, platform.KeyPressed, false) || presses.take(platform.KeyEscape, platform.KeyReleased, false) {
++		t.Fatal("unhandled root Back did not reach UIKit")
++	}
++}
++
++func TestHeldRemotePressUsesDelayAndAccelerates(t *testing.T) {
++	start := time.Now()
++	var repeat remoteRepeat
++	if repeat.begin(platform.KeyEnter, remoteButton, start) || !repeat.begin(platform.KeyDown, remoteButton, start) {
++		t.Fatal("only directional remote presses should repeat")
++	}
++	if got := repeat.poll(start.Add(remoteHoldDelay - time.Millisecond)); got != platform.KeyUnknown {
++		t.Fatalf("a tap repeated before the hold delay: %v", got)
++	}
++	first := start.Add(remoteHoldDelay)
++	if got := repeat.poll(first); got != platform.KeyDown || repeat.next.Sub(first) != remoteRepeatSlow {
++		t.Fatalf("first repeat has key %v and interval %v", got, repeat.next.Sub(first))
++	}
++	late := start.Add(2 * time.Second)
++	if got := repeat.poll(late); got != platform.KeyDown || repeat.next.Sub(late) != remoteRepeatFast {
++		t.Fatalf("steady repeat has key %v and interval %v", got, repeat.next.Sub(late))
++	}
++	if got := repeat.poll(late); got != platform.KeyUnknown {
++		t.Fatalf("late frame emitted multiple repeats: %v", got)
++	}
++	repeat.begin(platform.KeyUp, remoteButton, late)
++	repeat.end(platform.KeyDown, remoteButton)
++	if got := repeat.poll(late.Add(remoteHoldDelay)); got != platform.KeyUp {
++		t.Fatalf("new direction should win: %v", got)
++	}
++	repeat.end(platform.KeyUp, remoteButton)
++	if got := repeat.poll(late.Add(5 * time.Second)); got != platform.KeyUnknown {
++		t.Fatalf("release left a repeat scheduled: %v", got)
++	}
++}
++
++func TestHorizontalRemotePressesRepeat(t *testing.T) {
++	var repeat remoteRepeat
++	start := time.Now()
++	for _, direction := range []platform.Key{platform.KeyLeft, platform.KeyRight} {
++		if !repeat.begin(direction, remoteButton, start) || repeat.poll(start.Add(remoteHoldDelay)) != direction {
++			t.Fatalf("holding %v did not repeat", direction)
++		}
++		repeat.end(direction, remoteButton)
++	}
++}
++
++func TestRemotePanUsesMovementAfterTheStartingOffset(t *testing.T) {
++	var pan remotePan
++	if pan.move(-1350, 0) != platform.KeyUnknown || pan.move(-1348, 1) != platform.KeyUnknown {
++		t.Fatal("the starting offset or small drift produced a key")
++	}
++	if got := pan.move(-1290, 2); got != platform.KeyRight {
++		t.Fatalf("rightward movement after a negative offset produced %v", got)
++	}
++	if got := pan.move(-1500, 0); got != platform.KeyUnknown {
++		t.Fatalf("an active gesture emitted a second key: %v", got)
++	}
++}
++
++func TestTouchRemoteHoldKeepsItsOwnRelease(t *testing.T) {
++	var repeat remoteRepeat
++	start := time.Now()
++	repeat.begin(platform.KeyDown, remoteTouch, start)
++	repeat.end(platform.KeyDown, remoteButton)
++	if got := repeat.poll(start.Add(remoteHoldDelay)); got != platform.KeyDown {
++		t.Fatalf("a button release cancelled the held touch gesture: %v", got)
++	}
++	repeat.end(platform.KeyDown, remoteTouch)
++	if got := repeat.poll(start.Add(2 * time.Second)); got != platform.KeyUnknown {
++		t.Fatalf("releasing the held touch gesture left a repeat scheduled: %v", got)
++	}
++}
++
++func TestRemotePanUsesItsDominantDirection(t *testing.T) {
++	for _, test := range []struct {
++		x, y float64
++		key  platform.Key
++	}{
++		{x: 42, y: 12, key: platform.KeyRight},
++		{x: -31, y: -8, key: platform.KeyLeft},
++		{x: 15, y: -39, key: platform.KeyUp},
++		{x: -6, y: 46, key: platform.KeyDown},
++		{key: platform.KeyUnknown},
++	} {
++		if got := panKey(test.x, test.y); got != test.key {
++			t.Errorf("panKey(%v, %v) = %v, want %v", test.x, test.y, got, test.key)
++		}
++	}
++}
+diff --git a/internal/tvos/text_input.go b/internal/tvos/text_input.go
+new file mode 100644
+index 00000000..c5204f90
+--- /dev/null
++++ b/internal/tvos/text_input.go
+@@ -0,0 +1,123 @@
++//go:build ios && tvos && arm64
++
++package tvos
++
++import (
++	"math"
++
++	"github.com/ebitengine/purego/objc"
++	"github.com/egoist/mygo/internal/platform"
++)
++
++const textEditingChanged = 1 << 17 // UIControlEventEditingChanged
++
++func (w *window) SetTextInput(state platform.TextInputState) {
++	previous := w.textInput
++	w.textInput = state
++	changed := previous.Client != state.Client ||
++		(state.Client == nil && (previous.Traits != state.Traits || previous.Placeholder != state.Placeholder || previous.MaxLength != state.MaxLength))
++	if !state.Active || state.NoInputMethod || changed {
++		w.removeTextField()
++	}
++	if !previous.Active || changed || previous.ShowKeyboard != state.ShowKeyboard {
++		w.showTextField()
++	}
++}
++
++func (w *window) showTextField() bool {
++	state := w.textInput
++	if !state.Active || (state.Client == nil && !state.Traits.Secure) || state.NoInputMethod || !w.IsFocused() || w.textField != 0 {
++		return false
++	}
++	var value string
++	if state.Client != nil {
++		value, _ = state.Client.TextForRange(platform.TextRange{End: math.MaxInt32})
++	}
++	// UIKit owns the onscreen keyboard. Keep its backing field outside the
++	// drawn surface so MyGo's focused element remains the visible editor.
++	field := native.initRect(send(class("UITextField"), "alloc"), sel("initWithFrame:"), rect{X: -2, Y: -2, Width: 1, Height: 1})
++	w.textField = field
++	send(field, "setDelegate:", w.view)
++	send(field, "setText:", stringID(value))
++	send(field, "setPlaceholder:", stringID(state.Placeholder))
++	send(field, "setSecureTextEntry:", state.Traits.Secure)
++	send(field, "setKeyboardType:", [...]int{0, 7, 4, 8, 5, 3, 10}[state.Traits.Keyboard])
++	send(field, "setReturnKeyType:", [...]int{0, 9, 1, 4, 6, 7}[state.Traits.ReturnKey])
++	if state.Traits.Capitalize != platform.CapitalizeDefault {
++		send(field, "setAutocapitalizationType:", int(state.Traits.Capitalize)-1)
++	}
++	send(field, "setAutocorrectionType:", [...]int{0, 2, 1}[state.Traits.Autocorrect])
++	send(field, "addTarget:action:forControlEvents:", w.view, sel("textFieldChanged:"), textEditingChanged)
++	send(w.view, "addSubview:", field)
++	if !objc.Send[bool](field, sel("becomeFirstResponder")) {
++		w.removeTextField()
++		return false
++	}
++	return true
++}
++
++func (w *window) removeTextField() {
++	if field := w.textField; field != 0 {
++		w.textField = 0
++		send(field, "setDelegate:", id(0))
++		send(field, "removeTarget:action:forControlEvents:", w.view, sel("textFieldChanged:"), textEditingChanged)
++		send(field, "resignFirstResponder")
++		send(field, "removeFromSuperview")
++		// UIKit can still be unwinding this field's delegate callback.
++		send(field, "autorelease")
++		if w.IsFocused() {
++			send(w.view, "becomeFirstResponder")
++		}
++	}
++}
++
++func fieldText(field id) string {
++	return objc.Send[string](send(field, "text"), sel("UTF8String"))
++}
++
++func limitFieldText(value string, maxLength int) string {
++	if maxLength > 0 {
++		return value[:platform.UTF16ByteOffset(value, maxLength)]
++	}
++	return value
++}
++
++func (w *window) limitTextField(field id) {
++	if send(field, "markedTextRange") != 0 {
++		return
++	}
++	value := fieldText(field)
++	if limited := limitFieldText(value, w.textInput.MaxLength); limited != value {
++		send(field, "setText:", stringID(limited))
++	}
++}
++
++func (w *window) finishTextField(field id, reason int) {
++	if field == 0 || w.textField != field {
++		return
++	}
++	state, text := w.textInput, fieldText(field)
++	w.removeTextField()
++
++	const cancelled = 1 // UITextFieldDidEndEditingReasonCancelled
++	key := platform.KeyEscape
++	if reason != cancelled {
++		value := limitFieldText(text, state.MaxLength)
++		key = platform.KeyEnter
++		if client := state.Client; client != nil {
++			if current, all := client.TextForRange(platform.TextRange{End: math.MaxInt32}); current != value {
++				client.ReplaceText(&all, value)
++			}
++		} else if state.Traits.Secure {
++			w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceCommand, Text: "selectAll"})
++			if value == "" {
++				w.sendRemoteKey(platform.KeyBackspace, platform.KeyPressed)
++				w.sendRemoteKey(platform.KeyBackspace, platform.KeyReleased)
++			} else {
++				w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.TextInput, Text: value})
++			}
++		}
++	}
++	w.sendRemoteKey(key, platform.KeyPressed)
++	w.sendRemoteKey(key, platform.KeyReleased)
++}
+diff --git a/internal/tvos/theme.go b/internal/tvos/theme.go
+new file mode 100644
+index 00000000..ec3abb37
+--- /dev/null
++++ b/internal/tvos/theme.go
+@@ -0,0 +1,82 @@
++//go:build ios && tvos && arm64
++
++package tvos
++
++import "github.com/egoist/mygo/internal/platform"
++
++const (
++	uiUserInterfaceStyleUnspecified uintptr = 0
++	uiUserInterfaceStyleLight       uintptr = 1
++	uiUserInterfaceStyleDark        uintptr = 2
++)
++
++func (b *Backend) Theme() platform.Theme { return tvTheme{b: b} }
++
++type tvTheme struct{ b *Backend }
++
++func (t tvTheme) IsDark() bool {
++	switch t.b.themeSource {
++	case "light":
++		return false
++	case "dark":
++		return true
++	default:
++		return t.b.systemInterfaceStyle() != uiUserInterfaceStyleLight
++	}
++}
++
++func (t tvTheme) SetSource(source string) {
++	t.b.themeSource = source
++	t.b.applyWindowInterfaceStyle()
++}
++
++func (tvTheme) UIFont() string                        { return "" }
++func (tvTheme) FontRendering() platform.FontRendering { return platform.FontRendering{} }
++func (tvTheme) Preferences() platform.Preferences     { return platform.Preferences{} }
++
++func (b *Backend) systemInterfaceStyle() uintptr {
++	if screen := send(class("UIScreen"), "mainScreen"); screen != 0 {
++		if traits := send(screen, "traitCollection"); traits != 0 {
++			if style := uintptr(send(traits, "userInterfaceStyle")); style != uiUserInterfaceStyleUnspecified {
++				return style
++			}
++		}
++	}
++	if b.window != nil && b.window.view != 0 {
++		if traits := send(b.window.view, "traitCollection"); traits != 0 {
++			if style := uintptr(send(traits, "userInterfaceStyle")); style != uiUserInterfaceStyleUnspecified {
++				return style
++			}
++		}
++	}
++	return uiUserInterfaceStyleDark
++}
++
++func (b *Backend) syncSystemTheme() {
++	style := b.systemInterfaceStyle()
++	if !b.styleKnown {
++		b.styleKnown = true
++		b.lastStyle = style
++		return
++	}
++	if style != b.lastStyle {
++		b.lastStyle = style
++		if b.h != nil {
++			b.h.ThemeChanged()
++		}
++	}
++}
++
++func (b *Backend) applyWindowInterfaceStyle() {
++	if b.window == nil || b.window.native == 0 {
++		return
++	}
++	style := int(uiUserInterfaceStyleUnspecified)
++	switch b.themeSource {
++	case "light":
++		style = int(uiUserInterfaceStyleLight)
++	case "dark":
++		style = int(uiUserInterfaceStyleDark)
++	}
++	send(b.window.native, "setOverrideUserInterfaceStyle:", style)
++}
 diff --git a/internal/tvos/window.go b/internal/tvos/window.go
 new file mode 100644
-index 0000000..69f03bb
+index 00000000..df538fed
 --- /dev/null
 +++ b/internal/tvos/window.go
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,262 @@
 +//go:build ios && tvos && arm64
 +
 +package tvos
@@ -534,6 +1061,7 @@ index 0000000..69f03bb
 +import (
 +	"errors"
 +	"fmt"
++	"time"
 +
 +	"github.com/egoist/mygo/internal/platform"
 +	"github.com/egoist/mygo/transfer"
@@ -549,6 +1077,11 @@ index 0000000..69f03bb
 +	visible      bool
 +	pending      bool
 +	closed       bool
++	handledKeys  remotePresses
++	pan          remotePan
++	repeat       remoteRepeat
++	textInput    platform.TextInputState
++	textField    id
 +}
 +
 +func (b *Backend) NewWindow(options *platform.WindowOptions, handler platform.WindowHandler) (platform.Window, error) {
@@ -560,10 +1093,11 @@ index 0000000..69f03bb
 +	}
 +	screen := send(class("UIScreen"), "mainScreen")
 +	bounds := native.getRect(screen, sel("bounds"))
-+	w := &window{b: b, h: handler, title: options.Title}
++	w := &window{b: b, h: handler, title: options.Title, handledKeys: make(remotePresses)}
 +	w.native = native.initRect(send(class("UIWindow"), "alloc"), sel("initWithFrame:"), bounds)
 +	w.view = native.initRect(send(class("MyGoTVView"), "alloc"), sel("initWithFrame:"), rect{Width: bounds.Width, Height: bounds.Height})
 +	controller := alloc("UIViewController")
++	w.installRemotePan()
 +	send(controller, "setView:", w.view)
 +	send(w.native, "setRootViewController:", controller)
 +	send(controller, "release")
@@ -574,6 +1108,7 @@ index 0000000..69f03bb
 +	send(w.link, "setPaused:", true)
 +	send(w.link, "addToRunLoop:forMode:", send(class("NSRunLoop"), "mainRunLoop"), native.commonModes)
 +	b.window = w
++	b.applyWindowInterfaceStyle()
 +	return w, nil
 +}
 +
@@ -605,6 +1140,7 @@ index 0000000..69f03bb
 +func (w *window) Focus()        { w.Show() }
 +func (w *window) Hide() {
 +	w.visible = false
++	w.cancelRemotePresses()
 +	send(w.link, "setPaused:", true)
 +	send(w.native, "setHidden:", true)
 +	w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceHidden})
@@ -615,6 +1151,7 @@ index 0000000..69f03bb
 +		return
 +	}
 +	w.closed, w.visible = true, false
++	w.removeTextField()
 +	w.b.window = nil
 +	send(w.link, "invalidate")
 +	// The content releases its renderer before the native layer is destroyed.
@@ -643,6 +1180,43 @@ index 0000000..69f03bb
 +	}
 +}
 +
++var _ platform.PacedSurface = (*window)(nil)
++
++// FrameNow finishes a display-link frame deferred by the renderer.
++func (w *window) FrameNow() { w.frame(false) }
++
++func (w *window) displayFrame() {
++	if !w.IsFocused() {
++		send(w.link, "setPaused:", true)
++		return
++	}
++	if key := w.repeat.poll(time.Now()); key != platform.KeyUnknown {
++		w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.KeyPressed, Key: key, PhysicalKey: key, Repeat: true})
++	}
++	if w.pending {
++		w.pending = false
++		w.frame(true)
++	}
++	if !w.closed && !w.pending && w.repeat.next.IsZero() {
++		send(w.link, "setPaused:", true)
++	}
++}
++
++func (w *window) cancelRemotePresses() {
++	w.repeat = remoteRepeat{}
++	w.pan = remotePan{}
++	clear(w.handledKeys)
++}
++
++func (w *window) frame(paced bool) {
++	if !w.IsFocused() {
++		return
++	}
++	if w.h.SurfaceEvent(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced}) {
++		w.RequestFrame()
++	}
++}
++
 +func (*window) RefreshRate() float64 {
 +	return float64(send(send(class("UIScreen"), "mainScreen"), "maximumFramesPerSecond"))
 +}
@@ -652,7 +1226,6 @@ index 0000000..69f03bb
 +}
 +
 +func (*window) SetCursor(platform.Cursor)                 {}
-+func (*window) SetTextInput(platform.TextInputState)      {}
 +func (*window) UpdateAccessibility(*platform.AccessTree)  {}
 +func (*window) StartDataDrag(platform.DragRequest)        {}
 +func (*window) CancelDataDrag()                           {}
@@ -662,14 +1235,79 @@ index 0000000..69f03bb
 +	return nil, platform.ErrUnsupported
 +}
 +
++func (w *window) installRemotePan() {
++	// The remote surface emits indirect touches independently of its buttons.
++	const indirectTouch = 1 // UITouchTypeIndirect
++	number := send(class("NSNumber"), "numberWithInteger:", indirectTouch)
++	recognizer := send(send(class("UIPanGestureRecognizer"), "alloc"), "initWithTarget:action:", w.view, sel("remotePan:"))
++	send(recognizer, "setAllowedTouchTypes:", send(class("NSArray"), "arrayWithObject:", number))
++	send(w.view, "addGestureRecognizer:", recognizer)
++	send(recognizer, "release")
++}
++
++func (w *window) updateRemotePan(recognizer id) {
++	const ( // UIGestureRecognizerState values.
++		began     = 1
++		changed   = 2
++		ended     = 3
++		cancelled = 4
++		failed    = 5
++	)
++	state := send(recognizer, "state")
++	switch state {
++	case began, changed:
++		delta := native.panTranslation(recognizer, sel("translationInView:"), w.view)
++		if key := w.pan.move(delta.X, delta.Y); key != platform.KeyUnknown && w.sendRemoteKey(key, platform.KeyPressed) {
++			w.startRemoteRepeat(key, remoteTouch)
++		}
++	case ended, cancelled, failed:
++		key := w.pan.key
++		w.pan = remotePan{}
++		if key != platform.KeyUnknown {
++			w.repeat.end(key, remoteTouch)
++			w.sendRemoteKey(key, platform.KeyReleased)
++		} else if state == ended {
++			delta := native.panTranslation(recognizer, sel("translationInView:"), w.view)
++			if key := panKey(delta.X, delta.Y); key != platform.KeyUnknown {
++				w.sendRemoteKey(key, platform.KeyPressed)
++				w.sendRemoteKey(key, platform.KeyReleased)
++			}
++		}
++	}
++}
++
++func (w *window) startRemoteRepeat(key platform.Key, input remoteInput) {
++	if w.IsFocused() && w.repeat.begin(key, input, time.Now()) {
++		send(w.link, "setPaused:", false)
++	}
++}
++
++func (w *window) sendRemoteKey(key platform.Key, kind platform.SurfaceEventKind) bool {
++	return w.h.SurfaceEvent(platform.SurfaceEvent{Kind: kind, Key: key, PhysicalKey: key})
++}
++
 +func (w *window) press(presses id, kind platform.SurfaceEventKind) bool {
 +	handled := false
 +	items := send(presses, "allObjects")
 +	for index, count := uintptr(0), uintptr(send(items, "count")); index < count; index++ {
 +		press := send(items, "objectAtIndex:", index)
 +		key := remoteKey(int(send(press, "type")))
-+		if key != platform.KeyUnknown {
-+			handled = w.h.SurfaceEvent(platform.SurfaceEvent{Kind: kind, Key: key, PhysicalKey: key}) || handled
++		if key == platform.KeyUnknown {
++			continue
++		}
++		if kind == platform.KeyReleased {
++			w.repeat.end(key, remoteButton)
++		} else if isRemoteDirection(key) && w.handledKeys[key] {
++			handled = true
++			continue
++		}
++		taken := kind == platform.KeyPressed && key == platform.KeyEnter && w.showTextField()
++		if !taken {
++			taken = w.sendRemoteKey(key, kind)
++		}
++		handled = w.handledKeys.take(key, kind, taken) || handled
++		if kind == platform.KeyPressed && taken {
++			w.startRemoteRepeat(key, remoteButton)
 +		}
 +	}
 +	return handled
@@ -678,3 +1316,20 @@ index 0000000..69f03bb
 +var _ platform.Backend = (*Backend)(nil)
 +var _ platform.Window = (*window)(nil)
 +var _ platform.Surface = (*window)(nil)
+diff --git a/ui/textedit_input.go b/ui/textedit_input.go
+index 1346d096..89930cd9 100644
+--- a/ui/textedit_input.go
++++ b/ui/textedit_input.go
+@@ -315,8 +315,10 @@ func (ed *textEdit) inputState() platform.TextInputState {
+ 		Text:   ed.paraText(k),
+ 		Start:  max(0, min(a-pa, pb-pa)),
+ 		End:    max(0, min(b-pa, pb-pa)),
+-		Client: ed.client(),
+-		Traits: ed.textTraits(),
++		Client:      ed.client(),
++		Traits:      ed.textTraits(),
++		Placeholder: ed.placeholder,
++		MaxLength:   ed.maxLen,
+ 	}
+ 	if ed.password {
+ 		// Input methods read none of a password, as the system's secure

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -145,6 +146,7 @@ func (p *PageContext) editVideo(request provider.VideoEdit) {
 			if p.State.Page != app.VideoDetail || !p.reopenVideoSignIn(err, resume) {
 				detail.feedback = videoDetailFeedback{text: p.videoOperationError(err, text.UpdateFailed)}
 			}
+			p.host.Notify()
 			return
 		}
 		var action *provider.ActionSpec
@@ -165,6 +167,7 @@ func (p *PageContext) editVideo(request provider.VideoEdit) {
 		if feedback := videoEditFeedback(text, request, result, action); feedback.text != "" {
 			detail.feedback = feedback
 		}
+		p.host.Notify()
 	})
 }
 
@@ -291,13 +294,27 @@ func (p *PageContext) showVideoActionConfirmation(action provider.ActionSpec) {
 		p.performVideoCustomAction(action)
 		return
 	}
-	if p.State.Push(app.Route{Page: app.VideoConfirm}) {
-		copy := action
-		p.host.videoDetail.confirm = &copy
+	prev := p.host.videoDetail.confirm
+	copy := action
+	p.host.videoDetail.confirm = &copy
+	if !p.State.Push(app.Route{Page: app.VideoConfirm}) {
+		p.host.videoDetail.confirm = prev
 	}
 }
 
-func (videoConfirmPage) Render(c *ui.Context, p *PageContext) {
+func (videoConfirmPage) Render(p *PageContext) {
+	v := p.host
+	ui.Dynamic(func() {
+		v.videoDetailSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		cp := *p
+		cp.Theme = p.currentTheme()
+		cp.renderVideoConfirm()
+	})
+}
+
+func (p *PageContext) renderVideoConfirm() {
 	const region = "video-confirm"
 	detail, text := &p.host.videoDetail, p.Assets.Text
 	action := detail.confirm
@@ -320,14 +337,14 @@ func (videoConfirmPage) Render(c *ui.Context, p *PageContext) {
 	}
 	selected := *action
 	p.region(region, nil)
-	ui.Column(c).FillWidth().Lang(p.langTag()).Font(p.uiFont()).Children(func() {
-		p.framelessHeader(c, "ACTION \u00b7 CONFIRM", icon, heading, note)
-		ui.Row(c).Gap(16).Margin(40, 0, 0, 0).Children(func() {
-			p.styledButton(c, acceptLabel, icon, videoConfirmAccept, region, func() {
+	ui.Column().Style(style.Width(style.Fill), style.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		p.framelessHeader("ACTION \u00b7 CONFIRM", icon, heading, note)
+		ui.Row().Style(style.Gap(16), style.Margin(40, 0, 0, 0)).Children(func() {
+			p.styledButton(acceptLabel, icon, videoConfirmAccept, region, func() {
 				p.State.Back()
 				p.performVideoCustomAction(selected)
 			}, p.framelessButtonAppearance())
-			p.styledButton(c, closeLabel, "", app.CloseModal, region, func() { p.State.Back() }, p.framelessButtonAppearance())
+			p.styledButton(closeLabel, "", app.CloseModal, region, func() { p.State.Back() }, p.framelessButtonAppearance())
 		})
 	})
 }

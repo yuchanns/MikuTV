@@ -16,12 +16,23 @@ const (
 type catalogHold struct {
 	key   ui.Key
 	frame time.Time
+	loop  *ui.FrameLoop
+}
+
+func (v *View) stopCatalogHold() {
+	if v.home.hold.loop != nil {
+		v.home.hold.loop.Stop()
+	}
+	v.home.hold = catalogHold{}
+	if v.holdKeySig != nil {
+		v.holdKeySig.Set(ui.KeyUnknown)
+	}
 }
 
 func (v *View) startCatalogHold(key ui.Key, group string) bool {
 	scroll := v.activeScroll
 	if (key != ui.KeyUp && key != ui.KeyDown) || v.State.Page != app.Home ||
-		v.focus.groups[group].navigation || scroll == nil || scroll.MaxY == 0 {
+		v.focus.groups()[group].navigation || scroll == nil || scroll.MaxY() == 0 {
 		return false
 	}
 	entry, _ := v.State.Current()
@@ -29,49 +40,58 @@ func (v *View) startCatalogHold(key ui.Key, group string) bool {
 		return false
 	}
 	if v.home.hold.key != key {
+		v.stopCatalogHold()
 		v.home.hold = catalogHold{key: key}
 		if scroll.Scrolling() {
-			scroll.ScrollTo(scroll.X, scroll.Y, ui.Animation{Duration: time.Nanosecond})
+			scroll.ScrollTo(scroll.X(), scroll.Y(), ui.Animation{Duration: time.Nanosecond})
 		}
 		v.home.rotateAt = time.Time{}
+		v.ensureSignals()
+		v.holdKeySig.Set(key)
 	}
 	return true
 }
 
-func (v *View) advanceCatalogHold(c *ui.Context, height float32, active bool) {
+func (v *View) advanceCatalogHold(now time.Time) bool {
+	c := ui.Current()
+	layers := v.State.Layers()
+	active := len(layers) == 1 && layers[0].Page == app.Home
 	hold, scroll := &v.home.hold, v.activeScroll
 	if hold.key == ui.KeyUnknown {
-		return
+		return false
 	}
 	if !active || scroll == nil || !c.KeyDown(hold.key) {
-		*hold = catalogHold{}
-		v.reveal = active && scroll != nil
-		return
+		v.stopCatalogHold()
+		if active && scroll != nil {
+			v.reveal = true
+			v.syncFocusSignals(true)
+		}
+		return false
 	}
-	now := c.Now()
 	if hold.frame.IsZero() {
 		hold.frame = now
-		c.AnimationFrame()
-		return
+		return true
 	}
+	height := c.Size().Peek().Height
 	distance := float32(now.Sub(hold.frame).Seconds() * catalogHoldSpeed)
 	hold.frame = now
 	direction := app.Down
 	if hold.key == ui.KeyUp {
 		direction, distance = app.Up, -distance
 	}
-	next := max(0, min(scroll.Y+distance, scroll.MaxY))
-	boundary := next == 0 || next == scroll.MaxY
-	movedFocus := v.followCatalogHold(direction, next-scroll.Y, height, boundary)
-	if v.Trace && next != scroll.Y {
-		log.Printf("catalog hold: y=%.2f delta=%.2f frame=%s", next, next-scroll.Y, now.Format("15:04:05.000000"))
+	curY, maxY := scroll.Y(), scroll.MaxY()
+	next := max(0, min(curY+distance, maxY))
+	boundary := next == 0 || next == maxY
+	movedFocus := v.followCatalogHold(direction, next-curY, height, boundary)
+	if v.Trace && next != curY {
+		log.Printf("catalog hold: y=%.2f delta=%.2f frame=%s", next, next-curY, now.Format("15:04:05.000000"))
 	}
-	scroll.Y = next
+	scroll.ScrollTo(scroll.X(), next)
 	if !boundary || movedFocus {
-		c.AnimationFrame()
-	} else {
-		hold.frame = time.Time{}
+		return true
 	}
+	hold.frame = time.Time{}
+	return false
 }
 
 func (v *View) followCatalogHold(direction app.Direction, delta, height float32, boundary bool) bool {

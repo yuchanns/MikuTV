@@ -137,18 +137,24 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 		}
 	}
 
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
 	sess := &uiPrivacySession{}
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {})
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	t.Cleanup(catalog.Close)
 	creds := uiTestKeychain{data: []byte(`{"selected":"user-1","accounts":[{"account":{"id":"user-1","name":"Alice"},"data":"e30="}]}`)}
-	auth := app.NewAuth(creds, post, func() {}, func() {}, func() {})
+	auth := app.NewAuth(creds, post, notify, notify, notify)
 	t.Cleanup(auth.Close)
-	activity := app.NewAccountActivity(store, post, func() {})
+	activity := app.NewAccountActivity(store, post, notify)
 	t.Cleanup(activity.Close)
-	search := app.NewCatalogSearch(store, post, func() {})
+	search := app.NewCatalogSearch(store, post, notify)
 	t.Cleanup(search.Close)
 
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State: state, Catalog: catalog, Auth: auth, Activity: activity, Search: search,
 		Pages: pages, Assets: assets, Preferences: store, Theme: theme.Default(),
 	})
@@ -174,6 +180,7 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	}
 	state.Focus = app.ShowPrivacyDetails
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -199,6 +206,7 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	// 3. Click "清除搜索记录" -> opens PrivacyConfirm focused on Cancel -> Cancel keeps data intact.
 	state.Focus = privacyClearSearch
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -216,6 +224,7 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	tester.Frame()
 	state.Focus = privacyConfirmAccept
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -237,11 +246,13 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	// 5. Click "清除观看记录" -> Confirm clears ONLY (entry-a, user-1) local playback positions.
 	state.Focus = privacyClearHistory
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	state.Focus = privacyConfirmAccept
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -258,6 +269,7 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	// 6. Mid-confirm entry switch auto-dismisses PrivacyConfirm so stale confirm cannot fire on wrong entry.
 	state.Focus = privacyClearHistory
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -308,11 +320,13 @@ func TestPrivacySettingsClearConfirmIsolationGuestAndAboutDetails(t *testing.T) 
 	}
 	state.Focus = privacyClearSearch
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
 	state.Focus = privacyConfirmAccept
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
