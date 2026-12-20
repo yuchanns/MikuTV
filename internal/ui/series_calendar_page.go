@@ -64,13 +64,13 @@ func (seriesCalendarPage) Render(p *PageContext) {
 	v := p.host
 	type seriesCalKey struct {
 		seriesRev uint64
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	ui.DynamicOn(func() seriesCalKey {
 		return seriesCalKey{
 			seriesRev: v.seriesSig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}, func(seriesCalKey) {

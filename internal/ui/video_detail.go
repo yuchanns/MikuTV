@@ -389,7 +389,7 @@ func (videoDetailPage) Render(p *PageContext) {
 		detailRev  uint64
 		authRev    uint64
 		entriesRev uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	ui.DynamicOn(func() videoDetailPageKey {
@@ -397,7 +397,7 @@ func (videoDetailPage) Render(p *PageContext) {
 			detailRev:  v.videoDetailSig.Get(),
 			authRev:    v.authSig.Get(),
 			entriesRev: v.entriesSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}, func(videoDetailPageKey) {

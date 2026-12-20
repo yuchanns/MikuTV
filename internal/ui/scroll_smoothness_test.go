@@ -646,3 +646,66 @@ func TestHomeContinueWatchingReactiveUpdatesAndLateBind(t *testing.T) {
 		t.Fatal("focusSel was not cleared on Tester.Close")
 	}
 }
+
+func TestThemeHotSwapSparseTokensAndZeroRingRemakes(t *testing.T) {
+	assets, err := LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := NewPages(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := testEntries()
+	state, err := app.NewState(entries, entries[0].ID, pages.Routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.OpenEntries("")
+	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	defer tester.Close()
+
+	countPx := func(c theme.Color) int {
+		px := tester.Image().Pix
+		rgb := c.NRGBA()
+		n := 0
+		for i := 0; i+3 < len(px); i += 4 {
+			if px[i] == rgb.R && px[i+1] == rgb.G && px[i+2] == rgb.B && px[i+3] == rgb.A {
+				n++
+			}
+		}
+		return n
+	}
+
+	tester.Frame()
+	tester.Advance(time.Second)
+	oldSel := view.Theme.Colors.Selected.Background
+	newSel := theme.Color(0x5B3FA6FF)
+	if countPx(oldSel) == 0 {
+		t.Fatal("initial Selected.Background badge missing on Entries page")
+	}
+	sparse := view.Theme
+	sparse.ID = "twilight-sparse"
+	sparse.Colors.Selected.Background = newSel
+	view.SetTheme(sparse)
+	view.NotifyAppearance()
+	tester.Frame()
+	tester.Advance(time.Second)
+	if oldPx, newPx := countPx(oldSel), countPx(newSel); oldPx != 0 || newPx == 0 {
+		t.Fatalf("sparse Selected.Background token did not update: old=%d new=%d", oldPx, newPx)
+	}
+
+	// Focus.Ring-only edit must not rebuild the page.
+	ringOnly := sparse
+	ringOnly.Colors.Focus.Ring = theme.Color(0x12FA34FF)
+	remakesBefore := len(tester.Remakes())
+	view.SetTheme(ringOnly)
+	view.NotifyAppearance()
+	tester.Frame()
+	for _, rm := range tester.Remakes()[remakesBefore:] {
+		if rm.Remade() {
+			t.Fatalf("Focus.Ring-only edit rebuilt Entries page: %s (%s)", rm.At, rm.Cause)
+		}
+	}
+}

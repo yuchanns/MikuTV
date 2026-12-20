@@ -197,7 +197,7 @@ func (followingPage) Render(p *PageContext) {
 		updatesErr   provider.ErrorCode
 		liveErr      provider.ErrorCode
 		loadingMask  uint8
-		colors       uiColors
+		theme        pageThemeKey
 		localeRev    uint64
 	}
 	ui.DynamicOn(func() followingPageKey {
@@ -255,7 +255,7 @@ func (followingPage) Render(p *PageContext) {
 			updatesErr:   snap.UpdatesError,
 			liveErr:      snap.LiveError,
 			loadingMask:  loadingMask,
-			colors:       p.colors(),
+			theme:        p.pageTheme(),
 			localeRev:    v.localeSig.Get().rev,
 		}
 	}, func(followingPageKey) {
@@ -993,7 +993,7 @@ func (followingAllPage) Render(p *PageContext) {
 		canLoadMore bool
 		loading     bool
 		loadErr     provider.ErrorCode
-		colors      uiColors
+		theme       pageThemeKey
 		localeRev   uint64
 	}
 	ui.DynamicOn(func() followingAllKey {
@@ -1028,7 +1028,7 @@ func (followingAllPage) Render(p *PageContext) {
 			canLoadMore: canLoadMore,
 			loading:     loading,
 			loadErr:     loadErr,
-			colors:      p.colors(),
+			theme:       p.pageTheme(),
 			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(followingAllKey) {

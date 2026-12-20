@@ -153,7 +153,7 @@ func (seriesPage) Render(p *PageContext) {
 		seriesRev  uint64
 		entryID    string
 		entriesRev uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	ui.DynamicOn(func() seriesPageKey {
@@ -161,7 +161,7 @@ func (seriesPage) Render(p *PageContext) {
 			seriesRev:  v.seriesSig.Get(),
 			entryID:    v.entrySig.Get(),
 			entriesRev: v.entriesSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}, func(seriesPageKey) {
@@ -899,13 +899,13 @@ func (seriesAllPage) Render(p *PageContext) {
 	v := p.host
 	type seriesAllKey struct {
 		seriesRev uint64
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	ui.DynamicOn(func() seriesAllKey {
 		return seriesAllKey{
 			seriesRev: v.seriesSig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}, func(seriesAllKey) {

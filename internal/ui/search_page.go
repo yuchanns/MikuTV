@@ -185,20 +185,20 @@ func (searchPage) Render(p *PageContext) {
 	type searchPanelKey struct {
 		searchRev uint64
 		entryID   string
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	searchKey := func() searchPanelKey {
 		return searchPanelKey{
 			searchRev: v.searchSig.Get(),
 			entryID:   v.entrySig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}
 	type searchUnavailableKey struct {
 		entryID   string
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 
@@ -281,7 +281,7 @@ func (searchPage) Render(p *PageContext) {
 		ui.DynamicOn(func() searchUnavailableKey {
 			return searchUnavailableKey{
 				entryID:   v.entrySig.Get(),
-				colors:    p.colors(),
+				theme:     p.pageTheme(),
 				localeRev: v.localeSig.Get().rev,
 			}
 		}, func(searchUnavailableKey) {

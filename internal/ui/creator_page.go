@@ -580,14 +580,14 @@ func (creatorPage) Render(p *PageContext) {
 	type creatorPageKey struct {
 		creatorRev uint64
 		authRev    uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	ui.DynamicOn(func() creatorPageKey {
 		return creatorPageKey{
 			creatorRev: v.creatorSig.Get(),
 			authRev:    v.authSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}, func(creatorPageKey) {

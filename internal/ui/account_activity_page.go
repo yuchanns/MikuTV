@@ -175,7 +175,7 @@ func (libraryPage) Render(p *PageContext) {
 		activityRev uint64
 		authRev     uint64
 		entryID     string
-		colors      uiColors
+		theme       pageThemeKey
 		localeRev   uint64
 	}
 	ui.DynamicOn(func() libraryPageKey {
@@ -183,7 +183,7 @@ func (libraryPage) Render(p *PageContext) {
 			activityRev: v.activitySig.Get(),
 			authRev:     v.authSig.Get(),
 			entryID:     v.entrySig.Get(),
-			colors:      p.colors(),
+			theme:       p.pageTheme(),
 			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(libraryPageKey) {
@@ -201,7 +201,7 @@ func (libraryContent) Render(p *PageContext) {
 		activityRev uint64
 		authRev     uint64
 		entryID     string
-		colors      uiColors
+		theme       pageThemeKey
 		localeRev   uint64
 	}
 	ui.DynamicOn(func() libraryPageKey {
@@ -209,7 +209,7 @@ func (libraryContent) Render(p *PageContext) {
 			activityRev: v.activitySig.Get(),
 			authRev:     v.authSig.Get(),
 			entryID:     v.entrySig.Get(),
-			colors:      p.colors(),
+			theme:       p.pageTheme(),
 			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(libraryPageKey) {

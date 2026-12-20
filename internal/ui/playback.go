@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
-	"github.com/yuchanns/MikuTV/internal/theme"
 )
 
 const (
@@ -874,6 +873,7 @@ type playbackPanelKey struct {
 	itemIndex        int
 	itemCount        int
 	active           bool
+	theme            pageThemeKey
 	localeRev        uint64
 }
 
@@ -893,8 +893,7 @@ type playbackAudioStageKey struct {
 	cuesCount   int
 	loadingSub  bool
 	compact     bool
-	dark        bool
-	canvas      theme.Color
+	theme       pageThemeKey
 }
 
 type playbackPage struct{}
@@ -1338,7 +1337,6 @@ func (playbackPage) Render(p *PageContext) {
 					v.pbClockSig.Get()
 					v.pbOverlaySig.Get()
 					v.artworkSig.Get()
-					th := p.currentTheme()
 					disp := displayState(sh)
 					item := s.current()
 					lyricIdx := -1
@@ -1363,8 +1361,7 @@ func (playbackPage) Render(p *PageContext) {
 						cuesCount:   len(s.content.cues),
 						loadingSub:  s.content.subtitleQuery != nil,
 						compact:     sh.surfaceWidth < 1500,
-						dark:        th.Dark,
-						canvas:      th.Colors.Surface.Canvas,
+						theme:       p.pageTheme(),
 					}
 				}, func(_ playbackAudioStageKey) {
 					sh := shellSig.Peek()
@@ -1581,6 +1578,7 @@ func (playbackPage) Render(p *PageContext) {
 						itemIndex:        sh.itemIndex,
 						itemCount:        sh.itemCount,
 						active:           sh.active,
+						theme:            p.pageTheme(),
 						localeRev:        v.localeSig.Get().rev,
 					}
 				}, func(_ playbackPanelKey) {

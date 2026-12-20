@@ -188,7 +188,7 @@ func (pluginsSettingsPage) Render(p *PageContext) {
 		pluginsRev uint64
 		entryID    string
 		entriesRev uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	bodyKey := func() pluginsBodyKey {
@@ -196,7 +196,7 @@ func (pluginsSettingsPage) Render(p *PageContext) {
 			pluginsRev: v.pluginsSig.Get(),
 			entryID:    v.entrySig.Get(),
 			entriesRev: v.entriesSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}
@@ -368,13 +368,13 @@ func (p *PageContext) renderPluginsDiscover(editingSig *ui.Memo[bool]) {
 
 	type discoverKey struct {
 		pluginsRev uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	discKey := func() discoverKey {
 		return discoverKey{
 			pluginsRev: v.pluginsSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}
@@ -615,15 +615,18 @@ func (p *PageContext) renderPluginSearchBox(editingSig *ui.Memo[bool]) {
 
 	ui.Show(editingSig, func() {
 		searchInputSig := ui.NewSignal(s.input).OwnedWrite()
-		l, colors := p.Assets.Text.Plugins, v.Theme.Colors
+		l := p.Assets.Text.Plugins
 		ui.Row().Key("plugins-search-edit-box").Style(
 			style.Width(style.Fill), style.Height(64), style.Padding(0, 22), style.Gap(16), style.Align(style.Center),
-			style.Radius(12), style.Background(paint(colors.Surface.Input)),
-			style.BorderWidth(1), style.BorderColor(paint(colors.Focus.Ring)),
-			style.Shadow(style.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 3, Color: paint(colors.Focus.Ring)}),
+			style.Radius(12), style.Background(p.surfaceInput),
+			style.BorderWidth(1),
+			style.Dynamic(func() style.Attr {
+				ring := paint(p.currentTheme().Colors.Focus.Ring)
+				return style.Of(style.BorderColor(ring), style.Shadow(style.BoxShadow{Spread: 3, Color: ring}))
+			}),
 			style.Margin(0, 0, 24, 0),
 		).Children(func() {
-			ui.Icon(p.Assets.Icon("search")).Style(style.Width(24), style.Height(24), style.TextColor(paint(colors.Text.Secondary)))
+			ui.Icon(p.Assets.Icon("search")).Style(style.Width(24), style.Height(24), style.TextColor(p.textSecondary))
 			field := ui.TextInput(searchInputSig).
 				Placeholder(l.SearchPlaceholder).
 				MaxLength(pluginSearchMaxLength).ReturnKey(ui.ReturnSearch).
@@ -657,7 +660,7 @@ func (p *PageContext) renderPluginSearchBox(editingSig *ui.Memo[bool]) {
 			el := field.Key("plugins-search-input").Style(
 				style.Grow(1), style.MinWidth(0), style.Height(44), style.Padding(0, 0),
 				style.BorderWidth(0), style.BorderColor(style.Transparent), style.Background(style.Transparent),
-				style.FontSize(22), style.TextColor(paint(colors.Text.Primary)), style.PlaceholderColor(paint(colors.Text.Muted)),
+				style.FontSize(22), style.TextColor(p.textPrimary), style.PlaceholderColor(p.textMuted),
 			).Label(l.SearchPlaceholder)
 			p.bindTextInput(el, pluginsSearchEdit, "plugins-search")
 			if p.active {

@@ -72,13 +72,13 @@ func (seriesIndexPage) Render(p *PageContext) {
 	v := p.host
 	type seriesIndexKey struct {
 		seriesRev uint64
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	ui.DynamicOn(func() seriesIndexKey {
 		return seriesIndexKey{
 			seriesRev: v.seriesSig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}, func(seriesIndexKey) {
@@ -419,13 +419,13 @@ func (seriesIndexFilterPage) Render(p *PageContext) {
 	v := p.host
 	type seriesFilterKey struct {
 		seriesRev uint64
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	ui.DynamicOn(func() seriesFilterKey {
 		return seriesFilterKey{
 			seriesRev: v.seriesSig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}, func(seriesFilterKey) {

@@ -271,11 +271,14 @@ func (pluginRepoInputPage) Render(p *PageContext) {
 
 		ui.Show(editingSig, func() {
 			inputSig := ui.NewSignal(draft.input).OwnedWrite()
-			l, colors := p.Assets.Text.Plugins, v.Theme.Colors
+			l := p.Assets.Text.Plugins
 			ui.Row().Key("plugin-repo-edit-box").Style(
 				s.Width(s.Fill), s.Height(64), s.Margin(28, 0, 0, 0), s.Padding(0, 22), s.Align(s.Center), s.Radius(12),
-				s.Background(paint(colors.Surface.Input)), s.BorderWidth(1), s.BorderColor(paint(colors.Focus.Ring)),
-				s.Shadow(s.BoxShadow{X: 0, Y: 0, Blur: 0, Spread: 3, Color: paint(colors.Focus.Ring)}),
+				s.Background(p.surfaceInput), s.BorderWidth(1),
+				s.Dynamic(func() s.Attr {
+					ring := paint(p.currentTheme().Colors.Focus.Ring)
+					return s.Of(s.BorderColor(ring), s.Shadow(s.BoxShadow{Spread: 3, Color: ring}))
+				}),
 			).Children(func() {
 				field := ui.TextInput(inputSig).
 					Placeholder(l.RepoPlaceholder).
@@ -314,7 +317,7 @@ func (pluginRepoInputPage) Render(p *PageContext) {
 				el := field.Key("plugin-repo-input").Style(
 					s.Grow(1), s.MinWidth(0), s.Height(44), s.Padding(0, 0),
 					s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent),
-					s.FontSize(22), s.TextColor(paint(colors.Text.Primary)), s.PlaceholderColor(paint(colors.Text.Muted)),
+					s.FontSize(22), s.TextColor(p.textPrimary), s.PlaceholderColor(p.textMuted),
 				).Label(l.RepoFieldLabel)
 				p.bindTextInput(el, pluginRepoEdit, "plugin-repo-field")
 				if p.active {

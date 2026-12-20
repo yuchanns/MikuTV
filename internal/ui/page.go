@@ -93,12 +93,24 @@ func (v *View) isFocusSelected(id app.FocusID) bool {
 	return v.focusSig.Get() == id
 }
 
+// pageThemeKey compares resolved theme values with Focus.Ring cleared so page and
+// panel DynamicOn keys rebuild on any semantic token change while Focus.Ring-only
+// updates stay reactive without tearing down subtrees.
+type pageThemeKey = theme.Theme
+
 // currentTheme returns the live resolved theme, subscribing reactive callers to theme updates.
 func (p *PageContext) currentTheme() theme.Theme {
 	if p.host != nil && p.host.themeSig != nil {
 		return p.host.themeSig.Get()
 	}
 	return p.Theme
+}
+
+// pageTheme returns the live resolved theme with Focus.Ring cleared for DynamicOn keys.
+func (p *PageContext) pageTheme() pageThemeKey {
+	t := p.currentTheme()
+	t.Colors.Focus.Ring = 0
+	return t
 }
 
 // colors returns pre-derived component tints, subscribing reactive callers to theme updates.
@@ -121,7 +133,9 @@ func (p *PageContext) text() labels {
 }
 
 // Reactive color method values for zero-boilerplate style bindings.
+func (p *PageContext) textPrimary() s.Color   { return paint(p.currentTheme().Colors.Text.Primary) }
 func (p *PageContext) textSecondary() s.Color { return paint(p.currentTheme().Colors.Text.Secondary) }
+func (p *PageContext) textMuted() s.Color     { return paint(p.currentTheme().Colors.Text.Muted) }
 func (p *PageContext) surfacePanel() s.Color  { return paint(p.currentTheme().Colors.Surface.Panel) }
 func (p *PageContext) surfaceInput() s.Color  { return paint(p.currentTheme().Colors.Surface.Input) }
 func (p *PageContext) borderStrong() s.Color  { return p.colors().strongBorder }

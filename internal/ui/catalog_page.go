@@ -143,7 +143,7 @@ func (catalogPage) Render(p *PageContext) {
 		shelfItems  int
 		hasContinue bool
 		filterCount int
-		colors      uiColors
+		theme       pageThemeKey
 		localeRev   uint64
 	}
 	ui.DynamicOn(func() catalogPageKey {
@@ -182,7 +182,7 @@ func (catalogPage) Render(p *PageContext) {
 			shelfItems:  shelfItems,
 			hasContinue: hasContinue,
 			filterCount: len(current.Page.Filters),
-			colors:      p.colors(),
+			theme:       p.pageTheme(),
 			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(k catalogPageKey) {

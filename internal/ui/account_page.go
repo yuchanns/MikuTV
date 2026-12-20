@@ -45,7 +45,7 @@ func (accountPage) Render(p *PageContext) {
 		privateMsgRev uint64
 		entryID       string
 		entriesRev    uint64
-		colors        uiColors
+		theme         pageThemeKey
 		localeRev     uint64
 	}
 	ui.DynamicOn(func() accountPageKey {
@@ -55,7 +55,7 @@ func (accountPage) Render(p *PageContext) {
 			privateMsgRev: v.privateMsgSig.Get(),
 			entryID:       v.entrySig.Get(),
 			entriesRev:    v.entriesSig.Get(),
-			colors:        p.colors(),
+			theme:         p.pageTheme(),
 			localeRev:     v.localeSig.Get().rev,
 		}
 	}, func(accountPageKey) {

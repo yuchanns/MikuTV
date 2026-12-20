@@ -15,14 +15,14 @@ func (entriesPage) Render(p *PageContext) {
 	type entriesPageKey struct {
 		entriesRev uint64
 		entryID    string
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	ui.DynamicOn(func() entriesPageKey {
 		return entriesPageKey{
 			entriesRev: v.entriesSig.Get(),
 			entryID:    v.entrySig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}, func(entriesPageKey) {

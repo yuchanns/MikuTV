@@ -533,7 +533,10 @@ func (p *PageContext) libraryCard(query provider.AccountQuery, allRows []provide
 			poster.Children(func() {
 				if directory {
 					ui.Show(func() bool { return p.isFocused(id) }, func() {
-						ui.Box().Style(s.Position(s.Absolute), s.Top(-7), s.Right(-7), s.Bottom(-7), s.Left(-7), s.Radius(radius+7), s.BorderWidth(3), s.BorderColor(paint(colors.Focus.Ring)))
+						ui.Box().Style(
+							s.Position(s.Absolute), s.Top(-7), s.Right(-7), s.Bottom(-7), s.Left(-7), s.Radius(radius+7), s.BorderWidth(3),
+							s.BorderColor(func() s.Color { return paint(p.currentTheme().Colors.Focus.Ring) }),
+						)
 					})
 				}
 				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Overflow(s.Clip)).Children(func() {

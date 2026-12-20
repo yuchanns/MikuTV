@@ -140,7 +140,7 @@ func (livePage) Render(p *PageContext) {
 		liveRev    uint64
 		entryID    string
 		entriesRev uint64
-		colors     uiColors
+		theme      pageThemeKey
 		localeRev  uint64
 	}
 	ui.DynamicOn(func() livePageKey {
@@ -148,7 +148,7 @@ func (livePage) Render(p *PageContext) {
 			liveRev:    v.liveSig.Get(),
 			entryID:    v.entrySig.Get(),
 			entriesRev: v.entriesSig.Get(),
-			colors:     p.colors(),
+			theme:      p.pageTheme(),
 			localeRev:  v.localeSig.Get().rev,
 		}
 	}, func(livePageKey) {
@@ -825,13 +825,13 @@ func (liveAllPage) Render(p *PageContext) {
 	v := p.host
 	type liveAllKey struct {
 		liveRev   uint64
-		colors    uiColors
+		theme     pageThemeKey
 		localeRev uint64
 	}
 	ui.DynamicOn(func() liveAllKey {
 		return liveAllKey{
 			liveRev:   v.liveSig.Get(),
-			colors:    p.colors(),
+			theme:     p.pageTheme(),
 			localeRev: v.localeSig.Get().rev,
 		}
 	}, func(liveAllKey) {

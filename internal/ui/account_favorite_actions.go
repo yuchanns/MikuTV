@@ -526,7 +526,7 @@ func (p *PageContext) favoriteNameFields(dialog *favoriteDialog, editingSig *ui.
 
 	ui.Show(editingSig, func() {
 		inputSig := ui.NewSignal(dialog.input)
-		text, colors, d := p.Assets.Text.Activity, p.Theme.Colors, p.uiColors()
+		text := p.Assets.Text.Activity
 		field := ui.TextInput(inputSig).
 			Placeholder(text.FolderNamePlaceholder).
 			MaxLength(provider.FavoriteFolderTitleLimit).
@@ -557,11 +557,13 @@ func (p *PageContext) favoriteNameFields(dialog *favoriteDialog, editingSig *ui.
 			})
 		attrs := []s.Attr{
 			s.Width(s.Fill), s.Height(71), s.Radius(12), s.Padding(0, 22),
-			s.Background(p.surfaceInput), s.BorderWidth(1), s.BorderColor(d.strongBorder),
-			s.TextColor(s.Palette.Text), s.PlaceholderColor(s.Palette.TextMuted), s.FontSize(25),
+			s.Background(p.surfaceInput), s.BorderWidth(1), s.BorderColor(p.borderStrong),
+			s.TextColor(p.textPrimary), s.PlaceholderColor(p.textMuted), s.FontSize(25),
 		}
 		if p.active {
-			attrs = append(attrs, s.Shadow(s.BoxShadow{Spread: 2, Color: paint(colors.Focus.Ring)}))
+			attrs = append(attrs, s.Dynamic(func() s.Attr {
+				return s.Shadow(s.BoxShadow{Spread: 2, Color: paint(p.currentTheme().Colors.Focus.Ring)})
+			}))
 		}
 		el := field.Key("favorite-folder-name").Style(attrs...).Label(text.FolderName)
 		p.bindTextInput(el, favoriteDialogInput, favoriteNameRegion)

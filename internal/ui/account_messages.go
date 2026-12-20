@@ -42,7 +42,7 @@ func (accountMessagesPage) Render(p *PageContext) {
 		activityRev   uint64
 		privateMsgRev uint64
 		authRev       uint64
-		colors        uiColors
+		theme         pageThemeKey
 		localeRev     uint64
 	}
 	ui.DynamicOn(func() messagesPageKey {
@@ -50,7 +50,7 @@ func (accountMessagesPage) Render(p *PageContext) {
 			activityRev:   v.activitySig.Get(),
 			privateMsgRev: v.privateMsgSig.Get(),
 			authRev:       v.authSig.Get(),
-			colors:        p.colors(),
+			theme:         p.pageTheme(),
 			localeRev:     v.localeSig.Get().rev,
 		}
 	}, func(messagesPageKey) {
