@@ -334,12 +334,10 @@ func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specF
 	).Lang(p.langTag).Children(func() {
 		ui.Dynamic(func() {
 			domainSig.Get()
-			v.themeSig.Get()
 			v.localeSig.Get()
-			cp := *p
-			cp.Theme = p.currentTheme()
+			p.Theme = p.currentTheme()
 			spec := specFn()
-			cp.framelessHeader(spec.eyebrow, "comment", spec.title, "")
+			p.framelessHeader(spec.eyebrow, "comment", spec.title, "")
 			ui.Row().Style(s.Gap(15), s.Align(s.Center), s.Margin(0, 0, 24, 0)).Children(func() {
 				spec.renderAuthor()
 			})
@@ -364,11 +362,9 @@ func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specF
 		}, func() {
 			ui.Dynamic(func() {
 				domainSig.Get()
-				v.themeSig.Get()
 				v.localeSig.Get()
-				cp := *p
-				cp.Theme = p.currentTheme()
-				colors := cp.Theme.Colors
+				p.Theme = p.currentTheme()
+				colors := p.Theme.Colors
 				spec := specFn()
 				body := spec.body
 				ink := paint(colors.Text.Primary)
@@ -384,18 +380,16 @@ func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specF
 					ui.Text(body).Style(s.Width(s.Fill), s.Padding(17, 0, 0, 0), s.FontSize(29), s.LineHeight(1.8), s.TextColor(ink))
 				})
 				if spec.hasDraft {
-					cp.bindDraftPreview(preview, spec.previewFocus, spec.region, spec.previewScroll, spec.editFocus, 92)
+					p.bindDraftPreview(preview, spec.previewFocus, spec.region, spec.previewScroll, spec.editFocus, 92)
 				}
 			})
 		})
 
 		ui.Dynamic(func() {
 			domainSig.Get()
-			v.themeSig.Get()
 			v.localeSig.Get()
-			cp := *p
-			cp.Theme = p.currentTheme()
-			colors := cp.Theme.Colors
+			p.Theme = p.currentTheme()
+			colors := p.Theme.Colors
 			spec := specFn()
 			ui.Textf("%d / %d", ui.UTF16Len(spec.body), spec.maxLength).
 				Style(s.AlignSelf(s.End), s.Margin(10, 0, 0, 0), s.FontSize(16), s.TextColor(paint(colors.Text.Muted)))
@@ -410,12 +404,12 @@ func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specF
 				actions.Key(spec.actionsKey)
 			}
 			actions.Children(func() {
-				editBtn := cp.styledButton(spec.editLabel, "", spec.editFocus, spec.region, spec.onEdit, cp.framelessButtonAppearance())
+				editBtn := p.styledButton(spec.editLabel, "", spec.editFocus, spec.region, spec.onEdit, p.framelessButtonAppearance())
 				if spec.sending {
 					editBtn.AccessDisabled(true)
 				}
 				disabled := !spec.hasDraft || spec.sending
-				sendBtn := cp.styledButton(spec.sendLabel, "send", spec.sendFocus, spec.region, spec.onSend, cp.framelessButtonAppearance()).
+				sendBtn := p.styledButton(spec.sendLabel, "send", spec.sendFocus, spec.region, spec.onSend, p.framelessButtonAppearance()).
 					Disabled(!spec.hasDraft).AccessDisabled(spec.sending).DimDisabled(false)
 				if disabled {
 					sendBtn.Style(s.Opacity(0.35))
