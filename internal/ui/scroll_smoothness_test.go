@@ -124,8 +124,49 @@ func TestFollowingHorizontalScrollGlidesAndPreservesMountedCards(t *testing.T) {
 	drain()
 	tester.Frame()
 
-	// Move from header tab -> creators -> updates strip.
+	// Move from header tab -> creators strip: verify Focus.Ring-only update recolors rings live.
 	tester.Key(0, ui.KeyDown)
+	tester.Advance(focusScroll.Duration)
+	if state.Focus != followingCreatorFocus(creators[0].Creator.ID) {
+		t.Fatalf("focus = %q, want first creator avatar", state.Focus)
+	}
+	tint := theme.Color(0xFA04EEFF)
+	oldRing := view.Theme.Colors.Focus.Ring
+	nextTheme := view.Theme
+	nextTheme.Colors.Focus.Ring = tint
+	if deriveColors(nextTheme) != view.colorsSig.Peek() {
+		t.Fatal("expected Focus.Ring-only edit to preserve derived uiColors")
+	}
+	countRingPixels := func(c theme.Color) int {
+		px := tester.Image().Pix
+		rgb := c.NRGBA()
+		n := 0
+		for i := 0; i+3 < len(px); i += 4 {
+			if px[i] == rgb.R && px[i+1] == rgb.G && px[i+2] == rgb.B && px[i+3] == rgb.A {
+				n++
+			}
+		}
+		return n
+	}
+	tester.Advance(time.Second)
+	if oldPx, newPx := countRingPixels(oldRing), countRingPixels(tint); oldPx == 0 || newPx != 0 {
+		t.Fatalf("expected initial focus ring pixels: old=%d new=%d", oldPx, newPx)
+	}
+	view.SetTheme(nextTheme)
+	view.NotifyAppearance()
+	tester.Frame()
+	tester.Advance(time.Second)
+	if oldPx, newPx := countRingPixels(oldRing), countRingPixels(tint); oldPx != 0 || newPx == 0 {
+		t.Fatalf("Focus.Ring live update failed on current avatar: old=%d new=%d", oldPx, newPx)
+	}
+	tester.Key(0, ui.KeyRight)
+	tester.Advance(time.Second)
+	if oldPx, newPx := countRingPixels(oldRing), countRingPixels(tint); oldPx != 0 || newPx == 0 {
+		t.Fatalf("Focus.Ring live update failed after moving focus: old=%d new=%d", oldPx, newPx)
+	}
+	tester.Key(0, ui.KeyLeft)
+
+	// Move from creators -> updates strip.
 	tester.Key(0, ui.KeyDown)
 	tester.Advance(focusScroll.Duration)
 	if state.Focus != followingUpdateFocus(updates[0].Ref) {
@@ -142,6 +183,28 @@ func TestFollowingHorizontalScrollGlidesAndPreservesMountedCards(t *testing.T) {
 	}
 	if got := view.focus.item(followingUpdateFocus(updates[2].Ref)).elementID; got != u2Before {
 		t.Fatalf("moving focus remounted u2: elementID %d -> %d", u2Before, got)
+	}
+
+	// Unchanged NotifyArtwork / NotifyFollowing / NotifyAuth must not remake mounted cards.
+	for _, step := range []struct {
+		name   string
+		notify func()
+	}{
+		{"artwork", view.NotifyArtwork},
+		{"following", view.NotifyFollowing},
+		{"auth", view.NotifyAuth},
+	} {
+		beforeRemakes := len(tester.Remakes())
+		step.notify()
+		tester.Frame()
+		if got := view.focus.item(followingUpdateFocus(updates[2].Ref)).elementID; got != u2Before {
+			t.Fatalf("%s remounted u2: elementID %d -> %d", step.name, u2Before, got)
+		}
+		for _, rm := range tester.Remakes()[beforeRemakes:] {
+			if rm.Remade() {
+				t.Fatalf("%s unexpectedly remade %s (%s, made=%d)", step.name, rm.At, rm.Cause, rm.Made)
+			}
+		}
 	}
 
 	// Continue moving right off-screen: horizontal scroll must glide across multiple frames
@@ -408,5 +471,170 @@ func TestHomeScrollPreservesCardsAndSkipsTopShelfWrites(t *testing.T) {
 	}
 	if after := store.count(); after != savesBeforeScroll {
 		t.Fatalf("Home scrolling triggered %d extra TopShelf saves (before=%d after=%d)", after-savesBeforeScroll, savesBeforeScroll, after)
+	}
+}
+
+type reactiveHistoryReader struct {
+	row provider.AccountRow
+}
+
+func (r *reactiveHistoryReader) ReadAccount(_ context.Context, _ provider.AccountRequest) (provider.AccountPage, error) {
+	return provider.AccountPage{Rows: []provider.AccountRow{r.row}}, nil
+}
+
+func TestHomeContinueWatchingReactiveUpdatesAndLateBind(t *testing.T) {
+	assets, err := LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := NewPages(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := app.Entry{
+		ID: "home-src", SourceID: "home-src", Name: "HomeSource",
+		Capabilities: provider.Capabilities{provider.BrowseCatalog, provider.AccountHistory.Capability()},
+	}
+	state, err := app.NewState([]app.Entry{entry}, entry.ID, pages.Routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress := int64(24)
+	dur := int64(120)
+	mk := func(id string, prog int64) provider.MediaItem {
+		p, d := prog, dur
+		return provider.MediaItem{
+			Ref:             provider.MediaRef{EntryID: entry.ID, Kind: provider.Video, ID: id},
+			Title:           "Continue " + id,
+			ProgressSeconds: &p,
+			DurationSeconds: &d,
+		}
+	}
+	sess := smoothCatalogSession{
+		page: provider.CollectionPage{
+			Collections: []provider.Collection{{ID: "rec", Title: "Recommended", Items: []provider.MediaItem{mk("feed", progress)}}},
+		},
+	}
+	queue := make(chan func(), 64)
+	post := func(fn func()) { queue <- fn }
+	drain := func(cond func() bool) {
+		deadline := time.After(3 * time.Second)
+		for !cond() {
+			select {
+			case fn := <-queue:
+				fn()
+			case <-deadline:
+				t.Fatal("timed out waiting for async condition")
+			}
+		}
+	}
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, func() {
+		if view != nil {
+			view.NotifyCatalog()
+		}
+	})
+	defer catalog.Close()
+	activity := app.NewAccountActivity(nil, post, func() {
+		if view != nil {
+			view.NotifyActivity()
+		}
+	})
+	defer activity.Close()
+	view = newTestView(t, Options{
+		State: state, Catalog: catalog, Activity: activity,
+		Pages: pages, Assets: assets, Theme: theme.Default(),
+	})
+	if view.focusSel != nil {
+		t.Fatal("focusSel must not be created before window mount")
+	}
+	view.SyncEntry()
+	drain(func() bool { return catalog.Snapshot().Phase == app.CatalogReady })
+
+	// Mount Home BEFORE binding account history, then deliver history via NotifyActivity only.
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	if view.focusSel == nil {
+		t.Fatal("focusSel must be owned by mounted window")
+	}
+	a := mk("Alpha", 24)
+	reader := &reactiveHistoryReader{row: provider.AccountRow{ID: "a", Title: a.Title, Item: &a}}
+	activity.Bind(entry, "owner", reader)
+	activity.Ensure(homeHistory)
+	ready := func() bool { return activity.Snapshot(homeHistory).Phase == app.CatalogReady }
+	drain(ready)
+	tester.Frame()
+	tester.Advance(time.Second)
+
+	alphaFocus := catalogCardFocus("continue", a.Ref)
+	alphaItem := view.focus.item(alphaFocus)
+	if !tester.HasText(a.Title) || alphaItem == nil {
+		t.Fatalf("late history bind did not mount Continue card Alpha (hasText=%v focus=%v)", tester.HasText(a.Title), alphaItem != nil)
+	}
+	alphaElemID := alphaItem.elementID
+
+	refresh := func() {
+		activity.MarkHistoryDirty()
+		activity.RefreshHistoryIfDirty(homeHistory)
+		tester.Frame()
+		drain(ready)
+		tester.Frame()
+		tester.Advance(time.Second)
+	}
+
+	// Updating Alpha's progress keeps the same mounted card element ID without rebuilding Home.
+	aUpdated := mk("Alpha", 60)
+	reader.row = provider.AccountRow{ID: "a", Title: aUpdated.Title, Item: &aUpdated}
+	remakesBefore := len(tester.Remakes())
+	refresh()
+	if got := view.focus.item(alphaFocus); got == nil || got.elementID != alphaElemID {
+		t.Fatalf("progress update remounted Alpha card: %v", got)
+	}
+	for _, rm := range tester.Remakes()[remakesBefore:] {
+		if rm.Remade() {
+			t.Fatalf("progress update remade %s (%s)", rm.At, rm.Cause)
+		}
+	}
+
+	// Same-length replacement (Alpha -> Beta) removes Alpha and mounts Beta without rebuilding Home.
+	b := mk("Beta", 30)
+	reader.row = provider.AccountRow{ID: "b", Title: b.Title, Item: &b}
+	remakesBefore = len(tester.Remakes())
+	refresh()
+	betaFocus := catalogCardFocus("continue", b.Ref)
+	if tester.HasText(a.Title) || view.focus.item(alphaFocus) != nil {
+		t.Fatal("stale Alpha card remained after same-length replacement with Beta")
+	}
+	if !tester.HasText(b.Title) || view.focus.item(betaFocus) == nil {
+		t.Fatalf("Beta card missing after replacement (hasText=%v focus=%v)", tester.HasText(b.Title), view.focus.item(betaFocus) != nil)
+	}
+	for _, rm := range tester.Remakes()[remakesBefore:] {
+		if rm.Remade() {
+			t.Fatalf("same-length replacement remade %s (%s)", rm.At, rm.Cause)
+		}
+	}
+
+	// Marking Beta finished removes the Continue shelf and clears its focus registration.
+	reader.row.Finished = true
+	refresh()
+	if tester.HasText(b.Title) || view.focus.item(betaFocus) != nil {
+		t.Fatal("finished Beta card was not removed from Continue shelf")
+	}
+
+	if got := tester.Untracked(); len(got) != 0 {
+		t.Fatalf("unexpected untracked reads: %v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("unexpected owned writes: %v", got)
+	}
+	if got := tester.StaticEffects(); len(got) != 0 {
+		t.Fatalf("unexpected static effects: %v", got)
+	}
+	if got := tester.StoreWrites(); len(got) != 0 {
+		t.Fatalf("unexpected store writes: %v", got)
+	}
+	tester.Close()
+	if view.focusSel != nil {
+		t.Fatal("focusSel was not cleared on Tester.Close")
 	}
 }

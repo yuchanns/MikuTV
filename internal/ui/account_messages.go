@@ -136,7 +136,7 @@ func (p *PageContext) renderAccountMessages() {
 	p.region(noticeFiltersArea, filterEdges)
 	p.region(noticeRows, focusEdges{app.Up: {Focus: activeFilter}, app.Down: {Region: noticeFooter}})
 	p.region(noticeFooter, focusEdges{app.Up: {Focus: activeFilter}})
-	ui.Column().Key("messages").Style(s.Width(s.Fill), s.Padding(0, 83, 60, 103), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("messages").Style(s.Width(s.Fill), s.Padding(0, 83, 60, 103), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(303)).Children(func() {
 			p.messagesHeaderTabs(hasNotifications, hasPrivate, showingPrivate)
 			ui.Text(text.Messages).Style(s.Position(s.Absolute), s.Top(144), s.Left(0), s.FontSize(51), s.FontWeight(550), s.LetterSpacing(1))
@@ -477,7 +477,7 @@ func (p *PageContext) renderAccountNoticeDialog() {
 	entry, _ := p.State.Current()
 	canJumpCreator := !canJumpItem && row.Notice != nil && row.Notice.ActorID != "" && row.Notice.Actor != "" &&
 		entry.Capabilities.Has(provider.ReadCreator)
-	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.framelessHeader("NOTIFICATION", "info", row.Title, meta)
 		ui.ScrollView().Key("notice-content").Style(s.Width(s.Fill), s.MaxHeight(360)).Children(func() {
 			ui.Text(row.Subtitle).Style(s.FontSize(22), s.LineHeight(1.85), s.TextColor(paint(colors.Text.Secondary)))

@@ -196,7 +196,7 @@ func (p *PageContext) renderSeriesHub() {
 		p.prepareSeriesHubArtwork(snap, p.seriesFeaturedEntryFor(p.host.focusSig.Peek(), snap))
 	})
 
-	ui.Box().Key("series-page").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Box().Key("series-page").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		ui.Show(func() bool {
 			return featuredRef.Get().ID != "" && p.scroll().Y() < seriesArtHeight
 		}, func() {
@@ -822,15 +822,17 @@ func (p *PageContext) seriesCard(id app.FocusID, region string, entry provider.S
 				if corner != "" {
 					ui.Text(corner).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.5), s.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ringColor := ui.AnimateColorTo(func() s.Color {
-					if p.isFocused(id) {
-						return paint(colors.Focus.Ring)
-					}
-					return s.Transparent
-				}, ui.Animation{Duration: focusDuration, NonMotion: true})
 				ui.Box().Key("series-focus").Style(
 					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Radius(13),
-					s.BorderWidth(4), s.BorderColor(ringColor.Get),
+					s.BorderWidth(4),
+					ui.Animate(&focusColorTransition),
+					s.BorderColor(func() s.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Focus.Ring)
+						}
+						return s.Transparent
+					}),
 				)
 			})
 			ui.Text(entry.Item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(titleSize), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))

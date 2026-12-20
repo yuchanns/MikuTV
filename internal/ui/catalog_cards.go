@@ -1,6 +1,7 @@
 package tvui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -238,6 +239,265 @@ func (p *PageContext) catalogShelf(shelf catalogShelf, idx int) {
 			})
 	}, func() {
 		ui.Box().Key("home-shelf/" + shelf.id).Style(s.Height(homeShelfHeight))
+	})
+}
+
+func (p *PageContext) catalogContinueShelf(shelf catalogShelf, idx int, continueMemo *ui.Memo[[]provider.MediaItem]) {
+	scroll := p.scroll()
+	ui.Show(func() bool {
+		return p.catalogShelfVisible(idx, scroll.Y())
+	}, func() {
+		colors, text := p.Theme.Colors, p.Assets.Text
+		ui.Column().Key("home-shelf/"+shelf.id).Style(s.Width(s.Fill), s.Height(homeShelfHeight), s.Padding(homeShelfTop, 0, 0, 103)).
+			Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Padding(0, 79, 0, 0), s.Height(40), s.Gap(18), s.Align(s.Center)).Children(func() {
+					ui.Text(shelf.title).Style(s.FontSize(27), s.FontWeight(550), s.LetterSpacing(1.5))
+					ui.Text(shelf.note).Style(s.FontSize(15), s.LetterSpacing(0.5), s.TextColor(paint(colors.Text.Secondary)), s.Y(5))
+					ui.Spacer().Style(s.Grow(1))
+					p.styledButton(text.Home.SeeAll, "", app.FocusID("home/shelf/"+shelf.id), shelf.id, func() {
+						if p.State.Allows(app.RouteSpec{RequiresEntry: true, Capability: provider.AccountHistory.Capability()}) {
+							p.State.Push(libraryRoute(provider.AccountHistory))
+							return
+						}
+						p.openCatalogAction(shelf.id, shelf.title, continueMemo.Peek())
+					}, buttonAppearance{
+						height: 40, radius: 8, fontSize: 17,
+						background: s.Transparent, foreground: paint(colors.Text.Muted),
+					}).Style(s.Width(92), s.Align(s.Center), s.Justify(s.Center))
+				})
+				ui.Box().Style(s.Height(homeShelfHeading - 40))
+				home := &p.host.home
+				if home.shelfScrolls == nil {
+					home.shelfScrolls = make(map[string]*ui.ScrollState)
+				}
+				shelfScroll := home.shelfScrolls[shelf.id]
+				if shelfScroll == nil {
+					shelfScroll = ui.NewScrollState()
+					home.shelfScrolls[shelf.id] = shelfScroll
+				}
+				p.catalogContinueStrip(shelf.id, continueMemo, shelfScroll)
+			})
+	}, func() {
+		ui.Box().Key("home-shelf/" + shelf.id).Style(s.Height(homeShelfHeight))
+	})
+}
+
+func (p *PageContext) catalogContinueStrip(shelf string, continueMemo *ui.Memo[[]provider.MediaItem], scroll *ui.ScrollState) {
+	cardWidth := homeShelfCardSize.width
+	gap := float32(homeShelfGap)
+	stride := cardWidth + gap
+	refsMemo := ui.NewMemoFunc(func() []provider.MediaRef {
+		items := continueMemo.Get()
+		limit := min(homeShelfLimit, len(items))
+		refs := make([]provider.MediaRef, 0, limit)
+		for _, item := range items[:limit] {
+			if !slices.Contains(refs, item.Ref) {
+				refs = append(refs, item.Ref)
+			}
+		}
+		return refs
+	}, slices.Equal[[]provider.MediaRef])
+	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(homeCardHeight)).Key("catalog-strip/" + shelf).
+		TrackScroll(scroll).Children(func() {
+		ui.Box().Style(s.Width(func() float32 {
+			n := len(refsMemo.Get())
+			if n == 0 {
+				return 0
+			}
+			return float32(n)*stride - gap + 20
+		}), s.Height(homeCardHeight)).Children(func() {
+			ui.For(refsMemo, func(ref provider.MediaRef) provider.MediaRef { return ref }, func(ref provider.MediaRef) {
+				id := catalogCardFocus(shelf, ref)
+				ui.Box().Key("strip-card/"+string(id)).
+					Style(
+						s.Position(s.Absolute),
+						s.Top(0),
+						s.Left(func() float32 {
+							idx := slices.Index(refsMemo.Get(), ref)
+							if idx < 0 {
+								return 0
+							}
+							return float32(idx) * stride
+						}),
+						s.Width(cardWidth),
+						s.Height(homeCardHeight),
+					).Children(func() {
+					p.catalogContinueCard(id, shelf, ref, continueMemo, homeShelfCardSize)
+				})
+			})
+		})
+	})
+}
+
+func findContinueItem(items []provider.MediaItem, ref provider.MediaRef) (provider.MediaItem, int, bool) {
+	for i, item := range items {
+		if item.Ref == ref {
+			return item, i, true
+		}
+	}
+	return provider.MediaItem{}, -1, false
+}
+
+func (p *PageContext) catalogContinueCard(id app.FocusID, region string, ref provider.MediaRef, continueMemo *ui.Memo[[]provider.MediaItem], size catalogCardSize) {
+	d := p.uiColors()
+	var lastItem provider.MediaItem
+	itemMemo := ui.NewMemoFunc(func() provider.MediaItem {
+		if item, _, ok := findContinueItem(continueMemo.Get(), ref); ok {
+			lastItem = item
+			return item
+		}
+		return lastItem
+	}, continueMediaEqual)
+	card := ui.Button("").Key(string(id)).Style(s.Width(size.width), s.Height(size.height), s.NoShrink(true), s.Padding(0, 0), s.BorderWidth(0), s.BorderColor(s.Transparent), s.Background(s.Transparent)).
+		Label(func() string { return itemMemo.Get().Title })
+	if p.canOpenVideoDetail(ref) {
+		card.OnClick(func() {
+			p.dispatch(func() {
+				items := continueMemo.Peek()
+				if item, idx, ok := findContinueItem(items, ref); ok {
+					p.openMediaFromList(item, items[:min(homeShelfLimit, len(items))], idx)
+				}
+			})
+		})
+	}
+	p.bind(card, id, region)
+	card.Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			cover := ui.Box().Key("card-cover").Style(
+				s.Width(s.Fill), s.Height(size.cover), s.Radius(13), s.Overflow(s.Clip), s.Background(d.coverFill),
+			)
+			cover.Children(func() {
+				coverImg := ui.NewMemo(func() ui.ImageSource {
+					if p.host != nil && p.host.artworkSig != nil {
+						p.host.artworkSig.Get()
+					}
+					loc := itemMemo.Get().CoverURL
+					if loc == "" {
+						return nil
+					}
+					if bmp := p.catalogCover(loc); bmp != nil {
+						return bmp
+					}
+					return nil
+				})
+				ui.Show(func() bool { return coverImg.Get() != nil }, func() {
+					ui.Image(coverImg).Fit(ui.Cover).Key("card-photo").Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						ui.Animate(&cardZoomTransition),
+						s.Scale(func() float32 {
+							if p.isFocused(id) {
+								return 1.035
+							}
+							return 1
+						}),
+					)
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), ui.GradientFill(ui.LinearGradient{
+						Angle: 0, Stops: []ui.GradientStop{{Color: d.coverShade}, {Color: s.Transparent, At: 0.55}},
+					}))
+				})
+				ui.Show(func() bool { return itemMemo.Get().DurationSeconds != nil }, func() {
+					ui.Text(func() string {
+						if dur := itemMemo.Get().DurationSeconds; dur != nil {
+							return catalogDuration(*dur)
+						}
+						return ""
+					}).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.7), s.TextColor(func() s.Color {
+						return paint(p.currentTheme().Colors.Playback.Foreground)
+					}))
+				})
+				ui.Show(func() bool { return itemMemo.Get().Quality != "" }, func() {
+					ui.Text(func() string { return itemMemo.Get().Quality }).Style(
+						s.Position(s.Absolute), s.Left(12), s.Top(12), s.ZIndex(1),
+						s.Padding(3, 7), s.FontSize(11), s.LetterSpacing(1), s.Radius(4),
+						s.BorderWidth(1), s.BorderColor(d.badgeBorder),
+						s.Background(d.badgeFill), s.TextColor(func() s.Color {
+							return paint(p.currentTheme().Colors.Playback.Foreground)
+						}),
+					)
+				})
+				ui.Show(func() bool {
+					it := itemMemo.Get()
+					return it.ProgressSeconds != nil && it.DurationSeconds != nil && *it.DurationSeconds > 0
+				}, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.Height(3), s.ZIndex(1), s.Background(func() s.Color {
+						return paint(p.currentTheme().Colors.Playback.Track)
+					}))
+					ui.Box().Style(s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.ZIndex(1), s.Background(func() s.Color {
+						return paint(p.currentTheme().Colors.Playback.Progress)
+					}), s.Width(func() float32 {
+						it := itemMemo.Get()
+						if it.ProgressSeconds == nil || it.DurationSeconds == nil || *it.DurationSeconds <= 0 {
+							return 0
+						}
+						return size.width * min(1, float32(*it.ProgressSeconds)/float32(*it.DurationSeconds))
+					}), s.Height(3))
+				})
+				ui.Box().Key("card-focus").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill),
+					s.ZIndex(1), s.Radius(13), s.BorderWidth(4),
+					ui.Animate(&focusColorTransition),
+					s.BorderColor(func() s.Color {
+						if p.isFocused(id) {
+							return paint(p.currentTheme().Colors.Focus.Ring)
+						}
+						return s.Transparent
+					}),
+				)
+			})
+			ui.Text(func() string { return itemMemo.Get().Title }).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(size.title), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))
+			p.catalogContinueMetadata(itemMemo, size.width)
+		})
+	})
+}
+
+func (p *PageContext) catalogContinueMetadata(itemMemo *ui.Memo[provider.MediaItem], width float32) {
+	ink := func() s.Color { return paint(p.currentTheme().Colors.Text.Secondary) }
+	ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {
+		ui.Show(func() bool {
+			it := itemMemo.Get()
+			return it.Creator != nil && !it.Creator.HideName && strings.TrimSpace(it.Creator.Name) != ""
+		}, func() {
+			avatar := ui.NewMemo(func() ui.ImageSource {
+				if p.host != nil && p.host.artworkSig != nil {
+					p.host.artworkSig.Get()
+				}
+				it := itemMemo.Get()
+				if it.Creator == nil || it.Creator.AvatarURL == "" {
+					return nil
+				}
+				if bmp := p.catalogCover(it.Creator.AvatarURL); bmp != nil {
+					return bmp
+				}
+				return nil
+			})
+			ui.Box().Style(s.Width(17), s.Height(17), s.NoShrink(true), s.Radius(8.5), s.Overflow(s.Clip), s.Background(func() s.Color {
+				return withAlpha(p.currentTheme().Colors.Text.Secondary, 0x40)
+			})).Children(func() {
+				ui.Show(func() bool { return avatar.Get() != nil }, func() {
+					ui.Image(avatar).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
+			})
+			ui.Text(func() string {
+				if c := itemMemo.Get().Creator; c != nil {
+					return c.Name
+				}
+				return ""
+			}).Style(s.Shrink(1), s.MaxWidth(0.62*width), s.FontSize(15), s.SingleLine(true), s.TextColor(ink))
+		})
+		ui.Show(func() bool { return itemMemo.Get().Views != nil }, func() {
+			ui.Show(func() bool {
+				it := itemMemo.Get()
+				return it.Creator != nil && !it.Creator.HideName && strings.TrimSpace(it.Creator.Name) != ""
+			}, func() {
+				ui.Text("\u00b7").Style(s.FontSize(15), s.TextColor(ink))
+			})
+			ui.Text(func() string {
+				if views := itemMemo.Get().Views; views != nil {
+					return catalogViews(*views, p.text().Home) + p.text().Home.Plays
+				}
+				return ""
+			}).Style(s.FontSize(15), s.SingleLine(true), s.TextColor(ink))
+		})
 	})
 }
 

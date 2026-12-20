@@ -128,22 +128,22 @@ func (catalogPage) Render(p *PageContext) {
 	catalog := v.Catalog
 	home := &v.home
 	type catalogPageKey struct {
-		entryID      string
-		canBrowse    bool
-		tab          string
-		filter       string
-		feedRev      uint64
-		phase        app.CatalogPhase
-		appending    bool
-		canLoadMore  bool
-		errCode      provider.ErrorCode
-		colCount     int
-		itemTotal    int
-		shelfItems   int
-		historyCount int
-		filterCount  int
-		colors       uiColors
-		localeRev    uint64
+		entryID     string
+		canBrowse   bool
+		tab         string
+		filter      string
+		feedRev     uint64
+		phase       app.CatalogPhase
+		appending   bool
+		canLoadMore bool
+		errCode     provider.ErrorCode
+		colCount    int
+		itemTotal   int
+		shelfItems  int
+		hasContinue bool
+		filterCount int
+		colors      uiColors
+		localeRev   uint64
 	}
 	ui.DynamicOn(func() catalogPageKey {
 		v.catalogSig.Get()
@@ -161,28 +161,28 @@ func (catalogPage) Render(p *PageContext) {
 		for _, sh := range current.Page.Shelves {
 			shelfItems += len(sh.Items)
 		}
-		var historyCount int
-		if home.tab == "" && v.Activity != nil && v.Activity.HistorySync() {
+		var hasContinue bool
+		if home.tab == "" && v.Activity != nil {
 			v.activitySig.Get()
-			historyCount = len(v.Activity.Snapshot(homeHistory).Page.Rows)
+			hasContinue = len(p.continueHistoryItems()) > 0
 		}
 		return catalogPageKey{
-			entryID:      v.entrySig.Get(),
-			canBrowse:    canBrowse,
-			tab:          home.tab,
-			filter:       home.filter,
-			feedRev:      current.FeedRevision,
-			phase:        current.Phase,
-			appending:    current.Appending,
-			canLoadMore:  current.CanLoadMore(),
-			errCode:      current.Error,
-			colCount:     len(current.Page.Collections),
-			itemTotal:    itemTotal,
-			shelfItems:   shelfItems,
-			historyCount: historyCount,
-			filterCount:  len(current.Page.Filters),
-			colors:       p.colors(),
-			localeRev:    v.localeSig.Get().rev,
+			entryID:     v.entrySig.Get(),
+			canBrowse:   canBrowse,
+			tab:         home.tab,
+			filter:      home.filter,
+			feedRev:     current.FeedRevision,
+			phase:       current.Phase,
+			appending:   current.Appending,
+			canLoadMore: current.CanLoadMore(),
+			errCode:     current.Error,
+			colCount:    len(current.Page.Collections),
+			itemTotal:   itemTotal,
+			shelfItems:  shelfItems,
+			hasContinue: hasContinue,
+			filterCount: len(current.Page.Filters),
+			colors:      p.colors(),
+			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(k catalogPageKey) {
 		cp := *p
@@ -237,6 +237,33 @@ func (p *PageContext) renderCatalogBody() {
 	loadingTail := current.Appending && current.Phase == app.CatalogLoading
 	emptyFeed := home.tab == "" && len(home.layout.sections) == 0 && !(current.Phase == app.CatalogFailed && current.Error == provider.NeedsSignIn)
 	p.catalogRegions(shelves, emptyFeed)
+
+	var continueMemo *ui.Memo[[]provider.MediaItem]
+	if home.tab == "" && len(shelves) > 0 && shelves[0].id == "continue" {
+		continueMemo = ui.NewMemoFunc(func() []provider.MediaItem {
+			if v.Activity != nil {
+				v.activitySig.Get()
+			}
+			return p.continueHistoryItems()
+		}, continueMediaSliceEqual)
+		var continueRev uint64
+		ui.Watch(func() uint64 {
+			continueMemo.Get()
+			continueRev++
+			return continueRev
+		}, func(_, _ uint64) {
+			items := continueMemo.Peek()
+			shelves[0].items = items
+			p.catalogRegions(shelves, emptyFeed)
+			p.restoreCatalogFocus(current, shelves)
+			if p.active && home.hold.key == ui.KeyUnknown {
+				scrollY := ui.Untrack(scroll.Y)
+				focus := v.focusSig.Peek()
+				viewport := p.catalogViewport(loadingTail, scrollY, focus)
+				p.prepareCatalogArtwork(viewport, shelves, scrollY, focus)
+			}
+		})
+	}
 
 	// Watch focus, area, quantized scroll row/hero bands, active scope, and hero preview changes
 	// without firing per-pixel during 60fps smooth scroll animations or syncing TopShelf on scroll ticks.
@@ -308,7 +335,7 @@ func (p *PageContext) renderCatalogBody() {
 		syncCtx.prepareCatalogArtwork(viewport, shelves, scrollY, k.focus)
 	})
 
-	ui.Box().Key("home-feed").Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag()).Children(func() {
+	ui.Box().Key("home-feed").Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.catalogBackdrop()
 		ui.Column().Key("home-feed-content").Style(style.Width(style.Fill), style.ZIndex(1)).Children(func() {
 			p.catalogHeader()
@@ -316,7 +343,11 @@ func (p *PageContext) renderCatalogBody() {
 				if home.tab == "" {
 					p.catalogHero(current)
 					for idx, shelf := range shelves {
-						p.catalogShelf(shelf, idx)
+						if shelf.id == "continue" && continueMemo != nil {
+							p.catalogContinueShelf(shelf, idx, continueMemo)
+						} else {
+							p.catalogShelf(shelf, idx)
+						}
 					}
 				} else {
 					p.catalogDiscovery(current)
@@ -369,20 +400,59 @@ func catalogCardFocus(collection string, ref provider.MediaRef) app.FocusID {
 	return app.FocusID("home/card/" + url.PathEscape(collection) + "/" + string(ref.Kind) + "/" + url.PathEscape(ref.ID))
 }
 
-func (p *PageContext) homeShelves(sourceShelves []provider.Collection, picks []provider.MediaItem) []catalogShelf {
-	text := p.Assets.Text.Home
+func (p *PageContext) continueHistoryItems() []provider.MediaItem {
+	activity := p.host.Activity
+	if activity == nil || !activity.HistorySync() {
+		return nil
+	}
 	var history []provider.MediaItem
-	if activity := p.host.Activity; activity != nil && activity.HistorySync() {
-		for _, row := range activity.Snapshot(homeHistory).Page.Rows {
-			if row.Finished {
-				continue
-			}
-			if item := row.Item; item != nil && item.ProgressSeconds != nil && *item.ProgressSeconds > 0 &&
-				(item.DurationSeconds == nil || *item.ProgressSeconds < *item.DurationSeconds) {
-				history = append(history, *item)
-			}
+	for _, row := range activity.Snapshot(homeHistory).Page.Rows {
+		if row.Finished {
+			continue
+		}
+		if item := row.Item; item != nil && item.ProgressSeconds != nil && *item.ProgressSeconds > 0 &&
+			(item.DurationSeconds == nil || *item.ProgressSeconds < *item.DurationSeconds) {
+			history = append(history, *item)
 		}
 	}
+	return history
+}
+
+func ptrInt64Equal(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func continueMediaEqual(a, b provider.MediaItem) bool {
+	if a.Ref != b.Ref || a.Title != b.Title || a.CoverURL != b.CoverURL || a.Quality != b.Quality ||
+		!ptrInt64Equal(a.ProgressSeconds, b.ProgressSeconds) || !ptrInt64Equal(a.DurationSeconds, b.DurationSeconds) ||
+		!ptrInt64Equal(a.Views, b.Views) {
+		return false
+	}
+	if a.Creator == nil || b.Creator == nil {
+		return a.Creator == b.Creator
+	}
+	return a.Creator.ID == b.Creator.ID && a.Creator.Name == b.Creator.Name &&
+		a.Creator.AvatarURL == b.Creator.AvatarURL && a.Creator.HideName == b.Creator.HideName
+}
+
+func continueMediaSliceEqual(a, b []provider.MediaItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !continueMediaEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *PageContext) homeShelves(sourceShelves []provider.Collection, picks []provider.MediaItem) []catalogShelf {
+	text := p.Assets.Text.Home
+	history := p.continueHistoryItems()
 	followingTitle := p.sourceCreatorGroupTitle()
 	var followingItems []provider.MediaItem
 	if group, ok := firstCatalogGroup(sourceShelves); ok {

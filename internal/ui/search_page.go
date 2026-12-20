@@ -177,7 +177,7 @@ func (searchPage) Render(p *PageContext) {
 
 	pageCtx := func() *PageContext {
 		cp := *p
-		cp.Theme = p.currentTheme()
+		cp.Theme = v.themeSig.Peek()
 		cp.active = p.active && (p.scope == nil || v.activeScopeSig.Peek() == p.scope)
 		return &cp
 	}
@@ -215,7 +215,7 @@ func (searchPage) Render(p *PageContext) {
 		ui.Column().Key("search-page").Style(
 			s.Width(s.Fill), s.Padding(0, 0, screenBottomInset, 0),
 			s.Font(p.uiFont),
-		).Lang(p.langTag()).Children(func() {
+		).Lang(p.langTag).Children(func() {
 			ui.Box().Style(s.Height(homeHeaderHeight))
 			ui.Column().Key("search-title").Style(s.Width(s.Fill), s.Padding(48, searchRightPadding, 8, searchLeftPadding)).Children(func() {
 				ui.Row().Style(s.Height(22), s.Gap(15), s.Align(s.Center)).Children(func() {
@@ -846,15 +846,17 @@ func (p *PageContext) searchMediaCard(item provider.MediaItem, list []provider.M
 				if item.DurationSeconds != nil {
 					ui.Text(catalogDuration(*item.DurationSeconds)).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.7), s.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ringColor := ui.AnimateColorTo(func() s.Color {
-					if p.isFocused(id) {
-						return paint(colors.Focus.Ring)
-					}
-					return s.Transparent
-				}, ui.Animation{Duration: focusDuration, NonMotion: true})
 				ui.Box().Key("card-focus").Style(
 					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Radius(13),
-					s.BorderWidth(4), s.BorderColor(ringColor.Get),
+					s.BorderWidth(4),
+					ui.Animate(&focusColorTransition),
+					s.BorderColor(func() s.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Focus.Ring)
+						}
+						return s.Transparent
+					}),
 				)
 			})
 			ui.Text(item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(size.title), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))
@@ -897,8 +899,9 @@ func (p *PageContext) searchCreatorCard(item provider.SearchCreatorItem, width f
 				s.Width(95), s.Height(95), s.Radius(47.5), s.Background(paint(colors.Surface.Raised)),
 				s.Align(s.Center), s.Justify(s.Center),
 				s.Dynamic(func() s.Attr {
+					th := p.currentTheme()
 					if p.isFocused(id) {
-						return s.Shadow(s.BoxShadow{Spread: 3, Color: paint(colors.Focus.Ring)})
+						return s.Shadow(s.BoxShadow{Spread: 3, Color: paint(th.Colors.Focus.Ring)})
 					}
 					return s.Attr{}
 				}),

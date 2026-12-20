@@ -870,7 +870,6 @@ type playbackPanelKey struct {
 	danmakuRulesRev  uint64
 	liveChatRev      uint64
 	discussionRev    uint64
-	catalogRev       uint64
 	creatorFollowing bool
 	itemIndex        int
 	itemCount        int
@@ -1233,7 +1232,7 @@ func (playbackPage) Render(p *PageContext) {
 
 	currentPage := func(sh playbackShellState) *PageContext {
 		cp := *p
-		cp.Theme = p.currentTheme()
+		cp.Theme = v.themeSig.Peek()
 		cp.Width, cp.Height = sh.width, sh.height
 		cp.active = sh.active
 		return &cp
@@ -1276,7 +1275,7 @@ func (playbackPage) Render(p *PageContext) {
 				style.Position(style.Absolute), style.Top(0), style.Left(0),
 				style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
 				style.Font(p.uiFont),
-			).Lang(p.langTag()).Children(func() {
+			).Lang(p.langTag).Children(func() {
 				ui.Box().Key("playback-access-origin").Style(
 					style.Position(style.Absolute), style.Top(0), style.Left(0),
 					style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
@@ -1303,7 +1302,7 @@ func (playbackPage) Render(p *PageContext) {
 			style.Position(style.Absolute), style.Top(0), style.Left(0),
 			style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
 			style.Font(p.uiFont),
-		).Lang(p.langTag())
+		).Lang(p.langTag)
 		player.Children(func() {
 			video := ui.Box().Key("player-surface").Style(
 				style.Position(style.Absolute), style.Top(0), style.Bottom(0), style.Left(0),
@@ -1543,7 +1542,7 @@ func (playbackPage) Render(p *PageContext) {
 					v.pbHudSig.Get()
 					st := v.Playback.State()
 					item := s.current()
-					var liveChatRev, discussionRev, catalogRev uint64
+					var liveChatRev, discussionRev uint64
 					if sh.liveMode && sh.panel == playerComments {
 						v.liveChatSig.Get()
 						if v.LiveChat != nil {
@@ -1551,9 +1550,6 @@ func (playbackPage) Render(p *PageContext) {
 						}
 					} else if sh.panel == playerComments {
 						discussionRev = v.videoDetailSig.Get()
-					}
-					if sh.panel == playerInfo || sh.panel == playerComments {
-						catalogRev = v.artworkSig.Get()
 					}
 					var danmakuRulesRev uint64
 					if sh.panel == playerDanmaku {
@@ -1581,7 +1577,6 @@ func (playbackPage) Render(p *PageContext) {
 						danmakuRulesRev:  danmakuRulesRev,
 						liveChatRev:      liveChatRev,
 						discussionRev:    discussionRev,
-						catalogRev:       catalogRev,
 						creatorFollowing: following,
 						itemIndex:        sh.itemIndex,
 						itemCount:        sh.itemCount,
@@ -2048,10 +2043,10 @@ func (p *PageContext) playbackCreatorButton(creator provider.Creator, infoLabel 
 			})
 		p.bind(button, playerCreator, playerControls)
 		button.Children(func() {
-			p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
+			p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, nil, false)
 		})
 	} else {
-		p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, p.catalogCover(creator.AvatarURL), false)
+		p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, nil, false)
 	}
 	name := strings.TrimSpace(creator.Name)
 	fg := func() style.Color { return paint(p.currentTheme().Colors.Playback.Foreground) }

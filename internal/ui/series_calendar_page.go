@@ -91,7 +91,7 @@ func (p *PageContext) renderSeriesCalendar() {
 	p.seriesCalendarRegions(snap)
 
 	text, colors := p.Assets.Text, p.Theme.Colors
-	ui.Column().Key("series-calendar-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("series-calendar-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.seriesSubpageHeading(seriesCalendarBackFocus, seriesCalendarHeaderRegion, text.Series.Calendar, text.Series.CalendarNote)
 		switch {
 		case snap.Phase == app.CatalogIdle || (snap.Phase == app.CatalogLoading && !snap.Loaded):
@@ -238,8 +238,9 @@ func (p *PageContext) seriesCalendarDayStrip(snap app.SeriesCalendarSnapshot) {
 					s.Width(tileWidth), s.Height(137), s.Radius(17), s.BorderWidth(1),
 					s.Align(s.Center), s.Justify(s.Center),
 					s.Dynamic(func() s.Attr {
+						c := p.currentTheme().Colors
 						if p.isFocused(id) {
-							return s.Of(s.Background(paint(colors.Focus.Background)), s.BorderColor(paint(colors.Focus.Ring)), s.TextColor(paint(colors.Focus.Foreground)))
+							return s.Of(s.Background(paint(c.Focus.Background)), s.BorderColor(paint(c.Focus.Ring)), s.TextColor(paint(c.Focus.Foreground)))
 						}
 						return s.Of(s.Background(baseBg), s.BorderColor(baseBorder), s.TextColor(baseFg))
 					}),

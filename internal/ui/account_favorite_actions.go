@@ -388,7 +388,7 @@ func (favoriteDialogPage) Render(p *PageContext) {
 					title = text.Activity.RemoveSelected
 					note = cp.sourceFolderText(fmt.Sprintf(text.Activity.RemoveFavoritesNote, len(dialog.resources)))
 				}
-				ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag).Children(func() {
 					cp.framelessHeader("COLLECTION \u00b7 CONFIRM", "trash", title, note)
 					if dialog.errorText != "" {
 						ui.Text(dialog.errorText).Style(s.Width(s.Fill), s.Margin(18, 0, 0, 0), s.FontSize(18), s.LineHeight(1.6), s.TextColor(s.Palette.Warning))
@@ -400,7 +400,7 @@ func (favoriteDialogPage) Render(p *PageContext) {
 			return
 		}
 
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag()).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 			ui.Dynamic(func() {
 				v.activitySig.Get()
 				v.themeSig.Get()
@@ -526,7 +526,7 @@ func (p *PageContext) favoriteNameFields(dialog *favoriteDialog, editingSig *ui.
 
 	ui.Show(editingSig, func() {
 		inputSig := ui.NewSignal(dialog.input)
-		text, colors, d := p.Assets.Text.Activity, p.currentTheme().Colors, p.colors()
+		text, colors, d := p.Assets.Text.Activity, p.Theme.Colors, p.uiColors()
 		field := ui.TextInput(inputSig).
 			Placeholder(text.FolderNamePlaceholder).
 			MaxLength(provider.FavoriteFolderTitleLimit).

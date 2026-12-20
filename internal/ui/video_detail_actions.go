@@ -337,7 +337,7 @@ func (p *PageContext) renderVideoConfirm() {
 	}
 	selected := *action
 	p.region(region, nil)
-	ui.Column().Style(style.Width(style.Fill), style.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.framelessHeader("ACTION \u00b7 CONFIRM", icon, heading, note)
 		ui.Row().Style(style.Gap(16), style.Margin(40, 0, 0, 0)).Children(func() {
 			p.styledButton(acceptLabel, icon, videoConfirmAccept, region, func() {

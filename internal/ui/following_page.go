@@ -181,19 +181,80 @@ func (followingPage) Render(p *PageContext) {
 	}
 	v := p.host
 	type followingPageKey struct {
-		followingRev uint64
-		authRev      uint64
 		entryID      string
-		entriesRev   uint64
+		canBrowse    bool
+		signedIn     bool
+		supportsLive bool
+		tab          followingTab
+		feedRev      uint64
+		phase        app.CatalogPhase
+		errCode      provider.ErrorCode
+		loaded       bool
+		creatorsLen  int
+		updatesLen   int
+		liveLen      int
+		creatorsErr  provider.ErrorCode
+		updatesErr   provider.ErrorCode
+		liveErr      provider.ErrorCode
+		loadingMask  uint8
 		colors       uiColors
 		localeRev    uint64
 	}
 	ui.DynamicOn(func() followingPageKey {
+		v.followingSig.Get()
+		v.authSig.Get()
+		v.entriesSig.Get()
+		entry, _ := p.State.Current()
+		feed := v.Following
+		canBrowse := feed != nil && entry.Capabilities.Has(provider.BrowseFollowing)
+		var (
+			signedIn     bool
+			supportsLive bool
+			tab          followingTab
+			snap         app.FollowingSnapshot
+			loadingMask  uint8
+		)
+		if canBrowse {
+			signedIn = feed.SignedIn()
+			snap = feed.Snapshot()
+			supportsLive = followingSupportsLive(entry, snap)
+			tab = v.following.activeTab(supportsLive)
+			if snap.CreatorsLoading {
+				loadingMask |= 1 << 0
+			}
+			if snap.CreatorsStalled {
+				loadingMask |= 1 << 1
+			}
+			if snap.UpdatesLoading {
+				loadingMask |= 1 << 2
+			}
+			if snap.UpdatesStalled {
+				loadingMask |= 1 << 3
+			}
+			if snap.LiveLoading {
+				loadingMask |= 1 << 4
+			}
+			if snap.LiveStalled {
+				loadingMask |= 1 << 5
+			}
+		}
 		return followingPageKey{
-			followingRev: v.followingSig.Get(),
-			authRev:      v.authSig.Get(),
 			entryID:      v.entrySig.Get(),
-			entriesRev:   v.entriesSig.Get(),
+			canBrowse:    canBrowse,
+			signedIn:     signedIn,
+			supportsLive: supportsLive,
+			tab:          tab,
+			feedRev:      snap.Revision,
+			phase:        snap.Phase,
+			errCode:      snap.Error,
+			loaded:       snap.Loaded,
+			creatorsLen:  len(snap.Creators),
+			updatesLen:   len(snap.Updates),
+			liveLen:      len(snap.LiveRooms),
+			creatorsErr:  snap.CreatorsError,
+			updatesErr:   snap.UpdatesError,
+			liveErr:      snap.LiveError,
+			loadingMask:  loadingMask,
 			colors:       p.colors(),
 			localeRev:    v.localeSig.Get().rev,
 		}
@@ -224,7 +285,7 @@ func (p *PageContext) renderFollowing() {
 	p.prepareFollowingArtwork(snapshot)
 	p.followingRegions(snapshot, signedIn, activeTab, supportsLive)
 
-	ui.Column().Key("following-page").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, screenBottomInset, 0), mygostyle.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("following-page").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, 0, screenBottomInset, 0), mygostyle.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.followingHeader(activeTab, supportsLive)
 		if !signedIn {
 			p.followingGuestState()
@@ -605,24 +666,25 @@ func (p *PageContext) followingAvatarButton(id app.FocusID, entry provider.Follo
 	p.bind(button, id, followingCreatorsRegion)
 	button.Children(func() {
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.Align(mygostyle.Center)).Children(func() {
-			ringColor := ui.AnimateColorTo(func() mygostyle.Color {
-				if p.isFocused(id) {
-					return paint(colors.Focus.Ring)
-				}
-				return withAlpha(colors.Text.Primary, 0x15)
-			}, ui.Animation{Duration: focusDuration, NonMotion: true})
 			ring := ui.Box().Key("avatar-ring/"+creator.ID).
 				Style(
 					mygostyle.Width(followingAvatarCircle), mygostyle.Height(followingAvatarCircle),
 					mygostyle.Radius(followingAvatarCircle/2), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center),
 					mygostyle.Margin(0, 0, 15, 0),
+					ui.Animate(&focusColorTransition),
 					mygostyle.BorderWidth(func() float32 {
 						if p.isFocused(id) {
 							return 4
 						}
 						return 3
 					}),
-					mygostyle.BorderColor(ringColor.Get),
+					mygostyle.BorderColor(func() mygostyle.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Focus.Ring)
+						}
+						return withAlpha(th.Colors.Text.Primary, 0x15)
+					}),
 				)
 			ring.Children(func() {
 				ui.Box().Style(mygostyle.Width(followingAvatarInner), mygostyle.Height(followingAvatarInner), mygostyle.Radius(followingAvatarInner/2), mygostyle.Overflow(mygostyle.Clip), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Background(d.avatarStart)).Children(func() {
@@ -635,10 +697,11 @@ func (p *PageContext) followingAvatarButton(id app.FocusID, entry provider.Follo
 				})
 			})
 			ui.Text(creator.Name).Style(mygostyle.Width(mygostyle.Fill), mygostyle.TextAlign(mygostyle.Center), mygostyle.SingleLine(true), mygostyle.FontSize(18), mygostyle.TextColor(func() mygostyle.Color {
+				th := p.currentTheme()
 				if p.isFocused(id) {
-					return paint(colors.Text.Primary)
+					return paint(th.Colors.Text.Primary)
 				}
-				return d.secondaryText
+				return p.colors().secondaryText
 			}))
 		})
 	})
@@ -805,16 +868,18 @@ func (p *PageContext) followingLiveCard(id app.FocusID, region string, item prov
 				if item.Views != nil {
 					ui.Text(catalogViews(*item.Views, text.Home)).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Right(13), mygostyle.Bottom(12), mygostyle.ZIndex(1), mygostyle.FontSize(14), mygostyle.LetterSpacing(0.7), mygostyle.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ringColor := ui.AnimateColorTo(func() mygostyle.Color {
-					if p.isFocused(id) {
-						return paint(colors.Focus.Ring)
-					}
-					return mygostyle.Transparent
-				}, ui.Animation{Duration: focusDuration, NonMotion: true})
 				ui.Box().Key("live-focus").Style(
 					mygostyle.Position(mygostyle.Absolute), mygostyle.Left(0), mygostyle.Top(0),
 					mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill), mygostyle.ZIndex(1), mygostyle.Radius(13),
-					mygostyle.BorderWidth(4), mygostyle.BorderColor(ringColor.Get),
+					mygostyle.BorderWidth(4),
+					ui.Animate(&focusColorTransition),
+					mygostyle.BorderColor(func() mygostyle.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Focus.Ring)
+						}
+						return mygostyle.Transparent
+					}),
 				)
 			})
 			ui.Text(item.Title).Style(mygostyle.Width(mygostyle.Fill), mygostyle.Margin(16, 0, 9, 0), mygostyle.FontSize(size.title), mygostyle.FontWeight(500), mygostyle.LetterSpacing(0.3), mygostyle.SingleLine(true))
@@ -922,15 +987,49 @@ type followingAllPage struct{}
 func (followingAllPage) Render(p *PageContext) {
 	v := p.host
 	type followingAllKey struct {
-		followingRev uint64
-		colors       uiColors
-		localeRev    uint64
+		kind        followingAllKind
+		feedRev     uint64
+		itemsLen    int
+		canLoadMore bool
+		loading     bool
+		loadErr     provider.ErrorCode
+		colors      uiColors
+		localeRev   uint64
 	}
 	ui.DynamicOn(func() followingAllKey {
+		v.followingSig.Get()
+		kind := v.following.allSection
+		var (
+			feedRev     uint64
+			itemsLen    int
+			canLoadMore bool
+			loading     bool
+			loadErr     provider.ErrorCode
+		)
+		if v.Following != nil {
+			snap := v.Following.Snapshot()
+			feedRev = snap.Revision
+			if kind == followingAllLive {
+				itemsLen = len(snap.LiveRooms)
+				canLoadMore = snap.CanLoadMoreLive()
+				loading = snap.LiveLoading
+				loadErr = snap.LiveError
+			} else {
+				itemsLen = len(snap.Updates)
+				canLoadMore = snap.CanLoadMoreUpdates()
+				loading = snap.UpdatesLoading
+				loadErr = snap.UpdatesError
+			}
+		}
 		return followingAllKey{
-			followingRev: v.followingSig.Get(),
-			colors:       p.colors(),
-			localeRev:    v.localeSig.Get().rev,
+			kind:        kind,
+			feedRev:     feedRev,
+			itemsLen:    itemsLen,
+			canLoadMore: canLoadMore,
+			loading:     loading,
+			loadErr:     loadErr,
+			colors:      p.colors(),
+			localeRev:   v.localeSig.Get().rev,
 		}
 	}, func(followingAllKey) {
 		cp := *p

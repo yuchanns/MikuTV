@@ -96,12 +96,12 @@ func (credentialsSignIn) Render(p *PageContext) {
 			cp := *p
 			cp.Theme = p.currentTheme()
 			labels := cp.Assets.Text.Auth
-			ui.Column().Key("auth-cred-success").Style(s.Width(s.Fill), s.MinHeight(360), s.Align(s.Center), s.Justify(s.Center), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+			ui.Column().Key("auth-cred-success").Style(s.Width(s.Fill), s.MinHeight(360), s.Align(s.Center), s.Justify(s.Center), s.Font(cp.uiFont)).Lang(cp.langTag).Children(func() {
 				cp.authProgress("check", labels.Success, labels.Continuing)
 			})
 		})
 	}, func() {
-		ui.Column().Key("auth-credentials").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag()).Children(func() {
+		ui.Column().Key("auth-credentials").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 			ui.Dynamic(func() {
 				v.localeSig.Get()
 				cp := *p

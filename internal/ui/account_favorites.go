@@ -126,7 +126,7 @@ func (p *PageContext) renderLibrary(query provider.AccountQuery) {
 	case managing:
 		headingHeight, metaTop = 282, 201
 	}
-	ui.Column().Key("library").Style(s.Width(s.Fill), s.Padding(0, 0, 64, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("library").Style(s.Width(s.Fill), s.Padding(0, 0, 64, 0), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.renderLibraryTabs(query.Section)
 		ui.Column().Key("library-body/" + string(query.Section) + "/" + query.Folder).Style(s.Width(s.Fill)).Children(func() {
 			if guest {

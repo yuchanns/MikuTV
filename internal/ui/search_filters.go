@@ -123,7 +123,7 @@ func (p *PageContext) renderSearchFilters() {
 	})
 
 	modalText := p.Assets.Text.Modal
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.drawerHeader("SEARCH \u00b7 REFINE", text.FiltersTitle, "", "")
 		ui.Row().Style(s.Width(s.Fill), s.Margin(0, 0, 16, 0), s.Align(s.Center)).Children(func() {
 			ui.Text(text.SortLabel).Style(s.FontSize(16), s.LetterSpacing(1.5), s.TextColor(paint(colors.Text.Muted)))

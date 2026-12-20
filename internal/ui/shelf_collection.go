@@ -135,7 +135,7 @@ func (p *PageContext) renderShelfCollection(spec shelfCollectionSpec) {
 	}
 	countLabel := fmt.Sprintf(countFormat, spec.count)
 
-	ui.Column().Key("shelf-collection/"+spec.key).Style(s.Width(s.Fill), s.Padding(shelfCollectionHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("shelf-collection/"+spec.key).Style(s.Width(s.Fill), s.Padding(shelfCollectionHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.shelfCollectionHeading(spec.backFocus, headerRegion, spec.title, countLabel)
 		ui.Box().Style(s.Height(shelfCollectionGridGapTop))
 

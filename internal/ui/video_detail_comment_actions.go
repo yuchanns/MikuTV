@@ -331,7 +331,7 @@ func (p *PageContext) renderTextComposeModal(domainSig *ui.Signal[uint64], specF
 	ui.Column().Style(
 		s.Width(s.Fill),
 		s.Font(p.uiFont),
-	).Lang(p.langTag()).Children(func() {
+	).Lang(p.langTag).Children(func() {
 		ui.Dynamic(func() {
 			domainSig.Get()
 			v.themeSig.Get()

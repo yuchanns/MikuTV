@@ -629,7 +629,7 @@ func (p *PageContext) renderCreator() {
 	p.region(creatorTabsRegion, focusEdges{app.Up: {Focus: headerFocus}})
 	p.region(creatorContentRegion, focusEdges{app.Up: {Focus: creatorTabFocus(state.tab)}})
 
-	ui.Box().Key("creator-page").Style(style.Width(style.Fill), style.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Box().Key("creator-page").Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.creatorArtwork(state)
 		ui.Column().Style(style.Width(style.Fill), style.ZIndex(1)).Children(func() {
 			p.creatorOverview(state, canFollow, canPrivate)
@@ -1343,9 +1343,9 @@ func (p *PageContext) creatorCollectionStrip(state *creatorState, col provider.C
 		}
 		return colStripWindow{first: first, end: end, focused: focused}
 	})
-	if atTail {
+	if atTail && p.active && state.collections.canLoadMore() {
 		ui.Watch(func() bool {
-			return p.active && state.collections.canLoadMore() && colWindow.Get().focused >= 0
+			return colWindow.Get().focused >= 0
 		}, func(need, _ bool) {
 			if need {
 				p.host.loadCreatorTab(state, provider.CreatorTabCollections, true)

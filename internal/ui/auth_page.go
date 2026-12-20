@@ -219,7 +219,7 @@ func (p *PageContext) renderAccountPicker() {
 		rowCount++
 	}
 	listHeight := min(float32(max(rowCount, 1))*96+8, 560)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.drawerHeader("PROFILE \u00b7 SWITCH", labels.Accounts, entryName, labels.AccountsNote)
 		ui.ScrollView().TrackScroll(p.scroll()).Key("saved-accounts").Style(s.Width(s.Fill), s.Height(listHeight), s.Padding(0, 0, 8, 0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill)).Children(func() {
@@ -334,7 +334,7 @@ func (signOutDialog) Render(p *PageContext) {
 		cp.Theme = p.currentTheme()
 		labels := cp.Assets.Text.Auth
 		cp.region("sign-out", nil)
-		ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag()).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Font(cp.uiFont)).Lang(cp.langTag).Children(func() {
 			cp.framelessHeader("ACCOUNT \u00b7 SIGN OUT", "user", labels.SignOutTitle, labels.SignOutNote)
 			ui.Row().Style(s.Margin(40, 0, 0, 0), s.Gap(16)).Children(func() {
 				cp.styledButton(labels.SignOut, "", app.ConfirmExit, "sign-out", func() {

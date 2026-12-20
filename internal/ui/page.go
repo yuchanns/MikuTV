@@ -83,7 +83,14 @@ func (p *PageContext) isFocused(id app.FocusID) bool {
 		}
 		return false
 	}
-	return p.host.focusSel.Is(id)
+	return p.host.isFocusSelected(id)
+}
+
+func (v *View) isFocusSelected(id app.FocusID) bool {
+	if v.focusSel != nil {
+		return v.focusSel.Is(id)
+	}
+	return v.focusSig.Get() == id
 }
 
 // currentTheme returns the live resolved theme, subscribing reactive callers to theme updates.
@@ -156,6 +163,26 @@ func (p *PageContext) paintFocus() app.FocusID {
 }
 
 func (p *PageContext) scroll() *ui.ScrollState { return p.host.scrollFor(p.Location, p.active) }
+
+func (p *PageContext) langTagPeek() string {
+	if p != nil && p.host != nil && p.host.localeSig != nil {
+		return p.host.localeSig.Peek().tag
+	}
+	if p != nil && p.Assets != nil {
+		return p.Assets.LangTag()
+	}
+	return "zh-CN"
+}
+
+func (p *PageContext) uiFontPeek() string {
+	if p != nil && p.host != nil && p.host.localeSig != nil {
+		return p.host.localeSig.Peek().font
+	}
+	if p != nil && p.Assets != nil {
+		return p.Assets.FontFamily()
+	}
+	return "system-ui, PingFang SC, Hiragino Sans"
+}
 
 func (p *PageContext) langTag() string {
 	if p != nil && p.host != nil && p.host.localeSig != nil {

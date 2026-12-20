@@ -202,8 +202,9 @@ func (p *PageContext) playbackChapters(state app.PlaybackState) {
 							style.Width(style.Fill), style.Height(cardHeight), style.Radius(12),
 							style.Background(withAlpha(colors.Overlay.PlayerBottom, 0xe8)),
 							style.Dynamic(func() style.Attr {
+								th := p.currentTheme()
 								if selecting && p.isFocused(id) {
-									return style.Shadow(style.BoxShadow{Spread: 4, Color: paint(colors.Focus.Ring)})
+									return style.Shadow(style.BoxShadow{Spread: 4, Color: paint(th.Colors.Focus.Ring)})
 								}
 								return style.Attr{}
 							}),
@@ -389,9 +390,10 @@ func (p *PageContext) liveRoomInfoOverlay(state app.PlaybackState, current playb
 		ui.Row().Style(style.Width(style.Fill), style.Gap(30), style.Align(style.Start)).Children(func() {
 			coverBox := ui.Box().Key("live-room-cover").Style(style.Width(256), style.Height(144), style.NoShrink(true), style.Radius(14), style.Overflow(style.Clip), style.Background(p.uiColors().coverFill))
 			coverBox.Children(func() {
-				if art := p.catalogCover(current.item.CoverURL); art != nil {
-					ui.Image(art).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
-				}
+				coverImg := p.coverImage(current.item.CoverURL)
+				ui.Show(func() bool { return coverImg() != nil }, func() {
+					ui.Image(coverImg).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+				})
 			})
 			ui.Column().Style(style.Grow(1), style.Shrink(1), style.Gap(10)).Children(func() {
 				if current.item.Creator != nil {

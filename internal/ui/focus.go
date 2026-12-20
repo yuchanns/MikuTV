@@ -297,7 +297,7 @@ func (v *View) bind(element ui.Element, id app.FocusID, group string, scope *foc
 		if v.activeScopeSig.Get() != scope {
 			return focusWatchKey{}
 		}
-		if !v.focusSel.Is(id) {
+		if !v.isFocusSelected(id) {
 			return focusWatchKey{}
 		}
 		return focusWatchKey{focused: true, seq: v.focusSeqSig.Get()}
@@ -361,7 +361,7 @@ func (v *View) bindTextInput(element ui.Element, id app.FocusID, group string, s
 		if v.activeScopeSig.Get() != scope {
 			return focusWatchKey{}
 		}
-		if !v.focusSel.Is(id) {
+		if !v.isFocusSelected(id) {
 			return focusWatchKey{}
 		}
 		return focusWatchKey{focused: true, seq: v.focusSeqSig.Get()}

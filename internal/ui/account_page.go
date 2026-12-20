@@ -76,7 +76,7 @@ func (p *PageContext) renderAccount() {
 	if subtitle == "" {
 		subtitle = entry.Name
 	}
-	ui.Box().Style(s.Width(s.Fill), s.Height(139), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Box().Style(s.Width(s.Fill), s.Height(139), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		ui.Column().Style(s.Padding(1, 0, 0, 0), s.Gap(20)).Children(func() {
 			accountText(labels.AccountTitle, 54, paint(colors.Text.Primary)).Style(s.Height(75), s.FontWeight(550), s.LetterSpacing(2))
 			accountText(subtitle, 22, paint(colors.Text.Muted)).Style(s.LineHeight(1.7))
@@ -101,7 +101,7 @@ func (p *PageContext) guestAccount(entry app.Entry, snapshot app.AccountsSnapsho
 	if title == "" {
 		title = p.Assets.Text.Nav[app.Account]
 	}
-	ui.Box().Key("account-guest").Style(s.Width(s.Fill), s.Height(cardHeight), s.Font(p.uiFont()), s.Radius(24), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(paint(colors.Border.Subtle)), s.Background(base)).Lang(p.langTag()).
+	ui.Box().Key("account-guest").Style(s.Width(s.Fill), s.Height(cardHeight), s.Font(p.uiFont), s.Radius(24), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(paint(colors.Border.Subtle)), s.Background(base)).Lang(p.langTag).
 		Children(func() {
 			if artwork := p.Assets.AccountArtwork(entry.ID); artwork != nil {
 				artworkWidth := (p.Width - 186) * 0.63
@@ -145,7 +145,7 @@ func (p *PageContext) guestAccount(entry app.Entry, snapshot app.AccountsSnapsho
 
 func (p *PageContext) connectedAccount(account provider.Account, snapshot app.AccountsSnapshot) {
 	p.accountFocusRegions()
-	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		ui.Row().Key("connected-account").Style(s.Width(s.Fill), s.Gap(35)).Children(func() {
 			p.accountProfile(account)
 			if account.Card.Title != "" {
@@ -483,7 +483,7 @@ func (p *PageContext) renderAccountDetails() {
 			p.State.Focus = app.CloseModal
 			p.host.reveal = true
 		}
-		ui.Column().Key("account-rights-basic").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+		ui.Column().Key("account-rights-basic").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 			p.framelessHeader("ACCOUNT \u00b7 BENEFITS", "sparkles", card.Title, card.Status)
 			ui.Box().Style(s.Height(18))
 			p.accountBenefits(card)
@@ -496,7 +496,7 @@ func (p *PageContext) renderAccountDetails() {
 	}
 
 	p.region(rightsActions, nil)
-	ui.Column().Key("account-rights-body").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("account-rights-body").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.framelessHeader(details.Kicker, "sparkles", details.Title, details.Body)
 		if p.host.accountDetailsPhone {
 			ui.Box().Style(s.Height(24))

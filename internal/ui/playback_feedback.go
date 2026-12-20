@@ -170,7 +170,7 @@ func (p *PageContext) playbackFeedbackScreen(kind playbackFeedback, state app.Pl
 		v.Playback.SetBackdropBlur(0)
 	}
 	colors, d := p.Theme.Colors, p.uiColors()
-	root := ui.Box().Key("player-feedback").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip), style.Font(p.uiFont())).Lang(p.langTag())
+	root := ui.Box().Key("player-feedback").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip), style.Font(p.uiFont)).Lang(p.langTag)
 	if kind == playbackFeedbackBuffering {
 		p.region(playerPanelGroup, focusEdges{})
 		p.bind(root.Focusable().Label(p.Assets.Text.Playback.Buffering), playerBuffer, playerPanelGroup)

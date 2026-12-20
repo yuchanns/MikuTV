@@ -186,7 +186,7 @@ func (p *PageContext) renderLive() {
 		p.prepareLiveArtwork(snap, p.liveFeaturedItemFor(p.host.focusSig.Peek(), snap))
 	})
 
-	ui.Box().Key("live-page").Style(s.Width(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Box().Key("live-page").Style(s.Width(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		ui.Show(func() bool {
 			return featuredRef.Get().ID != "" && p.scroll().Y() < liveArtHeight
 		}, func() {
@@ -756,15 +756,17 @@ func (p *PageContext) liveRoomCard(id app.FocusID, region string, item provider.
 				if item.Views != nil && *item.Views > 0 {
 					ui.Text(catalogViews(*item.Views, text.Home)).Style(s.Position(s.Absolute), s.Right(13), s.Bottom(12), s.ZIndex(1), s.FontSize(14), s.LetterSpacing(0.7), s.TextColor(paint(colors.Playback.Foreground)))
 				}
-				ringColor := ui.AnimateColorTo(func() s.Color {
-					if p.isFocused(id) {
-						return paint(colors.Focus.Ring)
-					}
-					return s.Transparent
-				}, ui.Animation{Duration: focusDuration, NonMotion: true})
 				ui.Box().Key("live-focus").Style(
 					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(1), s.Radius(13),
-					s.BorderWidth(4), s.BorderColor(ringColor.Get),
+					s.BorderWidth(4),
+					ui.Animate(&focusColorTransition),
+					s.BorderColor(func() s.Color {
+						th := p.currentTheme()
+						if p.isFocused(id) {
+							return paint(th.Colors.Focus.Ring)
+						}
+						return s.Transparent
+					}),
 				)
 			})
 			ui.Text(item.Title).Style(s.Width(s.Fill), s.Margin(16, 0, 9, 0), s.FontSize(size.title), s.FontWeight(500), s.LetterSpacing(0.3), s.SingleLine(true))

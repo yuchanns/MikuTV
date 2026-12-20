@@ -101,7 +101,7 @@ func (p *PageContext) renderSeriesIndex() {
 	rows := (len(snap.Items) + seriesIndexCols - 1) / seriesIndexCols
 	scroll := p.scroll()
 
-	ui.Column().Key("series-index-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Key("series-index-page").Style(s.Width(s.Fill), s.Padding(seriesHeaderHeight, 0, screenBottomInset, 0), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.seriesSubpageHeading(seriesIndexBackFocus, seriesIndexHeaderRegion, text.Series.Index, text.Series.IndexNote)
 		p.seriesIndexFilterBar(snap)
 		ui.Row().Style(s.Width(s.Fill), s.Padding(42, 83, 25, 103), s.Gap(20), s.Align(s.Center)).Children(func() {
@@ -466,10 +466,10 @@ func (p *PageContext) renderSeriesIndexFilter() {
 		eyebrow = "FILTER \u00b7 " + key
 	}
 	meta := fmt.Sprintf(modalText.CurrentPrefix, seriesActiveFilterLabel(group, curVal))
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.drawerHeader(eyebrow, group.Label, meta, p.Assets.Text.Series.IndexNote)
 		ui.List(group.Options, func(opt provider.SeriesFilterOption) string { return opt.Value }, func(opt provider.SeriesFilterOption, row ui.ListRow) {
-			idx := row.Index()
+			idx := ui.Untrack(row.Index)
 			val := opt.Value
 			p.drawerOptionRow(seriesFilterOptionFocus(idx), region, opt.Label, "", opt.Value == curVal, func() {
 				p.State.Back()

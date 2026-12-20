@@ -175,19 +175,21 @@ func (p *PageContext) liveChatPanel(drawer ui.Element, current playbackItem) {
 					return
 				}
 				inkFn := func() style.Color {
+					c := p.currentTheme().Colors
 					if p.isFocused(playerLiveCompose) {
-						return paint(colors.Focus.Foreground)
+						return paint(c.Focus.Foreground)
 					}
-					return paint(colors.Text.Secondary)
+					return paint(c.Text.Secondary)
 				}
 				btn := ui.Button("").Key(string(playerLiveCompose)).Label(text.Playback.LiveChatSend).
 					Style(
 						style.Width(style.Fill), style.Height(style.Fill), style.Padding(0, 17), style.Radius(12), style.BorderWidth(1),
 						style.Dynamic(func() style.Attr {
+							c := p.currentTheme().Colors
 							if p.isFocused(playerLiveCompose) {
-								return style.Of(style.Background(paint(colors.Focus.Background)), style.BorderColor(paint(colors.Focus.Ring)))
+								return style.Of(style.Background(paint(c.Focus.Background)), style.BorderColor(paint(c.Focus.Ring)))
 							}
-							return style.Of(style.Background(style.Transparent), style.BorderColor(withAlpha(colors.Playback.Foreground, 0x18)))
+							return style.Of(style.Background(style.Transparent), style.BorderColor(withAlpha(c.Playback.Foreground, 0x18)))
 						}),
 					).
 					OnClick(func() { p.dispatch(func() { p.beginLiveChatCompose(playerLiveCompose) }) })

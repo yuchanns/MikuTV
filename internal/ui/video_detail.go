@@ -440,9 +440,9 @@ func (p *PageContext) renderVideoDetail() {
 	}
 	synopsis := videoDetailSynopsis{full: item.Subtitle}
 	if detail.tab == videoDetailOverview && !detail.loading && detail.failure == "" && !detail.expanded {
-		synopsis = detail.cachedSynopsisLocalized(item.Subtitle, videoSynopsisWidth(p.Width), p.langTag(), p.uiFont())
+		synopsis = detail.cachedSynopsisLocalized(item.Subtitle, videoSynopsisWidth(p.Width), p.langTagPeek(), p.uiFontPeek())
 	}
-	ui.Box().Key("video-detail").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Font(p.uiFont())).Lang(p.langTag()).Children(func() {
+	ui.Box().Key("video-detail").Style(mygostyle.Width(mygostyle.Fill), mygostyle.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.videoDetailArtwork(item)
 		ui.Column().Style(mygostyle.Width(mygostyle.Fill), mygostyle.Padding(0, videoDetailInset, 0, videoDetailInset), mygostyle.ZIndex(1)).Children(func() {
 			p.videoDetailSummary(detail)
@@ -502,7 +502,7 @@ func (p *PageContext) videoDetailSummary(detail *videoDetailState) {
 	item := detail.item
 	firstParagraph, _, _ := strings.Cut(item.Title, "\n")
 	firstLineHeight := ui.ShapeText(firstParagraph, mygostyle.Of(
-		mygostyle.Font(p.uiFont()),
+		mygostyle.Font(p.uiFontPeek()),
 		mygostyle.FontSize(titleFontSize),
 		mygostyle.FontWeight(mygostyle.Weight(titleWeight)),
 	), 0).Height

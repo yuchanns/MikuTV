@@ -210,7 +210,6 @@ func (v *View) ensureSignals() {
 		v.topRouteSig = ui.NewSignal(app.Route{})
 		v.modalLayersSig = ui.NewSignalFunc([]modalLayerDesc(nil), slices.Equal[[]modalLayerDesc])
 		v.focusSig = ui.NewSignal(app.FocusID("")).OwnedWrite()
-		v.focusSel = ui.NewSelector(v.focusSig)
 		v.focusSeqSig = ui.NewSignal(uint64(1)).OwnedWrite()
 		v.areaSig = ui.NewSignal(app.FocusArea(app.ContentArea)).OwnedWrite()
 		v.activeScopeSig = ui.NewSignal[*focusScope](nil).OwnedWrite()

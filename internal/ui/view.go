@@ -246,6 +246,7 @@ func NewView(options Options) *View {
 		v.Catalog.SetOnArtworkChange(v.NotifyArtwork)
 	}
 	v.SetTheme(options.Theme)
+	v.syncNavState()
 	if v.Auth != nil {
 		v.Auth.SetOnSettled(func() {
 			if v.Catalog != nil {
@@ -388,9 +389,9 @@ func (v *View) Render() {
 	// is tracked by c.KeyDown(...) in advanceCatalogHold.
 	ui.Untrack(func() []ui.Key { return c.KeysDown() })
 	v.ensureSignals()
-	v.syncNavState()
 	// Own the focus selector under the mounted window root, seeded with the current focus.
 	v.focusSel = ui.NewSelector(v.focusSig)
+	ui.OnCleanup(func() { v.focusSel = nil })
 	c.OnWindowBack(v.goBack)
 
 	// Keep native window theme and system reduce-motion preference synchronized.
