@@ -134,14 +134,14 @@ func (p *PageContext) syncCatalogHeroPreview(snapshot app.CatalogSnapshot, scrol
 		}
 		cancel := c.After(delay, func() {
 			v.syncPlaybackSignals()
-			bumpSignal(v.homeFeatureSig)
+			bumpSignal(v.homeTimerSig)
 		})
 		ui.OnCleanup(cancel)
 		return
 	}
 	if remaining := hp.due.Sub(c.Now()); remaining > 0 {
 		cancel := c.After(remaining, func() {
-			bumpSignal(v.homeFeatureSig)
+			bumpSignal(v.homeTimerSig)
 		})
 		ui.OnCleanup(cancel)
 		return
@@ -165,7 +165,7 @@ func (p *PageContext) syncCatalogHeroPreview(snapshot app.CatalogSnapshot, scrol
 	})
 	cancel := c.After(120*time.Millisecond, func() {
 		v.syncPlaybackSignals()
-		bumpSignal(v.homeFeatureSig)
+		bumpSignal(v.homeTimerSig)
 	})
 	ui.OnCleanup(cancel)
 }
@@ -210,7 +210,7 @@ func (p *PageContext) syncCatalogFeatureInfo(snapshot app.CatalogSnapshot, scrol
 	}
 	if remaining := info.due.Sub(c.Now()); remaining > 0 {
 		cancel := c.After(remaining, func() {
-			bumpSignal(p.host.homeFeatureSig)
+			bumpSignal(p.host.homeTimerSig)
 		})
 		ui.OnCleanup(cancel)
 		return
@@ -277,10 +277,15 @@ func (p *PageContext) catalogBackdrop() {
 					transition, _ := p.catalogSlide()
 					backdropImg := ui.NewMemo(func() ui.ImageSource {
 						v.artworkSig.Get()
-						if img := p.catalogBitmap(catalogImageKey{location: item.BackdropURL, backdrop: true}); img != nil {
+						v.homeFeatureSig.Get()
+						cur := item
+						if len(home.featured) > 0 && home.selected >= 0 && home.selected < len(home.featured) && home.featured[home.selected].Ref == ref {
+							cur = home.featured[home.selected]
+						}
+						if img := p.catalogBitmap(catalogImageKey{location: cur.BackdropURL, backdrop: true}); img != nil {
 							return img
 						}
-						if img := p.catalogCover(item.CoverURL); img != nil {
+						if img := p.catalogCover(cur.CoverURL); img != nil {
 							return img
 						}
 						return nil
@@ -341,8 +346,21 @@ func (p *PageContext) catalogSlide() (pageTransition, []s.Attr) {
 }
 
 type heroRenderKey struct {
-	ver      uint64
-	scrolled bool
+	scrolled    bool
+	empty       bool
+	count       int
+	selected    int
+	ref         provider.MediaRef
+	title       string
+	subtitle    string
+	category    string
+	quality     string
+	hasDuration bool
+	duration    int64
+	hasProgress bool
+	progress    int64
+	backdropURL string
+	coverURL    string
 }
 
 func (p *PageContext) catalogHero(current app.CatalogSnapshot) {
@@ -352,12 +370,49 @@ func (p *PageContext) catalogHero(current app.CatalogSnapshot) {
 
 	ui.Box().Key("catalog-hero").Style(s.Width(s.Fill), s.Height(homeHeroHeight)).Children(func() {
 		ui.DynamicOn(func() heroRenderKey {
-			return heroRenderKey{
-				ver:      v.homeFeatureSig.Get(),
-				scrolled: scroll.Y() >= homeHeaderHeight+homeHeroHeight+homeShelfHeight,
-			}
-		}, func(k heroRenderKey) {
+			v.homeFeatureSig.Get()
+			scrolled := scroll.Y() >= homeHeaderHeight+homeHeroHeight+homeShelfHeight
 			if len(home.featured) == 0 {
+				return heroRenderKey{empty: true, scrolled: scrolled}
+			}
+			if scrolled {
+				return heroRenderKey{scrolled: true, count: len(home.featured), selected: home.selected}
+			}
+			idx := min(max(home.selected, 0), len(home.featured)-1)
+			item := home.featured[idx]
+			if info := home.featureInfo.loaded[item.Ref]; info.Title != "" {
+				if item.Category == "" {
+					item.Category = info.Category
+				}
+				if item.Quality == "" {
+					item.Quality = info.Quality
+				}
+				if item.Subtitle == "" {
+					item.Subtitle = info.Subtitle
+				}
+			}
+			k := heroRenderKey{
+				count:       len(home.featured),
+				selected:    idx,
+				ref:         item.Ref,
+				title:       item.Title,
+				subtitle:    item.Subtitle,
+				category:    item.Category,
+				quality:     item.Quality,
+				backdropURL: item.BackdropURL,
+				coverURL:    item.CoverURL,
+			}
+			if item.DurationSeconds != nil {
+				k.hasDuration = true
+				k.duration = *item.DurationSeconds
+			}
+			if item.ProgressSeconds != nil {
+				k.hasProgress = true
+				k.progress = *item.ProgressSeconds
+			}
+			return k
+		}, func(k heroRenderKey) {
+			if k.empty || len(home.featured) == 0 {
 				entry, _ := p.State.Current()
 				if current.Phase == app.CatalogFailed && current.Error == provider.NeedsSignIn && entry.Capabilities.Has(provider.SignIn) {
 					p.catalogGuestHero(entry)
@@ -594,7 +649,9 @@ func (p *PageContext) catalogPager() {
 			button.Children(func() {
 				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(10.5), s.Height(3), s.Radius(2), s.Background(fill))
 				ui.Show(func() bool { return p.isFocused(id) }, func() {
-					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(4), s.BorderWidth(1), s.BorderColor(paint(p.currentTheme().Colors.Focus.Ring)))
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Width(s.Fill), s.Height(s.Fill), s.Radius(4), s.BorderWidth(1), s.BorderColor(func() s.Color {
+						return paint(p.currentTheme().Colors.Focus.Ring)
+					}))
 				})
 			})
 		}

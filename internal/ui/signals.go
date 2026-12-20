@@ -142,6 +142,7 @@ type viewSignals struct {
 	catalogSig       *ui.Signal[uint64]
 	artworkSig       *ui.Signal[uint64]
 	homeFeatureSig   *ui.Signal[uint64]
+	homeTimerSig     *ui.Signal[uint64]
 	searchSig        *ui.Signal[uint64]
 	followingSig     *ui.Signal[uint64]
 	seriesSig        *ui.Signal[uint64]
@@ -221,6 +222,7 @@ func (v *View) ensureSignals() {
 		v.catalogSig = ui.NewSignal(uint64(1))
 		v.artworkSig = ui.NewSignal(uint64(1))
 		v.homeFeatureSig = ui.NewSignal(uint64(1)).OwnedWrite()
+		v.homeTimerSig = ui.NewSignal(uint64(1))
 		v.searchSig = ui.NewSignal(uint64(1))
 		v.followingSig = ui.NewSignal(uint64(1))
 		v.seriesSig = ui.NewSignal(uint64(1))
@@ -570,6 +572,7 @@ func (v *View) notifyRouteDomain(route app.Route) {
 	case app.Home, app.HomeAction:
 		bumpSignal(v.catalogSig)
 		bumpSignal(v.homeFeatureSig)
+		bumpSignal(v.homeTimerSig)
 	case app.Search, app.SearchFilters:
 		bumpSignal(v.searchSig)
 	case app.Following, app.FollowingAll:

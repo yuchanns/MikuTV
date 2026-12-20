@@ -5,6 +5,7 @@ import (
 	"log"
 	"maps"
 	"net/url"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -238,35 +239,20 @@ func (p *PageContext) renderCatalogBody() {
 	emptyFeed := home.tab == "" && len(home.layout.sections) == 0 && !(current.Phase == app.CatalogFailed && current.Error == provider.NeedsSignIn)
 	p.catalogRegions(shelves, emptyFeed)
 
-	var continueMemo *ui.Memo[[]provider.MediaItem]
+	var continueItems *ui.Memo[[]provider.MediaItem]
 	if home.tab == "" && len(shelves) > 0 && shelves[0].id == "continue" {
-		continueMemo = ui.NewMemoFunc(func() []provider.MediaItem {
+		continueItems = ui.NewMemoFunc(func() []provider.MediaItem {
 			if v.Activity != nil {
 				v.activitySig.Get()
 			}
-			return p.continueHistoryItems()
-		}, continueMediaSliceEqual)
-		var continueRev uint64
-		ui.Watch(func() uint64 {
-			continueMemo.Get()
-			continueRev++
-			return continueRev
-		}, func(_, _ uint64) {
-			items := continueMemo.Peek()
-			shelves[0].items = items
-			p.catalogRegions(shelves, emptyFeed)
-			p.restoreCatalogFocus(current, shelves)
-			if p.active && home.hold.key == ui.KeyUnknown {
-				scrollY := ui.Untrack(scroll.Y)
-				focus := v.focusSig.Peek()
-				viewport := p.catalogViewport(loadingTail, scrollY, focus)
-				p.prepareCatalogArtwork(viewport, shelves, scrollY, focus)
-			}
-		})
+			items := v.continueHistoryItems()
+			return items[:min(homeShelfLimit, len(items))]
+		}, mediaItemSliceEqual)
 	}
 
-	// Watch focus, area, quantized scroll row/hero bands, active scope, and hero preview changes
-	// without firing per-pixel during 60fps smooth scroll animations or syncing TopShelf on scroll ticks.
+	// Watch focus, area, quantized scroll row/hero bands, active scope, preview, timer, and
+	// Continue Watching history changes without firing per-pixel during 60fps smooth scrolls
+	// or re-publishing TopShelf on scroll/focus/artwork ticks.
 	type homeSyncKey struct {
 		focus           app.FocusID
 		area            app.FocusArea
@@ -276,12 +262,30 @@ func (p *PageContext) renderCatalogBody() {
 		heroInfoBand    bool
 		active          bool
 		preview         app.InlinePreviewState
-		featureRev      uint64
+		timerRev        uint64
+		continueItems   []provider.MediaItem
+	}
+	homeSyncEqual := func(a, b homeSyncKey) bool {
+		return a.focus == b.focus &&
+			a.area == b.area &&
+			a.scrollRow == b.scrollRow &&
+			a.scrolled == b.scrolled &&
+			a.heroPreviewBand == b.heroPreviewBand &&
+			a.heroInfoBand == b.heroInfoBand &&
+			a.active == b.active &&
+			a.preview == b.preview &&
+			a.timerRev == b.timerRev &&
+			mediaItemSliceEqual(a.continueItems, b.continueItems)
 	}
 	topShelfSynced := false
-	ui.Watch(func() homeSyncKey {
+	var syncedContinue []provider.MediaItem
+	ui.WatchFunc(func() homeSyncKey {
 		y := scroll.Y()
 		stride := max(grid.stride(), 1)
+		var cont []provider.MediaItem
+		if continueItems != nil {
+			cont = continueItems.Get()
+		}
 		return homeSyncKey{
 			focus:           v.focusSig.Get(),
 			area:            v.areaSig.Get(),
@@ -291,18 +295,37 @@ func (p *PageContext) renderCatalogBody() {
 			heroInfoBand:    y < homeHeroHeight,
 			active:          p.active && (p.scope == nil || v.activeScopeSig.Get() == p.scope),
 			preview:         v.pbPreviewSig.Get(),
-			featureRev:      v.homeFeatureSig.Get(),
+			timerRev:        v.homeTimerSig.Get(),
+			continueItems:   cont,
 		}
-	}, func(k homeSyncKey, _ homeSyncKey) {
+	}, func(k homeSyncKey, prev homeSyncKey) {
 		syncCtx := *p
 		syncCtx.active = k.active
 		scrollY := ui.Untrack(scroll.Y)
 		prefetch := grid.stride()
-		prevCount := len(home.featured)
-		var prevRef provider.MediaRef
-		if prevCount > 0 && home.selected >= 0 && home.selected < prevCount {
-			prevRef = home.featured[home.selected].Ref
+		if continueItems != nil {
+			shelves[0].items = k.continueItems
+			if !mediaItemSliceEqual(k.continueItems, prev.continueItems) {
+				syncCtx.catalogRegions(shelves, emptyFeed)
+				syncCtx.restoreCatalogFocus(current, shelves)
+				if len(prev.continueItems) > 0 && k.active && home.hold.key == ui.KeyUnknown {
+					curIdx := slices.IndexFunc(k.continueItems, func(it provider.MediaItem) bool {
+						return catalogCardFocus("continue", it.Ref) == k.focus
+					})
+					if curIdx >= 0 {
+						prevIdx := slices.IndexFunc(prev.continueItems, func(it provider.MediaItem) bool {
+							return catalogCardFocus("continue", it.Ref) == k.focus
+						})
+						if prevIdx >= 0 && curIdx != prevIdx {
+							v.reveal = true
+							v.syncFocusSignals(true)
+						}
+					}
+				}
+			}
 		}
+		var prevFeat [3]provider.MediaItem
+		prevCount := copy(prevFeat[:], home.featured)
 		prevSelected := home.selected
 		if home.hold.key == ui.KeyUnknown {
 			syncCtx.selectCatalogFeature(current, shelves, picks, scrollY)
@@ -313,17 +336,14 @@ func (p *PageContext) renderCatalogBody() {
 			v.stopHomePreview()
 			prefetch *= 4
 		}
-		newCount := len(home.featured)
-		var newRef provider.MediaRef
-		if newCount > 0 && home.selected >= 0 && home.selected < newCount {
-			newRef = home.featured[home.selected].Ref
-		}
-		featuredChanged := newCount != prevCount || home.selected != prevSelected || newRef != prevRef
+		featuredChanged := len(home.featured) != prevCount || home.selected != prevSelected ||
+			!mediaItemSliceEqual(prevFeat[:prevCount], home.featured)
 		if featuredChanged {
 			bumpSignal(v.homeFeatureSig)
 		}
-		if home.hold.key == ui.KeyUnknown && !topShelfSynced {
+		if home.hold.key == ui.KeyUnknown && (!topShelfSynced || (continueItems != nil && !mediaItemSliceEqual(k.continueItems, syncedContinue))) {
 			topShelfSynced = true
+			syncedContinue = k.continueItems
 			v.SyncTopShelf()
 		}
 		_, onCard := home.layout.byFocus[k.focus]
@@ -333,7 +353,7 @@ func (p *PageContext) renderCatalogBody() {
 		}
 		viewport := syncCtx.catalogViewport(loadingTail, scrollY, k.focus)
 		syncCtx.prepareCatalogArtwork(viewport, shelves, scrollY, k.focus)
-	})
+	}, homeSyncEqual)
 
 	ui.Box().Key("home-feed").Style(style.Width(style.Fill), style.Font(p.uiFont)).Lang(p.langTag).Children(func() {
 		p.catalogBackdrop()
@@ -343,11 +363,11 @@ func (p *PageContext) renderCatalogBody() {
 				if home.tab == "" {
 					p.catalogHero(current)
 					for idx, shelf := range shelves {
-						if shelf.id == "continue" && continueMemo != nil {
-							p.catalogContinueShelf(shelf, idx, continueMemo)
-						} else {
-							p.catalogShelf(shelf, idx)
+						var shelfContinue *ui.Memo[[]provider.MediaItem]
+						if shelf.id == "continue" {
+							shelfContinue = continueItems
 						}
+						p.catalogShelf(shelf, idx, shelfContinue)
 					}
 				} else {
 					p.catalogDiscovery(current)
@@ -400,22 +420,38 @@ func catalogCardFocus(collection string, ref provider.MediaRef) app.FocusID {
 	return app.FocusID("home/card/" + url.PathEscape(collection) + "/" + string(ref.Kind) + "/" + url.PathEscape(ref.ID))
 }
 
-func (p *PageContext) continueHistoryItems() []provider.MediaItem {
-	activity := p.host.Activity
-	if activity == nil || !activity.HistorySync() {
+func (v *View) continueHistoryItems() []provider.MediaItem {
+	if v == nil || v.Activity == nil || !v.Activity.HistorySync() {
 		return nil
 	}
 	var history []provider.MediaItem
-	for _, row := range activity.Snapshot(homeHistory).Page.Rows {
+	for _, row := range v.Activity.Snapshot(homeHistory).Page.Rows {
 		if row.Finished {
 			continue
 		}
 		if item := row.Item; item != nil && item.ProgressSeconds != nil && *item.ProgressSeconds > 0 &&
-			(item.DurationSeconds == nil || *item.ProgressSeconds < *item.DurationSeconds) {
+			(item.DurationSeconds == nil || *item.DurationSeconds <= 0 || *item.ProgressSeconds < *item.DurationSeconds) {
 			history = append(history, *item)
 		}
 	}
 	return history
+}
+
+func (p *PageContext) continueHistoryItems() []provider.MediaItem {
+	return p.host.continueHistoryItems()
+}
+
+func (v *View) clearHomeContinueFeature() {
+	if v == nil {
+		return
+	}
+	v.stopHomePreview()
+	v.home.featured = nil
+	v.home.selected = 0
+	v.home.featureInfo.reset()
+	v.home.heroPreview.reset()
+	v.home.rotateAt = time.Time{}
+	bumpSignal(v.homeFeatureSig)
 }
 
 func ptrInt64Equal(a, b *int64) bool {
@@ -425,25 +461,42 @@ func ptrInt64Equal(a, b *int64) bool {
 	return *a == *b
 }
 
-func continueMediaEqual(a, b provider.MediaItem) bool {
-	if a.Ref != b.Ref || a.Title != b.Title || a.CoverURL != b.CoverURL || a.Quality != b.Quality ||
-		!ptrInt64Equal(a.ProgressSeconds, b.ProgressSeconds) || !ptrInt64Equal(a.DurationSeconds, b.DurationSeconds) ||
-		!ptrInt64Equal(a.Views, b.Views) {
+func mediaItemEqual(a, b provider.MediaItem) bool {
+	if a.Ref != b.Ref || a.Title != b.Title || a.Subtitle != b.Subtitle ||
+		a.CoverURL != b.CoverURL || a.BackdropURL != b.BackdropURL ||
+		a.Category != b.Category || a.Quality != b.Quality ||
+		!ptrInt64Equal(a.RankScore, b.RankScore) ||
+		!ptrInt64Equal(a.DurationSeconds, b.DurationSeconds) ||
+		!ptrInt64Equal(a.Views, b.Views) ||
+		!ptrInt64Equal(a.ProgressSeconds, b.ProgressSeconds) {
 		return false
 	}
-	if a.Creator == nil || b.Creator == nil {
-		return a.Creator == b.Creator
+	if a.Creator != nil || b.Creator != nil {
+		if a.Creator == nil || b.Creator == nil || !reflect.DeepEqual(a.Creator, b.Creator) {
+			return false
+		}
 	}
-	return a.Creator.ID == b.Creator.ID && a.Creator.Name == b.Creator.Name &&
-		a.Creator.AvatarURL == b.Creator.AvatarURL && a.Creator.HideName == b.Creator.HideName
+	if len(a.Creators) != len(b.Creators) {
+		return false
+	}
+	if len(a.Creators) > 0 && !reflect.DeepEqual(a.Creators, b.Creators) {
+		return false
+	}
+	if a.VideoDetails == nil && b.VideoDetails == nil {
+		return true
+	}
+	if a.VideoDetails == nil || b.VideoDetails == nil {
+		return false
+	}
+	return reflect.DeepEqual(a.VideoDetails, b.VideoDetails)
 }
 
-func continueMediaSliceEqual(a, b []provider.MediaItem) bool {
+func mediaItemSliceEqual(a, b []provider.MediaItem) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if !continueMediaEqual(a[i], b[i]) {
+		if !mediaItemEqual(a[i], b[i]) {
 			return false
 		}
 	}
@@ -592,7 +645,7 @@ func (p *PageContext) selectCatalogFeature(current app.CatalogSnapshot, shelves 
 	}
 	selectGroup := func(items []provider.MediaItem, index int) {
 		start := min(index/3*3, max(0, len(items)-3))
-		home.featured = items[start:min(start+3, len(items))]
+		home.featured = slices.Clone(items[start:min(start+3, len(items))])
 		for ref := range home.featureInfo.loaded {
 			if !slices.ContainsFunc(home.featured, func(item provider.MediaItem) bool { return item.Ref == ref }) {
 				delete(home.featureInfo.loaded, ref)
@@ -600,7 +653,27 @@ func (p *PageContext) selectCatalogFeature(current app.CatalogSnapshot, shelves 
 		}
 		home.selected = index - start
 	}
-	if len(home.featured) == 0 {
+	catalogHasRef := func(ref provider.MediaRef) bool {
+		for _, shelf := range shelves {
+			if slices.ContainsFunc(shelf.items[:min(homeShelfLimit, len(shelf.items))], func(item provider.MediaItem) bool { return item.Ref == ref }) {
+				return true
+			}
+		}
+		for _, sec := range home.layout.sections {
+			if slices.ContainsFunc(sec.group.Items, func(item provider.MediaItem) bool { return item.Ref == ref }) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(picks, func(item provider.MediaItem) bool { return item.Ref == ref })
+	}
+	if len(home.featured) > 0 && len(shelves) > 0 && shelves[0].id == "continue" {
+		for i, feat := range home.featured {
+			if idx := slices.IndexFunc(shelves[0].items, func(item provider.MediaItem) bool { return item.Ref == feat.Ref }); idx >= 0 {
+				home.featured[i] = shelves[0].items[idx]
+			}
+		}
+	}
+	if len(home.featured) == 0 || home.selected < 0 || home.selected >= len(home.featured) || !catalogHasRef(home.featured[home.selected].Ref) {
 		selectGroup(picks, 0)
 	}
 	if !p.active {
@@ -643,7 +716,7 @@ func (p *PageContext) selectCatalogFeature(current app.CatalogSnapshot, shelves 
 		home.rotateAt = now.Add(homeFeatureInterval)
 	}
 	cancel := c.After(home.rotateAt.Sub(now), func() {
-		bumpSignal(p.host.homeFeatureSig)
+		bumpSignal(p.host.homeTimerSig)
 	})
 	ui.OnCleanup(cancel)
 }

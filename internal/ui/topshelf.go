@@ -170,20 +170,13 @@ func (v *View) buildTopShelfSnapshot(entry app.Entry) topshelf.Snapshot {
 	var sections []topshelf.Section
 
 	// 1. Continue Watching section (up to 2 unfinished items so Home Recommendations start on the first screen too).
-	if v.Activity != nil && v.Activity.HistorySync() {
+	if history := v.continueHistoryItems(); len(history) > 0 {
 		var continueItems []topshelf.Item
-		for _, row := range v.Activity.Snapshot(homeHistory).Page.Rows {
+		for _, item := range history {
 			if len(continueItems) >= 2 {
 				break
 			}
-			item := row.Item
-			if item == nil || item.ProgressSeconds == nil || *item.ProgressSeconds <= 0 {
-				continue
-			}
-			if item.DurationSeconds != nil && *item.DurationSeconds > 0 && *item.ProgressSeconds >= *item.DurationSeconds {
-				continue
-			}
-			if converted, ok := convert(*item, true); ok {
+			if converted, ok := convert(item, true); ok {
 				continueItems = append(continueItems, converted)
 			}
 		}
@@ -222,9 +215,6 @@ func (v *View) buildTopShelfSnapshot(entry app.Entry) topshelf.Snapshot {
 				addRec(media)
 			}
 		}
-	}
-	for _, media := range v.home.featured {
-		addRec(media)
 	}
 	if len(recItems) > 0 {
 		title := text.SectionRecommended

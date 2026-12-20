@@ -582,8 +582,10 @@ func TestHomeContinueWatchingReactiveUpdatesAndLateBind(t *testing.T) {
 		tester.Advance(time.Second)
 	}
 
-	// Updating Alpha's progress keeps the same mounted card element ID without rebuilding Home.
+	// Updating Alpha's progress and metadata keeps the same mounted card element ID without rebuilding Home,
+	// and updates both the focused hero projection and detail seed.
 	aUpdated := mk("Alpha", 60)
+	aUpdated.Category = "Updated category"
 	reader.row = provider.AccountRow{ID: "a", Title: aUpdated.Title, Item: &aUpdated}
 	remakesBefore := len(tester.Remakes())
 	refresh()
@@ -595,8 +597,14 @@ func TestHomeContinueWatchingReactiveUpdatesAndLateBind(t *testing.T) {
 			t.Fatalf("progress update remade %s (%s)", rm.At, rm.Cause)
 		}
 	}
+	view.setCatalogFocus(view.activeScroll, alphaFocus, false)
+	tester.Frame()
+	if len(view.home.featured) == 0 || view.home.featured[view.home.selected].Category != "Updated category" || *view.home.featured[view.home.selected].ProgressSeconds != 60 {
+		t.Fatalf("focused hero missed updated history metadata: %+v", view.home.featured)
+	}
 
-	// Same-length replacement (Alpha -> Beta) removes Alpha and mounts Beta without rebuilding Home.
+	// Same-length replacement (Alpha -> Beta) removes Alpha, updates Hero away from deleted Alpha,
+	// and mounts Beta without rebuilding the Home page.
 	b := mk("Beta", 30)
 	reader.row = provider.AccountRow{ID: "b", Title: b.Title, Item: &b}
 	remakesBefore = len(tester.Remakes())
@@ -609,8 +617,8 @@ func TestHomeContinueWatchingReactiveUpdatesAndLateBind(t *testing.T) {
 		t.Fatalf("Beta card missing after replacement (hasText=%v focus=%v)", tester.HasText(b.Title), view.focus.item(betaFocus) != nil)
 	}
 	for _, rm := range tester.Remakes()[remakesBefore:] {
-		if rm.Remade() {
-			t.Fatalf("same-length replacement remade %s (%s)", rm.At, rm.Cause)
+		if rm.Remade() && strings.Contains(rm.At, "catalog_page.go") {
+			t.Fatalf("same-length replacement remade Home page %s (%s)", rm.At, rm.Cause)
 		}
 	}
 

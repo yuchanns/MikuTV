@@ -119,6 +119,9 @@ func (privacySettingsPage) Render(p *PageContext) {
 					v.showSettingsFeedback(priv.SyncSaveFailed)
 					return
 				}
+				if !v.Activity.HistorySync() {
+					v.clearHomeContinueFeature()
+				}
 				v.SyncTopShelf()
 			})
 		}
@@ -181,6 +184,7 @@ func (privacyConfirmPage) Render(p *PageContext) {
 						p.State.Focus, v.reveal = v.firstPrivacyFocus(), true
 					}
 					if clearedKind == privacyClearKindHistory {
+						v.clearHomeContinueFeature()
 						v.SyncTopShelf()
 					}
 					v.showSettingsFeedback(priv.Cleared)
