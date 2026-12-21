@@ -188,9 +188,25 @@ func TestHomeHeroHoverAutoPreviewLifecycle(t *testing.T) {
 		t.Fatal("left navigation rail was occluded by home-preview-underlay during hero preview")
 	}
 
+	// Steady preview polling ticks must not rebuild the hero or Play button.
+	playBefore := view.focus.item(homePlayAction).elementID
+	remakesBefore := len(tester.Remakes())
+	for range 4 {
+		tester.Advance(250 * time.Millisecond)
+		if got := view.focus.item(homePlayAction).elementID; got != playBefore {
+			t.Fatalf("hero preview poll rebuilt play button: %d -> %d", playBefore, got)
+		}
+	}
+	for _, rm := range tester.Remakes()[remakesBefore:] {
+		if rm.Remade() {
+			t.Fatalf("hero preview poll remade %s (%s)", rm.At, rm.Cause)
+		}
+	}
+
 	// Moving focus to left navigation rail immediately stops preview.
 	view.State.Area = app.NavigationArea
 	view.State.Focus = app.RailFocus(app.Home)
+	view.Notify()
 	tester.Frame()
 	if previewOn || pb.InlinePreviewState().Active {
 		t.Fatal("moving into navigation rail must stop hero preview immediately")
@@ -202,6 +218,7 @@ func TestHomeHeroHoverAutoPreviewLifecycle(t *testing.T) {
 	}
 	view.State.Area = app.ContentArea
 	view.State.Focus = homePlayAction
+	view.Notify()
 	tester.Frame()
 	tester.Advance(1500 * time.Millisecond)
 	if pb.InlinePreviewState().Active {

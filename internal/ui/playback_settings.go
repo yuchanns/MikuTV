@@ -17,10 +17,10 @@ const (
 )
 
 const (
-	playbackPrefQuality   app.FocusID = "settings/playback/quality"
-	playbackPrefSpeed     app.FocusID = "settings/playback/speed"
-	playbackPrefSubtitles       app.FocusID = "settings/playback/subtitles"
-	playbackPrefAutoplay        app.FocusID = "settings/playback/autoplay"
+	playbackPrefQuality          app.FocusID = "settings/playback/quality"
+	playbackPrefSpeed            app.FocusID = "settings/playback/speed"
+	playbackPrefSubtitles        app.FocusID = "settings/playback/subtitles"
+	playbackPrefAutoplay         app.FocusID = "settings/playback/autoplay"
 	playbackPrefAudioScreensaver app.FocusID = "settings/playback/audio-screensaver"
 )
 
@@ -129,72 +129,95 @@ func (v *View) showPlaybackSubtitlesSetting() bool {
 
 type playbackSettingsPage struct{}
 
-func (playbackSettingsPage) Render(c *ui.Context, p *PageContext) {
+func (playbackSettingsPage) Render(p *PageContext) {
 	v := p.host
-	l := p.Assets.Text.PlaybackPrefs
-	prefs := v.playbackPreferences()
-	showSubtitles := v.showPlaybackSubtitlesSetting()
-	if p.active && !showSubtitles && p.State.Focus == playbackPrefSubtitles {
-		p.State.Focus, v.reveal = playbackPrefQuality, true
+	type subGuard struct {
+		show  bool
+		focus app.FocusID
 	}
-	p.region("content", nil)
-
-	p.settingsSectionHeader(c, l.Title, l.Intro)
-
-	p.settingsValueRow(c, playbackPrefQuality, "play", l.Quality, l.QualityNote, p.playbackQualityPrefLabel(prefs.Quality), func() {
-		v.playbackUI.pickerKind = playbackSettingQuality
-		p.State.Push(app.Route{Page: app.PlaybackSettingPicker, Section: "playback"})
-		p.State.Focus, v.reveal = v.playbackPickerInitialFocus(), true
+	ui.Watch(func() subGuard {
+		v.entrySig.Get()
+		return subGuard{show: v.showPlaybackSubtitlesSetting(), focus: v.focusSig.Get()}
+	}, func(g, _ subGuard) {
+		if p.active && !g.show && p.State.Focus == playbackPrefSubtitles {
+			p.State.Focus, v.reveal = playbackPrefQuality, true
+			v.syncNavState()
+		}
 	})
-	p.settingsValueRow(c, playbackPrefSpeed, "play", l.Speed, "", playbackRateLabel(prefs.Speed), func() {
-		v.playbackUI.pickerKind = playbackSettingSpeed
-		p.State.Push(app.Route{Page: app.PlaybackSettingPicker, Section: "playback"})
-		p.State.Focus, v.reveal = v.playbackPickerInitialFocus(), true
-	})
-	if showSubtitles {
-		p.settingsValueRow(c, playbackPrefSubtitles, "captions", l.Subtitles, "", p.playbackSubtitlePrefLabel(prefs.Subtitle), func() {
-			v.playbackUI.pickerKind = playbackSettingSubtitles
+	ui.Dynamic(func() {
+		v.playbackPrefsSig.Get()
+		v.entrySig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		l := p.Assets.Text.PlaybackPrefs
+		prefs := v.playbackPreferences()
+		showSubtitles := v.showPlaybackSubtitlesSetting()
+		p.region("content", nil)
+
+		p.settingsSectionHeader(l.Title, l.Intro)
+
+		p.settingsValueRow(playbackPrefQuality, "play", l.Quality, l.QualityNote, p.playbackQualityPrefLabel(prefs.Quality), func() {
+			v.playbackUI.pickerKind = playbackSettingQuality
 			p.State.Push(app.Route{Page: app.PlaybackSettingPicker, Section: "playback"})
 			p.State.Focus, v.reveal = v.playbackPickerInitialFocus(), true
 		})
-	}
-	p.settingsToggleRow(c, playbackPrefAutoplay, "skip-forward", l.Autoplay, l.AutoplayNote, prefs.Autoplay, func() {
-		if v.PlaybackSettings != nil {
-			if err := v.PlaybackSettings.Update(func(cfg *app.PlaybackPreferences) { cfg.Autoplay = !cfg.Autoplay }); err != nil {
-				v.showSettingsFeedback(p.Assets.Text.SaveFailed)
-			}
+		p.settingsValueRow(playbackPrefSpeed, "play", l.Speed, "", playbackRateLabel(prefs.Speed), func() {
+			v.playbackUI.pickerKind = playbackSettingSpeed
+			p.State.Push(app.Route{Page: app.PlaybackSettingPicker, Section: "playback"})
+			p.State.Focus, v.reveal = v.playbackPickerInitialFocus(), true
+		})
+		if showSubtitles {
+			p.settingsValueRow(playbackPrefSubtitles, "captions", l.Subtitles, "", p.playbackSubtitlePrefLabel(prefs.Subtitle), func() {
+				v.playbackUI.pickerKind = playbackSettingSubtitles
+				p.State.Push(app.Route{Page: app.PlaybackSettingPicker, Section: "playback"})
+				p.State.Focus, v.reveal = v.playbackPickerInitialFocus(), true
+			})
 		}
-	})
-	p.settingsToggleRow(c, playbackPrefAudioScreensaver, "moon", l.AudioScreensaver, l.AudioScreensaverNote, prefs.AllowAudioScreensaver, func() {
-		if v.PlaybackSettings != nil {
-			if err := v.PlaybackSettings.Update(func(cfg *app.PlaybackPreferences) { cfg.AllowAudioScreensaver = !cfg.AllowAudioScreensaver }); err != nil {
-				v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+		p.settingsToggleRow(playbackPrefAutoplay, "skip-forward", l.Autoplay, l.AutoplayNote, prefs.Autoplay, func() {
+			if v.PlaybackSettings != nil {
+				if err := v.PlaybackSettings.Update(func(cfg *app.PlaybackPreferences) { cfg.Autoplay = !cfg.Autoplay }); err != nil {
+					v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+				}
 			}
-		}
+		})
+		p.settingsToggleRow(playbackPrefAudioScreensaver, "moon", l.AudioScreensaver, l.AudioScreensaverNote, prefs.AllowAudioScreensaver, func() {
+			if v.PlaybackSettings != nil {
+				if err := v.PlaybackSettings.Update(func(cfg *app.PlaybackPreferences) { cfg.AllowAudioScreensaver = !cfg.AllowAudioScreensaver }); err != nil {
+					v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+				}
+			}
+		})
 	})
 }
 
 type playbackSettingPickerPage struct{}
 
-func (playbackSettingPickerPage) Render(c *ui.Context, p *PageContext) {
+func (playbackSettingPickerPage) Render(p *PageContext) {
 	v := p.host
-	title, rawChoices := v.playbackChoices(v.playbackUI.pickerKind)
-	choices := make([]settingsPickerChoice, len(rawChoices))
-	for i, choice := range rawChoices {
-		apply := choice.apply
-		choices[i] = settingsPickerChoice{
-			id:       playbackPickerOptionID(i),
-			label:    choice.label,
-			selected: choice.selected,
-			onSelect: func() {
-				if v.PlaybackSettings != nil {
-					if err := v.PlaybackSettings.Update(apply); err != nil {
-						v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+	ui.Dynamic(func() {
+		v.playbackPrefsSig.Get()
+		v.themeSig.Get()
+		v.localeSig.Get()
+		p.Theme = v.Theme
+		title, rawChoices := v.playbackChoices(v.playbackUI.pickerKind)
+		choices := make([]settingsPickerChoice, len(rawChoices))
+		for i, choice := range rawChoices {
+			apply := choice.apply
+			choices[i] = settingsPickerChoice{
+				id:       playbackPickerOptionID(i),
+				label:    choice.label,
+				selected: choice.selected,
+				onSelect: func() {
+					if v.PlaybackSettings != nil {
+						if err := v.PlaybackSettings.Update(apply); err != nil {
+							v.showSettingsFeedback(p.Assets.Text.SaveFailed)
+						}
 					}
-				}
-				p.State.Back()
-			},
+					p.State.Back()
+				},
+			}
 		}
-	}
-	p.renderSettingsPickerDrawer(c, "PLAYBACK \u00b7 PREFERENCES", title, choices)
+		p.renderSettingsPickerDrawer("PLAYBACK \u00b7 PREFERENCES", title, choices)
+	})
 }

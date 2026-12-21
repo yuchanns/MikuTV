@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/player"
@@ -32,13 +33,13 @@ func TestPlaybackPopoverColors(t *testing.T) {
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.player.panel = playerQuality
 	density := 60
-	tester := ui.NewTester(func(c *ui.Context) {
-		view.focus.begin(c)
-		page := view.context(state.Location, true, 320, 160)
-		ui.Column(c).FillWidth().Children(func() {
-			page.playbackOption(c, playbackOptionID(playerQuality, "hdr"), "HDR",
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		page := view.context(state.Location, nil, true, 320, 160)
+		ui.Column().Style(style.Width(style.Fill)).Children(func() {
+			page.playbackOption(playbackOptionID(playerQuality, "hdr"), "HDR",
 				page.playbackLimitLabel(provider.PlaybackMembership, false), false, func() {})
-			page.playbackSlider(c, "density", "Density", density, 10, func(next int) { density = next })
+			page.playbackSlider("density", "Density", density, 10, func(next int) { density = next })
 		})
 	}, 320, 160)
 	requireColor := func(frame *image.RGBA, area image.Rectangle, color theme.Color) {
@@ -101,23 +102,25 @@ func TestSubtitleKeepsPlayerControlFocus(t *testing.T) {
 		}},
 	}
 
-	var frame *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) {
-		frame = c
-		view.focus.begin(c)
-		page := view.context(state.Location, true, 1920, 1080)
-		page.playbackTextLayers(c, clock)
-		page.playbackControls(c, clock, playbackItem{})
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		page := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+		ui.Dynamic(func() {
+			view.pbOverlaySig.Get()
+			page.playbackTextLayers(clock)
+		})
+		page.playbackControls(clock, playbackItem{})
 	}, 1920, 1080)
 	tester.Frame()
-	if focus := ui.FocusedValue(frame, &state.Focus); focus != playerSubtitles {
+	if focus := view.FocusedID(); focus != playerSubtitles {
 		t.Fatalf("focus before the cue = %q", focus)
 	}
 	control := view.focus.item(playerSubtitles).elementID
 
 	view.player.content.cues = []provider.SubtitleCue{{Start: 2, End: 8, Text: "Subtitle preview"}}
+	view.NotifyPlaybackText()
 	tester.Frame()
-	if focus := ui.FocusedValue(frame, &state.Focus); focus != playerSubtitles {
+	if focus := view.FocusedID(); focus != playerSubtitles {
 		t.Fatalf("focus while showing the cue = %q", focus)
 	}
 	if got := view.focus.item(playerSubtitles).elementID; got != control {
@@ -305,7 +308,7 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 	view.Playback = app.NewPlayback(view.Catalog, player.Engine{
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
-	}, nil, func(fn func()) { deliveries <- fn }, func() {})
+	}, nil, func(fn func()) { deliveries <- fn }, func() { view.NotifyPlayback() })
 	defer view.Playback.Close()
 
 	ref := provider.MediaRef{EntryID: entries[0].ID, Kind: provider.Video, ID: "BV1multi"}
@@ -321,20 +324,21 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 	}
 	view.videoDetail.item = item
 	view.videoDetail.part = 0
-	pageCtx := view.context(state.Location, true, 1920, 1080)
+	pageCtx := view.context(state.Location, nil, true, 1920, 1080)
 	source.plans <- provider.PlaybackPlan{PartID: "p1", Duration: 100, Access: provider.VideoAccessGranted}
 	pageCtx.startDetailPlayback(item, nil)
 	deliver()
 
-	tester := ui.NewTester(func(c *ui.Context) {
-		view.focus.begin(c)
-		p := view.context(state.Location, true, 1920, 1080)
-		playbackPage{}.Render(c, p)
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		p := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+		playbackPage{}.Render(p)
 	}, 1920, 1080)
 
 	// Part 1 ends while a modal overlay is open: must defer until overlay closes.
 	view.player.content.chooser = &playerFavoriteChooser{}
 	clock.Ended, clock.Position = true, 100
+	view.NotifyPlayback()
 	tester.Frame()
 	if view.player.index != 0 {
 		t.Fatalf("advanced while favorite overlay was open: index=%d", view.player.index)
@@ -344,6 +348,7 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 	view.player.content.chooser = nil
 	view.player.panel = playerInfo
 	source.plans <- provider.PlaybackPlan{PartID: "p2", Duration: 120, Access: provider.VideoAccessGranted}
+	view.NotifyPlayback()
 	tester.Frame()
 	if view.player.index != 1 || view.player.panel != "" || view.videoDetail.part != 1 {
 		t.Fatalf("did not auto-advance to episode 2 cleanly: index=%d panel=%q detailPart=%d",
@@ -357,6 +362,7 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 
 	// Last episode ending must stop on ended feedback instead of advancing.
 	clock.Ended, clock.Position = true, 120
+	view.NotifyPlayback()
 	tester.Frame()
 	if view.player.index != 1 || view.player.feedback != playbackFeedbackEnded {
 		t.Fatalf("last episode did not stay on ended screen: index=%d feedback=%v", view.player.index, view.player.feedback)
@@ -369,6 +375,7 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 	deliver()
 	view.Playback.StartPreview()
 	clock.Ended, clock.Position = true, 180
+	view.NotifyPlayback()
 	tester.Frame()
 	if view.player.index != 0 || !playbackPreviewEnded(view.Playback.State()) {
 		t.Fatalf("trial preview end skipped episode: index=%d ended=%t", view.player.index, playbackPreviewEnded(view.Playback.State()))
@@ -437,10 +444,13 @@ func TestPlaybackNetworkSpeedFormattingAndTopRightRender(t *testing.T) {
 
 	topRight := image.Rect(1600, 55, 1850, 115)
 	pbState := app.PlaybackState{Loading: true, BytesPerSecond: 8.6 * 1024 * 1024}
-	tester := ui.NewTester(func(c *ui.Context) {
-		view.focus.begin(c)
-		p := view.context(state.Location, true, 1920, 1080)
-		p.playbackFeedbackScreen(c, playbackFeedbackBuffering, pbState, "")
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		ui.Dynamic(func() {
+			view.pbPulseSig.Get()
+			p := view.context(state.Location, nil, true, 1920, 1080)
+			p.playbackFeedbackScreen(playbackFeedbackBuffering, pbState, "")
+		})
 	}, 1920, 1080)
 	tester.Frame()
 	wantNormal := theme.Over(view.Theme.Colors.Accent.Soft.WithAlpha(0xe6), view.Theme.Colors.Surface.Canvas)
@@ -452,6 +462,7 @@ func TestPlaybackNetworkSpeedFormattingAndTopRightRender(t *testing.T) {
 	view.player.speedSince = view.player.speedSince.Add(-3 * time.Second)
 	view.player.speedSampleAt = time.Time{}
 	pbState.BytesPerSecond = 0
+	view.NotifyPlayback()
 	tester.Frame()
 	wantWarn := theme.Over(view.Theme.Colors.Status.Warning.Foreground.WithAlpha(0xe6), view.Theme.Colors.Surface.Canvas)
 	if !hasColor(tester.Image(), topRight, wantWarn) {
@@ -502,7 +513,7 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
 		SetRate:  func(float64) {},
-	}, nil, func(fn func()) { deliveries <- fn }, func() {})
+	}, nil, func(fn func()) { deliveries <- fn }, func() { view.NotifyPlayback() })
 	defer view.Playback.Close()
 
 	plan4K := provider.PlaybackPlan{
@@ -528,7 +539,7 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 		},
 	}
 	source.plans <- plan4K
-	view.context(state.Location, true, 1920, 1080).startDetailPlayback(item, nil)
+	view.context(state.Location, nil, true, 1920, 1080).startDetailPlayback(item, nil)
 	deliver()
 
 	// Auto mode: openPanel focuses Auto ("player/quality/").
@@ -536,10 +547,10 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 	if got := view.State.Focus; got != playbackOptionID(playerQuality, "") {
 		t.Fatalf("Auto quality panel focus = %q, want %q", got, playbackOptionID(playerQuality, ""))
 	}
-	tester := ui.NewTester(func(c *ui.Context) {
-		view.focus.begin(c)
-		p := view.context(state.Location, true, 1920, 1080)
-		playbackPage{}.Render(c, p)
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		p := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+		playbackPage{}.Render(p)
 	}, 1920, 1080)
 	tester.Frame()
 	if !tester.Focused(assets.Text.Playback.Auto) {
@@ -551,6 +562,7 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 	view.Playback.ChooseQuality("80")
 	deliver()
 	view.player.openPanel(view, playerQuality)
+	view.NotifyPlayback()
 	if got := view.State.Focus; got != playbackOptionID(playerQuality, "80") {
 		t.Fatalf("Locked quality panel focus = %q, want %q", got, playbackOptionID(playerQuality, "80"))
 	}
@@ -559,15 +571,18 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 		t.Fatal("expected 1080P option to be focused in Locked mode")
 	}
 	view.player.closePanel(view)
+	view.NotifyPlayback()
 
 	// Near end of Episode 1 (15s remaining), Render triggers PreloadNext for Episode 2.
 	source.plans <- planEp2
 	clock.Position = 85
+	view.NotifyPlayback()
 	tester.Frame()
 	deliver() // delivers PreloadNext completion for p2
 
 	// When Episode 1 finishes naturally, auto-advance consumes preloaded p2 synchronously with no extra resolve.
 	clock.Ended, clock.Position = true, 100
+	view.NotifyPlayback()
 	tester.Frame()
 	if view.player.index != 1 || view.Playback.State().Target.PartID != "p2" || view.Playback.State().Loading {
 		t.Fatalf("auto-advance did not immediately consume preloaded episode 2: index=%d state=%+v",
@@ -603,16 +618,14 @@ func TestPlaybackQualityButtonAutoSizesSingleLineForLongLabels(t *testing.T) {
 		}},
 	}
 
-	var frame *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) {
-		frame = c
-		view.focus.begin(c)
-		page := view.context(state.Location, true, 1920, 1080)
-		page.playbackControls(c, clock, playbackItem{})
+	tester := ui.NewTester(func() {
+		view.focus.begin()
+		page := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+		page.playbackControls(clock, playbackItem{})
 	}, 1920, 1080)
 	tester.Frame()
 
-	bounds := frame.CommittedBounds(view.focus.item(playerQuality).elementID)
+	bounds := view.focus.item(playerQuality).bounds()
 	if bounds.W <= 110 || bounds.W > 260 {
 		t.Fatalf("quality button width = %.1f, expected auto-sized width in (110, 260]", bounds.W)
 	}
@@ -635,7 +648,7 @@ func TestPlaybackSourceUnavailableDialogDoesNotShowQualityMessage(t *testing.T) 
 		t.Fatal(err)
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 
 	dialog := page.playbackAccessDialogFor(app.PlaybackState{
 		Limit: provider.PlaybackSource,
@@ -715,7 +728,7 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 		},
 	}
 	startAt := 60.0
-	view.context(state.Location, true, 1920, 1080).openPlayback([]playbackItem{{item: item, partID: "p1"}}, 0, true, &startAt)
+	view.context(state.Location, nil, true, 1920, 1080).openPlayback([]playbackItem{{item: item, partID: "p1"}}, 0, true, &startAt)
 	deliver()
 	view.Playback.SetRate(1.25)
 
@@ -723,7 +736,8 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	view.player.visible = false
 	state.Focus, view.reveal = playerWake, true
 
-	tester := ui.NewTester(view.Render, 1920, 1080)
+	var frame *ui.Context
+	tester := ui.NewTester(func() { frame = ui.Current(); view.Render() }, 1920, 1080)
 	tester.Frame()
 
 	// 1. Single tap Right -> immediate +10s quick skip (70s), controls remain hidden.
@@ -732,13 +746,13 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	if view.player.visible || view.player.trick.rate != 0 || math.Abs(clock.Position-70) > 0.1 {
 		t.Fatalf("single Right tap failed: visible=%t trick=%.1f pos=%.1f", view.player.visible, view.player.trick.rate, clock.Position)
 	}
-	if !view.player.trick.hudVisible(tester.Now()) {
+	if !view.player.trick.hudVisible(frame.Now()) {
 		t.Fatal("expected quick-skip HUD to be visible right after single tap")
 	}
 
 	// 2. Wait >1.5s -> quick-skip HUD fades; next Right tap is another single +10s (80s), not 2x.
 	tester.Advance(1600 * time.Millisecond)
-	if view.player.trick.hudVisible(tester.Now()) {
+	if view.player.trick.hudVisible(frame.Now()) {
 		t.Fatal("expected quick-skip HUD to auto-hide after 1.5s")
 	}
 	tester.Key(0, ui.KeyRight)
@@ -840,7 +854,7 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	posBeforeHold := clock.Position
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
-	if !view.handlePlaybackTrickKey(ui.InputEvent{Key: ui.KeyRight, Repeat: true}) {
+	if !view.handlePlaybackTrickKey(ui.KeyEvent{Key: ui.KeyRight, Repeat: true}) {
 		t.Fatal("expected hidden hold Right repeat to be handled")
 	}
 	tester.Frame()
@@ -852,7 +866,7 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 		t.Fatalf("hidden hold Right scrub position = %.1f, want %.1f", view.player.scrubPosition, posBeforeHold+20)
 	}
 	// Further repeat keeps scrubbing slowly without triggering 2x.
-	if !view.handlePlaybackTrickKey(ui.InputEvent{Key: ui.KeyRight, Repeat: true}) {
+	if !view.handlePlaybackTrickKey(ui.KeyEvent{Key: ui.KeyRight, Repeat: true}) {
 		t.Fatal("expected timeline hold Right repeat to be handled")
 	}
 	tester.Frame()
@@ -1006,7 +1020,7 @@ func TestPlaybackCreatorAvatarFocusAndCapabilityGating(t *testing.T) {
 		Creator: creator,
 	}
 	source.plans <- provider.PlaybackPlan{PartID: "p1", Duration: 120, Access: provider.VideoAccessGranted}
-	view.context(state.Location, true, 1920, 1080).openPlayback([]playbackItem{{item: item, partID: "p1"}}, 0, true, nil)
+	view.context(state.Location, nil, true, 1920, 1080).openPlayback([]playbackItem{{item: item, partID: "p1"}}, 0, true, nil)
 	(<-deliveries)()
 	view.player.visible = true
 	state.Focus, view.reveal = playerInfo, true
@@ -1055,10 +1069,10 @@ func TestPlaybackCreatorAvatarFocusAndCapabilityGating(t *testing.T) {
 	noCreatorView.Playback = app.NewPlayback(noCreatorView.Catalog, player.Engine{}, nil, func(func()) {}, func() {})
 	noCreatorView.player.visible = true
 	noCreatorState.Focus = playerInfo
-	tester2 := ui.NewTester(func(c *ui.Context) {
-		noCreatorView.focus.begin(c)
-		p := noCreatorView.context(noCreatorState.Location, true, 1920, 1080)
-		p.playbackControls(c, app.PlaybackState{Clock: player.Status{HasFrame: true}, Duration: 60}, playbackItem{item: item})
+	tester2 := ui.NewTester(func() {
+		noCreatorView.focus.begin()
+		p := noCreatorView.context(noCreatorState.Location, noCreatorView.focus.currentScope(), true, 1920, 1080)
+		p.playbackControls(app.PlaybackState{Clock: player.Status{HasFrame: true}, Duration: 60}, playbackItem{item: item})
 	}, 1920, 1080)
 	tester2.Frame()
 	if noCreatorView.focus.item(playerCreator) != nil {

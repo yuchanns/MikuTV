@@ -151,7 +151,11 @@ func (c *Catalog) loadArtwork(work *catalogArtwork) {
 				work.trim()
 				c.loadArtwork(work)
 				if ready && wanted {
-					c.changed()
+					if c.artworkChanged != nil {
+						c.artworkChanged()
+					} else if c.changed != nil {
+						c.changed()
+					}
 				}
 			})
 		}()

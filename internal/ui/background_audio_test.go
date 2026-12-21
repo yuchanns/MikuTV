@@ -120,7 +120,12 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		}
 	}
 
-	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {})
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
 	catalog.Open(entries[0])
 
 	var fullscreenLog []bool
@@ -136,10 +141,14 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		Fullscreen:        func(active bool) { fullscreenLog = append(fullscreenLog, active) },
 		SetNowPlaying:     func(info player.NowPlayingInfo) { lastNowPlaying = info },
 		SetRemoteHandlers: func(h player.RemoteHandlers) { remoteHandlers = h },
-	}, nil, func(fn func()) { queue <- fn }, func() {})
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
 
 	prefs := app.NewPlaybackSettings(nil, nil)
-	view := newTestView(t, Options{
+	view = newTestView(t, Options{
 		State:            state,
 		Catalog:          catalog,
 		PlaybackSettings: prefs,
@@ -161,12 +170,12 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		for range n {
 			time.Sleep(20 * time.Millisecond)
 			drain()
-			tester.Frame()
+			tester.Advance(60 * time.Millisecond)
 		}
 	}
 
 	// Open a 2-track audio playlist.
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	tracks := []playbackItem{
 		{item: provider.MediaItem{
 			Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "track-1"},
@@ -225,6 +234,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Expanding rail and scrolling onto rail/now-playing must NOT navigate away.
 	state.Focus, state.Area, view.reveal = railNowPlaying, app.NavigationArea, true
+	view.Notify()
 	view.selectRailFocus(railNowPlaying)
 	if state.Page != app.Home {
 		t.Fatalf("scrolling over rail/now-playing must not navigate, got %s", state.Page)
@@ -244,6 +254,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Pressing KeySpace (tvOS Siri Remote Play/Pause) toggles background playback cleanly.
 	state.Focus, state.Area, view.reveal = homePlayAction, app.ContentArea, true
+	view.Notify()
 	tester.Frame()
 	if !pb.State().Playing {
 		t.Fatal("expected audio playing before Play/Pause press")
@@ -300,7 +311,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 		t.Fatal("expected background audio active before starting new video")
 	}
 	clock.AudioOnly = false
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() {
 		page.openPlayback([]playbackItem{{item: provider.MediaItem{
 			Ref:   provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "vid-1"},
@@ -323,7 +334,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 
 	// Verify entry switch also hard-closes background audio and clears NowPlaying.
 	clock.AudioOnly = true
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() { page.openPlayback(tracks, 0, true, nil) })
 	pump(6)
 	view.goBack()
@@ -352,7 +363,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 			Title: "Mixed Video Item",
 		}},
 	}
-	page = view.context(state.Location, true, 1920, 1080)
+	page = view.context(state.Location, nil, true, 1920, 1080)
 	view.dispatch(func() { page.openPlayback(mixed, 0, true, nil) })
 	pump(6)
 	view.goBack() // hide HUD
@@ -367,5 +378,151 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	pump(6)
 	if pb.Active() || view.HasBackgroundAudio() {
 		t.Fatalf("mixed background advance into video must close cleanly, active=%v bg=%v", pb.Active(), view.HasBackgroundAudio())
+	}
+}
+
+func TestPlaybackNowPlayingSteadyAndBufferingBackdropGuard(t *testing.T) {
+	assets, err := LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := NewPages(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := provider.Capabilities{
+		provider.BrowseCatalog,
+		provider.GetCatalogItem,
+		provider.ResolvePlayback,
+	}
+	entries := []app.Entry{{ID: "demo", SourceID: "demo", Name: "Demo", Capabilities: caps}}
+	state, err := app.NewState(entries, "demo", pages.Routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &bgAudioTestSession{}
+	queue := make(chan func(), 32)
+	drain := func() {
+		for {
+			select {
+			case fn := <-queue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+	var view *View
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, notify)
+	catalog.Open(entries[0])
+
+	var blurCalls []float32
+	var nowPlayingCalls []player.NowPlayingInfo
+	clock := player.Status{HasFrame: false, Buffering: true, Position: 0, Duration: 180}
+
+	pb := app.NewPlayback(catalog, player.Engine{
+		Open:          func(string, float64) bool { return true },
+		SetRate:       func(float64) {},
+		Stop:          func() {},
+		Snapshot:      func() player.Status { return clock },
+		BackdropBlur:  func(r float32) bool { blurCalls = append(blurCalls, r); return r > 0 && clock.HasFrame },
+		SetNowPlaying: func(info player.NowPlayingInfo) { nowPlayingCalls = append(nowPlayingCalls, info) },
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
+
+	prefs := app.NewPlaybackSettings(nil, nil)
+	view = newTestView(t, Options{
+		State:            state,
+		Catalog:          catalog,
+		PlaybackSettings: prefs,
+		Pages:            pages,
+		Assets:           assets,
+		Theme:            theme.Default(),
+	})
+	view.Playback = pb
+	pb.SetPreferences(prefs)
+	view.SyncEntry()
+	t.Cleanup(func() {
+		pb.Close()
+		catalog.Close()
+	})
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	pump := func(n int) {
+		for range n {
+			time.Sleep(15 * time.Millisecond)
+			drain()
+			tester.Advance(60 * time.Millisecond)
+		}
+	}
+
+	page := view.context(state.Location, nil, true, 1920, 1080)
+	view.dispatch(func() {
+		page.openPlayback([]playbackItem{{item: provider.MediaItem{
+			Ref:   provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "vid-1"},
+			Title: "Steady Video",
+		}}}, 0, false, nil)
+	})
+	pump(4)
+
+	// Before first frame arrives, buffering feedback must never arm BackdropBlur(16).
+	for _, r := range blurCalls {
+		if r > 0 {
+			t.Fatalf("unexpected non-zero BackdropBlur %.1f before HasFrame=true: %v", r, blurCalls)
+		}
+	}
+
+	// Steady 1x playback over 10s must not repeatedly push SetNowPlaying.
+	clock.HasFrame = true
+	clock.Buffering = false
+	clock.Position = 10
+	base := time.Now()
+	pb.Tick(base)
+	view.syncNowPlaying(base)
+	steadyStart := len(nowPlayingCalls)
+	if steadyStart == 0 || nowPlayingCalls[steadyStart-1].Rate != 1 {
+		t.Fatalf("expected active NowPlaying rate=1, got %+v", nowPlayingCalls)
+	}
+	for sec := 1; sec <= 10; sec++ {
+		clock.Position = 10 + float64(sec)
+		now := base.Add(time.Duration(sec) * time.Second)
+		pb.Tick(now)
+		view.syncNowPlaying(now)
+	}
+	if len(nowPlayingCalls) != steadyStart {
+		t.Fatalf("steady playback spammed SetNowPlaying %d extra times", len(nowPlayingCalls)-steadyStart)
+	}
+
+	// An actual seek jump (>2s drift) must immediately resync NowPlaying.
+	clock.Position = 42
+	jumpNow := base.Add(11 * time.Second)
+	pb.Tick(jumpNow)
+	view.syncNowPlaying(jumpNow)
+	if len(nowPlayingCalls) != steadyStart+1 || nowPlayingCalls[len(nowPlayingCalls)-1].Elapsed != 42 {
+		t.Fatalf("expected seek drift to resync NowPlaying at 42s, got %+v", nowPlayingCalls[steadyStart:])
+	}
+
+	// Mid-playback stall flips NowPlaying rate to 0, then restores 1 on recovery.
+	clock.Buffering = true
+	stallNow := base.Add(12 * time.Second)
+	pb.Tick(stallNow)
+	view.syncNowPlaying(stallNow)
+	if len(nowPlayingCalls) != steadyStart+2 || nowPlayingCalls[len(nowPlayingCalls)-1].Rate != 0 {
+		t.Fatalf("expected buffering stall to set NowPlaying rate=0, got %+v", nowPlayingCalls[steadyStart:])
+	}
+	clock.Buffering = false
+	resumeNow := base.Add(14 * time.Second)
+	pb.Tick(resumeNow)
+	view.syncNowPlaying(resumeNow)
+	if len(nowPlayingCalls) != steadyStart+3 || nowPlayingCalls[len(nowPlayingCalls)-1].Rate != 1 {
+		t.Fatalf("expected recovery to restore NowPlaying rate=1, got %+v", nowPlayingCalls[steadyStart:])
 	}
 }

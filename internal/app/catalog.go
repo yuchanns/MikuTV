@@ -34,25 +34,28 @@ func (s CatalogSnapshot) CanLoadMore() bool {
 // Catalog is owned by the application thread. Only the session call runs
 // in a worker, and its result reenters through post before reading state.
 type Catalog struct {
-	open       func(string) provider.Session
-	post       func(func())
-	changed    func()
-	entryID    string
-	entryGen   uint64
-	sessionGen uint64
-	session    provider.Session
-	canBrowse  bool
-	canReport  bool
-	collection string
-	filter     string
-	pending    context.CancelFunc
-	request    provider.BrowseRequest
-	snapshot   CatalogSnapshot
+	open           func(string) provider.Session
+	post           func(func())
+	changed        func()
+	artworkChanged func()
+	entryID        string
+	entryGen       uint64
+	sessionGen     uint64
+	session        provider.Session
+	canBrowse      bool
+	canReport      bool
+	collection     string
+	filter         string
+	pending        context.CancelFunc
+	request        provider.BrowseRequest
+	snapshot       CatalogSnapshot
 
 	artwork, backdrops *catalogArtwork
 }
 
 func (c *Catalog) CanReportPlayback() bool { return c.canReport }
+
+func (c *Catalog) SetOnArtworkChange(fn func()) { c.artworkChanged = fn }
 
 func NewCatalog(open func(string) provider.Session, post func(func()), changed func()) *Catalog {
 	return &Catalog{open: open, post: post, changed: changed}

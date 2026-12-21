@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -69,9 +70,14 @@ func (t *playbackTrickState) reset() {
 	*t = playbackTrickState{}
 }
 
-func (s *playbackView) trickNow() time.Time {
-	if !s.lastFrameAt.IsZero() {
-		return s.lastFrameAt
+func (v *View) trickNow() time.Time {
+	if v != nil && v.clockNow != nil {
+		if t := v.clockNow(); !t.IsZero() {
+			return t
+		}
+	}
+	if v != nil && !v.player.lastFrameAt.IsZero() {
+		return v.player.lastFrameAt
 	}
 	return time.Now()
 }
@@ -120,7 +126,7 @@ func (v *View) canPlaybackTrick(state app.PlaybackState) bool {
 	return !playbackBlocking(state) && !s.content.overlay() && s.panel == ""
 }
 
-func (v *View) handlePlaybackTrickKey(event ui.InputEvent) bool {
+func (v *View) handlePlaybackTrickKey(event ui.KeyEvent) bool {
 	if v.Playback == nil || !v.Playback.Active() {
 		return false
 	}
@@ -219,7 +225,7 @@ func (v *View) handleHiddenPlaybackSeek(dir int, repeat bool) {
 	if !v.canPlaybackTrick(state) {
 		return
 	}
-	now := s.trickNow()
+	now := v.trickNow()
 	if repeat {
 		startPos := state.Position
 		if !s.trick.skipAt.IsZero() && s.trick.skipDir == dir && now.Sub(s.trick.skipAt) <= trickSkipHUDDuration {
@@ -260,7 +266,7 @@ func (v *View) handleTimelinePlaybackSeek(dir int, repeat bool) {
 	if !v.canPlaybackTrick(state) {
 		return
 	}
-	now := s.trickNow()
+	now := v.trickNow()
 	s.hideAt = now.Add(playerIdle)
 	if repeat {
 		s.trick.scrubHeld = true
@@ -307,7 +313,7 @@ func (v *View) stepPlaybackTrick(dir int) {
 		return
 	}
 	state := v.Playback.State()
-	now := s.trickNow()
+	now := v.trickNow()
 	prev := s.trick.rate
 	next := nextTrickRate(prev, dir)
 	if next == 0 {
@@ -350,17 +356,17 @@ func (v *View) exitPlaybackTrick(resume bool) {
 	}
 }
 
-func (v *View) tickPlaybackTrick(c *ui.Context, now time.Time, state app.PlaybackState, liveMode bool) {
+func (v *View) tickPlaybackTrick(now time.Time, state app.PlaybackState, liveMode bool) (bool, time.Duration) {
 	s := &v.player
 	if !s.trick.active() && s.trick.skipUntil.IsZero() {
-		return
+		return false, 0
 	}
 	if liveMode || !v.canPlaybackTrick(state) {
 		if s.trick.active() && v.Playback != nil && v.Playback.Active() {
 			v.Playback.SetTrickRate(0)
 		}
 		s.trick.reset()
-		return
+		return false, 0
 	}
 	if s.trick.active() {
 		if s.trick.scanning() {
@@ -378,12 +384,12 @@ func (v *View) tickPlaybackTrick(c *ui.Context, now time.Time, state app.Playbac
 			if s.trick.position <= 0 {
 				s.trick.position = 0
 				v.exitPlaybackTrick(s.trick.wasPlaying)
-				return
+				return false, 0
 			}
 			if state.Duration > 0 && s.trick.position >= state.Duration {
 				s.trick.position = max(0, state.Duration-0.5)
 				v.exitPlaybackTrick(s.trick.wasPlaying)
-				return
+				return false, 0
 			}
 			if !state.Clock.Seeking &&
 				(s.trick.lastSeekAt.IsZero() || now.Sub(s.trick.lastSeekAt) >= trickSeekInterval) &&
@@ -392,19 +398,17 @@ func (v *View) tickPlaybackTrick(c *ui.Context, now time.Time, state app.Playbac
 				s.trick.lastSeekPos = s.trick.position
 				v.Playback.Seek(s.trick.position)
 			}
-			c.AnimationFrame()
-			return
+			return true, 0
 		}
 		s.trick.position = state.Position
-		c.After(100 * time.Millisecond)
-		return
+		return false, 100 * time.Millisecond
 	}
 	if !now.Before(s.trick.skipUntil) {
 		s.trick.skipUntil = time.Time{}
-		return
+		return false, 0
 	}
 	remaining := s.trick.skipUntil.Sub(now)
-	c.After(min(remaining, 160*time.Millisecond))
+	return false, min(remaining, 160*time.Millisecond)
 }
 
 func (s *playbackTrickState) displayPosition(state app.PlaybackState) float64 {
@@ -414,7 +418,7 @@ func (s *playbackTrickState) displayPosition(state app.PlaybackState) float64 {
 	return state.Position
 }
 
-func (p *PageContext) playbackTrickHUD(c *ui.Context, state app.PlaybackState, now time.Time) {
+func (p *PageContext) playbackTrickHUD(state app.PlaybackState, now time.Time) {
 	s, colors, text := &p.host.player, p.Theme.Colors, p.Assets.Text.Playback
 	if !s.trick.hudVisible(now) {
 		return
@@ -449,39 +453,30 @@ func (p *PageContext) playbackTrickHUD(c *ui.Context, state app.PlaybackState, n
 	}
 	pillLeft := min(max(playerInset, thumbX-pillWidth/2), p.Width-playerInset-pillWidth)
 
-	ui.Box(c.Key("player-trick-scrim")).Absolute().Left(0).Right(0).Bottom(0).Height(180).IgnoreInput(true).
-		LinearGradient(ui.LinearGradient{
-			Angle: 180,
-			Stops: []ui.GradientStop{
-				{Color: ui.Transparent},
-				{At: 1, Color: withAlpha(colors.Overlay.PlayerBottom, 0xb0)},
-			},
-		})
+	ui.Box().Key("player-trick-scrim").Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(180), ui.GradientFill(ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: style.Transparent},
+			{At: 1, Color: withAlpha(colors.Overlay.PlayerBottom, 0xb0)},
+		},
+	})).IgnoreInput(true)
 
-	ui.Row(c.Key("player-trick-pill")).Absolute().Bottom(102).Left(pillLeft).Width(pillWidth).Height(40).
-		Gap(7).Radius(20).Center().Role(ui.RoleStatus).Label(dirLabel + " " + label).IgnoreInput(true).
+	ui.Row().Key("player-trick-pill").Style(style.Position(style.Absolute), style.Bottom(102), style.Left(pillLeft), style.Width(pillWidth), style.Height(40), style.Gap(7), style.Radius(20), style.Align(style.Center), style.Justify(style.Center), style.Background(withAlpha(colors.Overlay.PlayerBottom, 0xb8)), style.BorderWidth(1), style.BorderColor(withAlpha(colors.Playback.Foreground, 0x25))).Role(ui.RoleStatus).Label(dirLabel + " " + label).IgnoreInput(true).
 		Material(glass.Blur{Radius: 20}).
-		Background(withAlpha(colors.Overlay.PlayerBottom, 0xb8)).
-		Border(1, withAlpha(colors.Playback.Foreground, 0x25)).Children(func() {
-		ui.Icon(c, p.Assets.Icon(iconName)).Size(19, 19).TextColor(paint(colors.Accent.Soft))
-		ui.Text(c, label).FontSize(18).FontWeight(600).FontFeatures("tnum").
-			TextColor(paint(colors.Playback.Foreground))
-	})
-
-	ui.Column(c.Key("player-trick-bar")).Absolute().Bottom(44).Left(playerInset).Right(playerInset).Gap(11).IgnoreInput(true).Children(func() {
-		ui.Box(c).FillWidth().Height(8).Radius(4).Background(paint(colors.Playback.Track)).Children(func() {
-			ui.Box(c).Absolute().Left(0).Top(0).Height(8).Width(length * buffered).
-				Radius(4).Background(withAlpha(colors.Playback.Foreground, 0x26))
-			ui.Box(c).Absolute().Left(0).Top(0).Height(8).Width(length * progress).
-				Radius(4).Background(paint(colors.Playback.Progress))
-			ui.Box(c).Absolute().Left(length*progress-8).Top(-4).Size(16, 16).Radius(8).
-				Background(paint(colors.Playback.Foreground))
+		Children(func() {
+			ui.Icon(p.Assets.Icon(iconName)).Style(style.Width(19), style.Height(19), style.TextColor(paint(colors.Accent.Soft)))
+			ui.Text(label).Style(style.FontSize(18), style.FontWeight(600), style.FontFeatures("tnum"), style.TextColor(paint(colors.Playback.Foreground)))
 		})
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, playbackTime(pos)).FontSize(16).FontWeight(500).FontFeatures("tnum").
-				TextColor(paint(colors.Playback.Foreground))
-			ui.Text(c, playbackTime(duration)).FontSize(15).FontFeatures("tnum").
-				TextColor(paint(colors.Playback.Secondary))
+
+	ui.Column().Key("player-trick-bar").Style(style.Position(style.Absolute), style.Bottom(44), style.Left(playerInset), style.Right(playerInset), style.Gap(11)).IgnoreInput(true).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(8), style.Radius(4), style.Background(paint(colors.Playback.Track))).Children(func() {
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Height(8), style.Width(length*buffered), style.Radius(4), style.Background(withAlpha(colors.Playback.Foreground, 0x26)))
+			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Height(8), style.Width(length*progress), style.Radius(4), style.Background(paint(colors.Playback.Progress)))
+			ui.Box().Style(style.Position(style.Absolute), style.Left(length*progress-8), style.Top(-4), style.Radius(8), style.Background(paint(colors.Playback.Foreground)), style.Width(16), style.Height(16))
+		})
+		ui.Row().Style(style.Width(style.Fill), style.Justify(style.SpaceBetween), style.Align(style.Center)).Children(func() {
+			ui.Text(playbackTime(pos)).Style(style.FontSize(16), style.FontWeight(500), style.FontFeatures("tnum"), style.TextColor(paint(colors.Playback.Foreground)))
+			ui.Text(playbackTime(duration)).Style(style.FontSize(15), style.FontFeatures("tnum"), style.TextColor(paint(colors.Playback.Secondary)))
 		})
 	})
 }

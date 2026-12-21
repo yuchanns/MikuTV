@@ -115,19 +115,51 @@ func TestDynamicLicensesGenerationAndVersionAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read go.mod: %v", err)
 	}
-	want := parseGoModRequires(string(goModRaw))
+	goModReqs := parseGoModRequires(string(goModRaw))
+
+	// Independently resolve the non-main modules actually linked into the tvOS build
+	// (go.mod may also list indirect modules imported only by desktop build tags).
+	listCmd := exec.Command("go", "list", "-mod=vendor", "-tags=tvos,mygo_noinspector", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}}{{end}}{{end}}", ".", "./cmd/topshelf")
+	listCmd.Dir = repoRoot
+	listCmd.Env = append(os.Environ(), "GOOS=ios", "GOARCH=arm64", "CGO_ENABLED=1", "GOWORK=off", "GOFLAGS=-mod=vendor")
+	listOut, err := listCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list tvOS deps failed: %v\n%s", err, listOut)
+	}
+	want := make(map[string]struct {
+		version  string
+		indirect bool
+	})
+	for _, line := range strings.Split(string(listOut), "\n") {
+		modPath := strings.TrimSpace(line)
+		if modPath == "" {
+			continue
+		}
+		req, ok := goModReqs[modPath]
+		if !ok {
+			t.Fatalf("linked tvOS module %q not found in go.mod", modPath)
+		}
+		want[modPath] = req
+	}
+	for modPath, req := range goModReqs {
+		if !req.indirect {
+			if _, ok := want[modPath]; !ok {
+				t.Errorf("direct go.mod dependency %q missing from linked tvOS modules", modPath)
+			}
+		}
+	}
 
 	got := make(map[string]app.AboutDependency, len(deps))
 	for _, dep := range deps {
 		got[dep.Module] = dep
 	}
 	if len(got) != len(want) {
-		t.Fatalf("generated dependency count = %d, go.mod require count = %d", len(got), len(want))
+		t.Fatalf("generated dependency count = %d, linked tvOS module count = %d", len(got), len(want))
 	}
 	for modPath, req := range want {
 		dep, ok := got[modPath]
 		if !ok {
-			t.Errorf("go.mod module %q missing from dynamically generated licenses", modPath)
+			t.Errorf("linked tvOS module %q missing from dynamically generated licenses", modPath)
 			continue
 		}
 		if dep.Version != req.version {
@@ -278,12 +310,12 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 		t.Fatal("About page missing one of Licenses / Privacy / Project action buttons")
 	}
 	// Verify light appearance renders About page cleanly with light brand variant.
-	view.Theme = theme.DefaultLight()
+	view.SetTheme(theme.DefaultLight())
 	tester.Frame()
 	if !tester.HasText("MikuTV") {
 		t.Fatal("About page did not render cleanly under light appearance")
 	}
-	view.Theme = theme.Default()
+	view.SetTheme(theme.Default())
 	tester.Frame()
 
 	// 2. Open Open Source Licenses drawer and verify build, compact plugin license list (without plugin LICENSE bodies), and dynamic dependencies.
@@ -316,6 +348,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 
 	state.Focus = app.ShowLicenses
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
@@ -324,7 +357,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
-	if view.activeScroll == nil || view.activeScroll.Y <= 0 {
+	if view.activeScroll == nil || view.activeScroll.Y() <= 0 {
 		t.Fatal("Down key did not scroll license document")
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -336,6 +369,7 @@ func TestPluginLicenseExtractionAndAboutPageAndModals(t *testing.T) {
 	// 3. Open Project Home frameless QR modal and dismiss cleanly.
 	state.Focus = app.ShowProjectHome
 	view.reveal = true
+	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()

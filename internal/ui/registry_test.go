@@ -17,9 +17,9 @@ func TestRegisteredComponentsAndNestedOverlaysNeedNoShellCases(t *testing.T) {
 	screen, one, two := app.Route{Page: "extension-screen"}, app.Route{Page: "extension-dialog-one"}, app.Route{Page: "extension-dialog-two"}
 	open, first, second := app.FocusID("extension/open"), app.FocusID("extension/one"), app.FocusID("extension/two")
 	renderButton := func(label string, id app.FocusID, action func(*app.State)) Component {
-		return ComponentFunc(func(c *ui.Context, p *PageContext) {
+		return ComponentFunc(func(p *PageContext) {
 			p.region("extension", nil)
-			p.button(c, label, id, "extension", func() { action(p.State) })
+			p.button(label, id, "extension", func() { action(p.State) })
 		})
 	}
 	pages, err := NewPages(assets,
@@ -35,21 +35,20 @@ func TestRegisteredComponentsAndNestedOverlaysNeedNoShellCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default(), Version: "test"})
-	var context *ui.Context
-	tester := ui.NewTester(func(c *ui.Context) { context = c; view.Render(c) }, 1920, 1080)
+	tester := ui.NewTester(view.Render, 1920, 1080)
 	view.dispatch(func() { state.Navigate(screen) })
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Key(0, ui.KeyEnter)
-	if layers := state.Layers(); len(layers) != 3 || layers[0].Route != screen || ui.FocusedValue(context, &state.Focus) != second {
+	if layers := state.Layers(); len(layers) != 3 || layers[0].Route != screen || view.FocusedID() != second {
 		t.Fatalf("registered nested overlays did not render: %+v", layers)
 	}
 	tester.Key(0, ui.KeyEscape)
-	if state.Route != one || ui.FocusedValue(context, &state.Focus) != first {
+	if state.Route != one || view.FocusedID() != first {
 		t.Fatal("Back did not restore the first registered dialog")
 	}
 	tester.Key(0, ui.KeyEscape)
-	if state.Route != screen || ui.FocusedValue(context, &state.Focus) != open {
+	if state.Route != screen || view.FocusedID() != open {
 		t.Fatal("Back did not restore the registered caller")
 	}
 }
@@ -74,7 +73,7 @@ func TestMinimalSourceHidesUnsupportedModulesAndAllowsNonVideoKinds(t *testing.T
 	}
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.SyncEntry()
-	page := view.context(state.Location, true, 1920, 1080)
+	page := view.context(state.Location, nil, true, 1920, 1080)
 	movie := provider.MediaItem{
 		Ref:   provider.MediaRef{EntryID: "indie-cinema", Kind: provider.Movie, ID: "film-42"},
 		Title: "Independent Film",
