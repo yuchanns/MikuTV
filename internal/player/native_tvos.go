@@ -103,9 +103,9 @@ var (
 		seekToTime         func(objc.ID, objc.SEL, cmTime, cmTime, cmTime, objc.Block)
 		initDisplayCrit    func(objc.ID, objc.SEL, float32, uintptr) objc.ID
 		statusForKey       func(objc.ID, objc.SEL, objc.ID, *objc.ID) int64
-		setAudioCategory   func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, uintptr) bool
-		setAudioActive     func(objc.ID, objc.SEL, bool, uintptr) bool
-		setAudioActiveOpts func(objc.ID, objc.SEL, bool, uintptr, uintptr) bool
+		setAudioCategory   func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, *objc.ID) bool
+		setAudioActive     func(objc.ID, objc.SEL, bool, *objc.ID) bool
+		setAudioActiveOpts func(objc.ID, objc.SEL, bool, uintptr, *objc.ID) bool
 		getBool            func(objc.ID, objc.SEL) bool
 		getBoolObj         func(objc.ID, objc.SEL, objc.ID) bool
 		setBool            func(objc.ID, objc.SEL, bool)
@@ -172,6 +172,8 @@ var (
 		avAudioSessionInterruptionNotification    objc.ID
 		avAudioSessionInterruptionTypeKey         objc.ID
 		avAudioSessionInterruptionOptionKey       objc.ID
+		avAudioSessionRouteChangeNotification     objc.ID
+		avAudioSessionRouteChangeReasonKey        objc.ID
 		avMediaTypeAudio                          objc.ID
 		avMediaTypeVideo                          objc.ID
 		avMediaCharacteristicAudible              objc.ID
@@ -237,6 +239,7 @@ var (
 		selHandleItemStalled, selHandleAccessLog                    objc.SEL
 		selHandleModeSwitchStart, selHandleModeSwitchEnd            objc.SEL
 		selHandleModeSwitchSettings, selHandleAudioInterruption     objc.SEL
+		selHandleAudioRouteChange                                   objc.SEL
 
 		// Retained constant NSStrings.
 		strPlayable             objc.ID
@@ -403,6 +406,8 @@ func loadTVOSPlayer() error {
 			{avAudioLib, "AVAudioSessionInterruptionNotification", &n.avAudioSessionInterruptionNotification},
 			{avAudioLib, "AVAudioSessionInterruptionTypeKey", &n.avAudioSessionInterruptionTypeKey},
 			{avAudioLib, "AVAudioSessionInterruptionOptionKey", &n.avAudioSessionInterruptionOptionKey},
+			{avAudioLib, "AVAudioSessionRouteChangeNotification", &n.avAudioSessionRouteChangeNotification},
+			{avAudioLib, "AVAudioSessionRouteChangeReasonKey", &n.avAudioSessionRouteChangeReasonKey},
 			{avLib, "AVMediaTypeAudio", &n.avMediaTypeAudio},
 			{avLib, "AVMediaTypeVideo", &n.avMediaTypeVideo},
 			{avLib, "AVMediaCharacteristicAudible", &n.avMediaCharacteristicAudible},
@@ -557,6 +562,7 @@ func loadTVOSPlayer() error {
 		n.selHandleModeSwitchEnd = sel("handleModeSwitchEnd:")
 		n.selHandleModeSwitchSettings = sel("handleModeSwitchSettings:")
 		n.selHandleAudioInterruption = sel("handleAudioInterruption:")
+		n.selHandleAudioRouteChange = sel("handleAudioRouteChange:")
 
 		pool := n.poolPush()
 		defer n.poolPop(pool)
@@ -634,6 +640,11 @@ func loadTVOSPlayer() error {
 			{Cmd: n.selHandleAudioInterruption, Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
 				if p := lookupObserver(self); p != nil {
 					p.onAudioInterruption(note)
+				}
+			}},
+			{Cmd: n.selHandleAudioRouteChange, Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
+				if p := lookupObserver(self); p != nil {
+					p.onAudioRouteChange(note)
 				}
 			}},
 			{Cmd: sel("observeValueForKeyPath:ofObject:change:context:"), Fn: func(self objc.ID, _ objc.SEL, _, _, _ objc.ID, ctx uintptr) {
@@ -818,16 +829,7 @@ type tvosPlayer struct {
 	trace                  bool
 	errorCode              int64
 
-	audioMu               sync.Mutex
-	audioWorking          bool
-	audioDirty            bool
-	audioDesired          bool
-	audioDesiredMusicMode bool
-	audioForce            bool
-	audioSessionSet       bool
-	audioSessionOn        bool
-	audioSessionMusicMode bool
-	audioClosed           bool
+	audioSession *audioSessionCoordinator
 
 	remoteTargets      []remoteCommandTarget
 	nowPlayingArt      objc.ID
@@ -889,6 +891,17 @@ func newTVOSPlayer(window objc.ID) *tvosPlayer {
 		trace:                 os.Getenv("MIKUTV_NAV_TRACE") == "1",
 		lastTimeControlStatus: -1,
 	}
+	p.audioSession = newAudioSessionCoordinator(
+		p.applyAudioSessionOp,
+		func() {
+			runOnMain(func() {
+				if !p.destroyed {
+					p.applyRate()
+				}
+			})
+		},
+		defaultAudioDeactivateDelay,
+	)
 
 	pl := n.withObj(objc.ID(objc.GetClass("AVPlayer")), n.selPlayerWithItem, 0)
 	setRetained(&p.player, pl)
@@ -948,7 +961,9 @@ func newTVOSPlayer(window objc.ID) *tvosPlayer {
 	n.addObserverSel(center, n.selAddObserver, p.observer, n.selHandleModeSwitchEnd, n.avDisplayModeSwitchEndNotification, 0)
 	n.addObserverSel(center, n.selAddObserver, p.observer, n.selHandleModeSwitchSettings, n.avDisplayModeSwitchSettingsNotification, 0)
 	n.addObserverSel(center, n.selAddObserver, p.observer, n.selHandleAudioInterruption, n.avAudioSessionInterruptionNotification, 0)
+	n.addObserverSel(center, n.selAddObserver, p.observer, n.selHandleAudioRouteChange, n.avAudioSessionRouteChangeNotification, 0)
 	n.addKVO(p.layer, n.selAddKVO, p.observer, n.strReadyForDisplay, nsKeyValueObservingOptionNew, kvoContextToken)
+	p.audioSession.PrepareCategory()
 	return p
 }
 
@@ -958,9 +973,7 @@ func (p *tvosPlayer) destroy() {
 	}
 	n := &tvosNative
 	p.destroyed = true
-	p.audioMu.Lock()
-	p.audioClosed = true
-	p.audioMu.Unlock()
+	p.audioSession.Close()
 	if p.idleHeld {
 		p.idleGeneration++
 		p.idleHeld = false
@@ -1028,7 +1041,7 @@ func (p *tvosPlayer) setAudioOnly(audioOnly bool) {
 		}
 	}
 	p.applyIdle()
-	if p.fullscreen || p.preview || p.hasActiveAudioOnlyItem() {
+	if (p.fullscreen || p.preview || p.audioOnly) && (p.rate > 0 || (p.player != 0 && n.getObj(p.player, n.selCurrentItem) != 0)) {
 		p.setAudioSessionActive(true, false)
 	}
 }
@@ -1042,76 +1055,82 @@ func (p *tvosPlayer) setAllowScreensaver(allow bool) {
 }
 
 func (p *tvosPlayer) setAudioSessionActive(active, force bool) {
-	musicMode := p.audioOnly
-	p.audioMu.Lock()
-	if p.audioClosed {
-		p.audioMu.Unlock()
+	if active {
+		p.audioSession.RequestActive(p.audioOnly, force)
 		return
 	}
-	if !force && !p.audioWorking &&
-		((!p.audioSessionSet && !active) ||
-			(p.audioSessionSet && p.audioSessionOn == active && (!active || p.audioSessionMusicMode == musicMode))) {
-		p.audioMu.Unlock()
-		return
-	}
-	p.audioDesired = active
-	p.audioDesiredMusicMode = musicMode
-	if force {
-		p.audioForce = true
-	}
-	p.audioDirty = true
-	if !p.audioWorking {
-		p.audioWorking = true
-		go p.drainAudioSession()
-	}
-	p.audioMu.Unlock()
+	p.audioSession.RequestDeactivate(false)
 }
 
-func (p *tvosPlayer) drainAudioSession() {
+func nsErrorSummary(errObj objc.ID) string {
+	if errObj == 0 {
+		return "unknown error"
+	}
+	n := &tvosNative
+	domain := goString(n.getObj(errObj, n.selDomain))
+	code := n.getInt64(errObj, n.selCode)
+	desc := goString(n.getObj(errObj, n.selLocalizedDescription))
+	return fmt.Sprintf("domain=%q code=%d desc=%q", domain, code, desc)
+}
+
+func (p *tvosPlayer) applyAudioSessionOp(op audioSessionOp, musicMode bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	n := &tvosNative
-	for {
-		p.audioMu.Lock()
-		if p.audioClosed || !p.audioDirty {
-			p.audioWorking = false
-			p.audioMu.Unlock()
-			return
+	started := time.Now()
+	pool := n.poolPush()
+	defer n.poolPop(pool)
+
+	audio := n.getObj(objc.ID(objc.GetClass("AVAudioSession")), n.selSharedInstance)
+	if audio == 0 {
+		return fmt.Errorf("AVAudioSession sharedInstance returned nil")
+	}
+	switch op {
+	case audioSessionOpPrepare:
+		var errObj objc.ID
+		if !n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, n.avAudioSessionModeMoviePlayback, 0, &errObj) {
+			msg := nsErrorSummary(errObj)
+			log.Printf("player-audio-session: prepare setCategory failed (%s)", msg)
+			return fmt.Errorf("prepare setCategory: %s", msg)
 		}
-		want := p.audioDesired
-		wantMusicMode := p.audioDesiredMusicMode
-		force := p.audioForce
-		alreadySame := !force && ((!p.audioSessionSet && !want) || (p.audioSessionSet && p.audioSessionOn == want && (!want || p.audioSessionMusicMode == wantMusicMode)))
-		p.audioDirty = false
-		p.audioForce = false
-		p.audioMu.Unlock()
-		if alreadySame {
-			continue
-		}
-		started := time.Now()
-		pool := n.poolPush()
-		audio := n.getObj(objc.ID(objc.GetClass("AVAudioSession")), n.selSharedInstance)
-		if audio != 0 {
-			if want {
-				mode := n.avAudioSessionModeMoviePlayback
-				if wantMusicMode && n.avAudioSessionModeDefault != 0 {
-					mode = n.avAudioSessionModeDefault
-				}
-				n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, mode, 0, 0)
-				n.setAudioActive(audio, n.selSetActive, true, 0)
-			} else {
-				n.setAudioActiveOpts(audio, n.selSetActiveWithOptions, false, avAudioSessionDeactivateNotify, 0)
-			}
-		}
-		n.poolPop(pool)
-		p.audioMu.Lock()
-		p.audioSessionSet = true
-		p.audioSessionOn = want
-		p.audioSessionMusicMode = wantMusicMode
-		p.audioMu.Unlock()
 		if p.trace {
-			log.Printf("player-audio-session: active=%t musicMode=%t elapsed=%s", want, wantMusicMode, time.Since(started).Round(time.Microsecond))
+			log.Printf("player-audio-session: prepared category=Playback elapsed=%s", time.Since(started).Round(time.Microsecond))
 		}
+		return nil
+	case audioSessionOpActivate:
+		mode := n.avAudioSessionModeMoviePlayback
+		if musicMode && n.avAudioSessionModeDefault != 0 {
+			mode = n.avAudioSessionModeDefault
+		}
+		var catErr objc.ID
+		if !n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, mode, 0, &catErr) {
+			msg := nsErrorSummary(catErr)
+			log.Printf("player-audio-session: setCategory failed musicMode=%t (%s)", musicMode, msg)
+			return fmt.Errorf("setCategory: %s", msg)
+		}
+		var actErr objc.ID
+		if !n.setAudioActive(audio, n.selSetActive, true, &actErr) {
+			msg := nsErrorSummary(actErr)
+			log.Printf("player-audio-session: setActive(true) failed musicMode=%t (%s)", musicMode, msg)
+			return fmt.Errorf("setActive(true): %s", msg)
+		}
+		if p.trace {
+			log.Printf("player-audio-session: active=true musicMode=%t elapsed=%s", musicMode, time.Since(started).Round(time.Microsecond))
+		}
+		return nil
+	case audioSessionOpDeactivate:
+		var deactErr objc.ID
+		if !n.setAudioActiveOpts(audio, n.selSetActiveWithOptions, false, avAudioSessionDeactivateNotify, &deactErr) {
+			msg := nsErrorSummary(deactErr)
+			log.Printf("player-audio-session: setActive(false) failed (%s)", msg)
+			return fmt.Errorf("setActive(false): %s", msg)
+		}
+		if p.trace {
+			log.Printf("player-audio-session: active=false elapsed=%s", time.Since(started).Round(time.Microsecond))
+		}
+		return nil
+	default:
+		return nil
 	}
 }
 
@@ -1319,6 +1338,20 @@ func (p *tvosPlayer) onAudioInterruption(note objc.ID) {
 			}
 		}
 	})
+}
+
+func (p *tvosPlayer) onAudioRouteChange(note objc.ID) {
+	if !p.trace {
+		return
+	}
+	n := &tvosNative
+	var reason uintptr
+	if info := n.getObj(note, n.selUserInfo); info != 0 {
+		if reasonNum := n.getObjKey(info, n.selObjectForKey, n.avAudioSessionRouteChangeReasonKey); reasonNum != 0 {
+			reason = n.getUintptr(reasonNum, n.selUnsignedIntegerValue)
+		}
+	}
+	log.Printf("player-audio-route: reason=%d active=%t audioOnly=%t", reason, p.audioSession.Active(), p.audioOnly)
 }
 
 func (p *tvosPlayer) onTrackEvent() {
@@ -1621,6 +1654,11 @@ func (p *tvosPlayer) applyRate() {
 			p.sampleBackdropAt(n.caCurrentMediaTime())
 		}
 	} else if n.getObj(p.player, n.selCurrentItem) != 0 {
+		if !p.audioSession.CanStartPlayback(p.audioOnly) {
+			p.activateAudioSession()
+			p.applyIdle()
+			return
+		}
 		if !p.audioOnly && p.backdropRadius == 0 && !p.isNearEnd() {
 			p.detachBackdropOutput()
 		}
@@ -1810,6 +1848,9 @@ func (p *tvosPlayer) open(address string, position float64) bool {
 	}
 	p.target = max(position, 0)
 	p.audioInterrupted = false
+	if ((p.fullscreen || p.preview) && p.foreground) || p.audioOnly {
+		p.activateAudioSession()
+	}
 	asset := n.withObj2(objc.ID(objc.GetClass("AVURLAsset")), n.selURLAssetWithURL, url, 0)
 	if asset == 0 {
 		if !replacing {
@@ -2118,12 +2159,14 @@ func (p *tvosPlayer) setFullscreen(active bool) {
 	}
 	p.applyDisplayCriteria()
 	p.applyIdle()
-	p.applyRate()
 	if p.fullscreen {
-		p.setAudioSessionActive(true, false)
+		if p.rate > 0 || n.getObj(p.player, n.selCurrentItem) != 0 {
+			p.setAudioSessionActive(true, false)
+		}
 	} else if !p.preview && !p.audioOnly {
 		p.setAudioSessionActive(false, false)
 	}
+	p.applyRate()
 }
 
 func (p *tvosPlayer) setPreview(active bool) {
@@ -2131,7 +2174,9 @@ func (p *tvosPlayer) setPreview(active bool) {
 	p.preview = active
 	if !p.fullscreen {
 		if active {
-			p.setAudioSessionActive(true, false)
+			if p.rate > 0 || n.getObj(p.player, n.selCurrentItem) != 0 {
+				p.setAudioSessionActive(true, false)
+			}
 		} else {
 			n.setObj(p.layer, n.selSetVideoGravity, n.avLayerVideoGravityResizeAspect)
 			if super := n.getObj(p.view, n.selSuperview); super != 0 {

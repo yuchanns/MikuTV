@@ -568,20 +568,23 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 
 		type audioReadResult struct {
 			fragments []fragment
+			initData  []byte
+			initCR    string
+			channels  string
 			err       error
 		}
 		results := make([]audioReadResult, len(candidates))
 		if len(candidates) == 1 {
-			frags, _, _, _, rerr := m.readTrack(ctx, candidates[0], false)
-			results[0] = audioReadResult{fragments: frags, err: rerr}
+			frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, candidates[0])
+			results[0] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
 		} else if len(candidates) > 1 {
 			var wg sync.WaitGroup
 			for i, track := range candidates {
 				wg.Add(1)
 				go func(idx int, tr provider.PlaybackTrack) {
 					defer wg.Done()
-					frags, _, _, _, rerr := m.readTrack(ctx, tr, false)
-					results[idx] = audioReadResult{fragments: frags, err: rerr}
+					frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, tr)
+					results[idx] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
 				}(i, track)
 			}
 			wg.Wait()
@@ -589,6 +592,7 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 
 		audioTracks := make([]provider.PlaybackTrack, 0, len(candidates))
 		audioFragments := make([][]fragment, 0, len(candidates))
+		audioInits := make([]audioReadResult, 0, len(candidates))
 		activeIdx := -1
 		for i, track := range candidates {
 			if results[i].err != nil {
@@ -600,8 +604,12 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 			if i == desiredIdx {
 				activeIdx = len(audioTracks)
 			}
+			if track.Channels == "" && results[i].channels != "" {
+				track.Channels = results[i].channels
+			}
 			audioTracks = append(audioTracks, track)
 			audioFragments = append(audioFragments, results[i].fragments)
+			audioInits = append(audioInits, results[i])
 		}
 		if len(candidates) > 0 && len(audioTracks) == 0 {
 			return "", false, results[desiredIdx].err
@@ -648,6 +656,9 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 			}
 			m.registerPlaylist(playlistName, mediaPlaylist(mediaName, *track.Init, audioFragments[i], stream.Live))
 			audioTrack := newDashTrack(m.ctx, mediaName, track.Resource, "audio/mp4", track.Bandwidth, false, *track.Init, audioFragments[i])
+			if len(audioInits[i].initData) > 0 && audioInits[i].initCR != "" {
+				m.cache.seedInit(audioTrack, *track.Init, audioInits[i].initData, audioInits[i].initCR)
+			}
 			m.registerDashTrack(audioTrack)
 		}
 		playlistBody, optionNames := buildMasterPlaylist(stream, audioTracks, activeIdx, dynamicRange)
@@ -656,6 +667,21 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 		return "stream.m3u8", false, nil
 	}
 	return "", false, &provider.Error{Code: provider.Unsupported}
+}
+
+func (m *Media) readAudioTrack(ctx context.Context, track provider.PlaybackTrack) ([]fragment, []byte, string, string, error) {
+	frags, _, _, _, err := m.readTrack(ctx, track, false)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	if track.Channels != "" || track.Init == nil {
+		return frags, nil, "", track.Channels, nil
+	}
+	initData, initCR, initErr := m.readRange(ctx, track.Resource, *track.Init)
+	if initErr != nil {
+		return frags, nil, "", "", nil
+	}
+	return frags, initData, initCR, audioChannels(initData, track.Codec), nil
 }
 
 func (m *Media) readTrack(ctx context.Context, track provider.PlaybackTrack, video bool) ([]fragment, []byte, string, string, error) {
@@ -736,7 +762,10 @@ func mediaPlaylist(name string, init provider.PlaybackRange, fragments []fragmen
 	return text.String()
 }
 
-var codecName = regexp.MustCompile("^[A-Za-z0-9.-]+$")
+var (
+	codecName         = regexp.MustCompile("^[A-Za-z0-9.-]+$")
+	channelLayoutName = regexp.MustCompile(`^[1-9][0-9]?(?:/[A-Za-z0-9_-]{1,16})?$`)
+)
 
 func masterPlaylist(stream provider.PlaybackStream, audioTracks []provider.PlaybackTrack, dynamicRange string) string {
 	body, _ := buildMasterPlaylist(stream, audioTracks, 0, dynamicRange)
@@ -795,8 +824,12 @@ func buildMasterPlaylist(stream provider.PlaybackStream, audioTracks []provider.
 		if sound.Bandwidth > maxAudioBandwidth {
 			maxAudioBandwidth = sound.Bandwidth
 		}
-		fmt.Fprintf(&text, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=%q,DEFAULT=%s,AUTOSELECT=%s,URI=%q\n",
-			name, def, def, playlistName)
+		var channelsAttr string
+		if ch := strings.TrimSpace(sound.Channels); ch != "" && channelLayoutName.MatchString(ch) {
+			channelsAttr = fmt.Sprintf(",CHANNELS=%q", ch)
+		}
+		fmt.Fprintf(&text, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=%q,DEFAULT=%s,AUTOSELECT=%s%s,URI=%q\n",
+			name, def, def, channelsAttr, playlistName)
 		emittedAudio++
 	}
 	bandwidth += maxAudioBandwidth

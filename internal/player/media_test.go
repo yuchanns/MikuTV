@@ -915,3 +915,115 @@ func TestMediaCloseAsyncReturnsImmediatelyWhileWorkerBlocked(t *testing.T) {
 	close(transport.releaseBlock)
 	media.wg.Wait()
 }
+
+func TestMasterPlaylistEmitsAudioChannels(t *testing.T) {
+	stream := provider.PlaybackStream{
+		Format: provider.PlaybackDASH,
+		Video:  provider.PlaybackTrack{Codec: "hvc1.2.4.L153.90", Bandwidth: 8000000, Width: 3840, Height: 2160, FrameRate: 60},
+	}
+	tracks := []provider.PlaybackTrack{
+		{ID: "ec3-atmos", Codec: "ec-3", Bandwidth: 768000, Label: "Dolby Atmos", Channels: "6/JOC"},
+		{ID: "ec3-51", Codec: "ec-3", Bandwidth: 384000, Label: "5.1 Surround", Channels: "6"},
+		{ID: "ec3-bad", Codec: "ec-3", Bandwidth: 192000, Label: "Invalid", Channels: "bad/value!"},
+	}
+	got := masterPlaylist(stream, tracks, "PQ")
+	if !strings.Contains(got, `NAME="Dolby Atmos",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="6/JOC",URI="audio.m3u8"`) {
+		t.Fatalf("missing CHANNELS=6/JOC in playlist:\n%s", got)
+	}
+	if !strings.Contains(got, `NAME="5.1 Surround",DEFAULT=NO,AUTOSELECT=NO,CHANNELS="6",URI="audio-1.m3u8"`) {
+		t.Fatalf("missing CHANNELS=6 in playlist:\n%s", got)
+	}
+	if !strings.Contains(got, `NAME="Invalid",DEFAULT=NO,AUTOSELECT=NO,URI="audio-2.m3u8"`) {
+		t.Fatalf("invalid channels should be omitted:\n%s", got)
+	}
+}
+
+func TestAudioChannelsExtractionFromMP4Init(t *testing.T) {
+	makeBox := func(fourcc string, payload []byte) []byte {
+		out := make([]byte, 8+len(payload))
+		binary.BigEndian.PutUint32(out, uint32(len(out)))
+		copy(out[4:8], fourcc)
+		copy(out[8:], payload)
+		return out
+	}
+
+	// 1. E-AC-3 dec3 box: acmod=7 (5ch) + lfeon=1 = 6ch, no JOC.
+	dec3Payload := []byte{
+		0x00, 0x00, // data_rate + num_ind_sub=0 (1 substream)
+		0x00, (7 << 1) | 1, 0x00, // acmod=7, lfeon=1, num_dep_sub=0
+	}
+	if got := audioChannels(makeBox("dec3", dec3Payload), "ec-3"); got != "6" {
+		t.Fatalf("dec3 5.1 = %q, want 6", got)
+	}
+	// E-AC-3 dec3 box with JOC extension flag set (Atmos).
+	dec3Atmos := append(append([]byte(nil), dec3Payload...), 0x01, 0x10)
+	if got := audioChannels(makeBox("dec3", dec3Atmos), "ec-3"); got != "6/JOC" {
+		t.Fatalf("dec3 Atmos = %q, want 6/JOC", got)
+	}
+
+	// 2. AC-3 dac3 box: acmod=7 (5ch) + lfeon=1 = 6ch.
+	dac3Payload := []byte{0x00, (7 << 3) | (1 << 2), 0x00}
+	if got := audioChannels(makeBox("dac3", dac3Payload), "ac-3"); got != "6" {
+		t.Fatalf("dac3 5.1 = %q, want 6", got)
+	}
+
+	// 3. MPEG-4 esds box with AAC-LC (aot=2), 48kHz (freqIdx=3), stereo (chCfg=2).
+	// 5 bits aot=2 (00010), 4 bits freqIdx=3 (0011), 4 bits chCfg=2 (0010), 3 bits 0 -> 0x11 0x90.
+	esdsPayload := []byte{
+		0, 0, 0, 0, // FullBox version+flags
+		0x03, 22, 0x00, 0x01, 0x00, // ES_Descriptor (3 hdr + 19 child)
+		0x04, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // DecoderConfigDescriptor (13 hdr + 4 child)
+		0x05, 2, 0x11, 0x90, // DecoderSpecificInfo (AudioSpecificConfig: 2ch)
+	}
+	esdsInit := makeBox("esds", esdsPayload)
+	if got := audioChannels(esdsInit, "mp4a.40.2"); got != "2" {
+		t.Fatalf("esds AAC stereo = %q, want 2", got)
+	}
+
+	// 4. Verify OpenMedia extracts CHANNELS automatically from DASH audio init and emits it in stream.m3u8.
+	sidx := make([]byte, 44)
+	binary.BigEndian.PutUint32(sidx[0:], 44)
+	copy(sidx[4:8], "sidx")
+	binary.BigEndian.PutUint32(sidx[16:], 1000)
+	binary.BigEndian.PutUint16(sidx[30:], 1)
+	binary.BigEndian.PutUint32(sidx[32:], 64)
+	binary.BigEndian.PutUint32(sidx[36:], 2000)
+	movie := append(append([]byte(nil), esdsInit...), sidx...)
+	movie = append(movie, bytes.Repeat([]byte("a"), 64)...)
+
+	initR := provider.PlaybackRange{First: 0, Last: int64(len(esdsInit) - 1)}
+	idxR := provider.PlaybackRange{First: int64(len(esdsInit)), Last: int64(len(esdsInit) + len(sidx) - 1)}
+	video := provider.PlaybackTrack{
+		Resource:  provider.PlaybackResource{URLs: []string{"https://cdn.example/v.m4s"}},
+		Bandwidth: 4_000_000, Width: 1920, Height: 1080, Codec: "avc1.640028",
+		Init: &initR, Index: &idxR,
+	}
+	audio := provider.PlaybackTrack{
+		ID:        "aac-stereo",
+		Label:     "AAC",
+		Resource:  provider.PlaybackResource{URLs: []string{"https://cdn.example/a.m4s"}},
+		Bandwidth: 128_000, Codec: "mp4a.40.2",
+		Init: &initR, Index: &idxR,
+	}
+	media, err := OpenMedia(context.Background(), provider.Playback{
+		Transport: testResource(movie),
+		Plan: provider.PlaybackPlan{
+			Streams: []provider.PlaybackStream{{
+				Format: provider.PlaybackDASH, Video: video, Audio: &audio,
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenMedia: %v", err)
+	}
+	defer media.Close()
+	resp, err := http.Get(media.URL)
+	if err != nil {
+		t.Fatalf("GET master playlist: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), `CHANNELS="2"`) {
+		t.Fatalf("expected auto-extracted CHANNELS=\"2\" in stream.m3u8:\n%s", string(body))
+	}
+}

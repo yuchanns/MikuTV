@@ -166,6 +166,7 @@ type PlaybackTrack struct {
 	Default     bool             `json:"default,omitempty"`
 	Resource    PlaybackResource `json:"resource"`
 	Codec       string           `json:"codec,omitempty"`
+	Channels    string           `json:"channels,omitempty"`
 	ContentType string           `json:"contentType,omitempty"`
 	Bandwidth   int              `json:"bandwidth,omitempty"`
 	Width       int              `json:"width,omitempty"`

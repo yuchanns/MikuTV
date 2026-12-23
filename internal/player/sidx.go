@@ -516,3 +516,228 @@ func parseHEVCShortTermRPS(r *bitReader, idx int, prevDelta []int) (int, bool) {
 	}
 	return int(neg + pos), true
 }
+
+// audioChannels inspects an MP4 audio initialization segment to determine the
+// HLS RFC 8216 CHANNELS attribute (e.g. "2", "6", "6/JOC") before AVPlayer
+// probes the first audio init segment. Returns "" if unknown.
+func audioChannels(init []byte, codec string) string {
+	if len(init) < 11 {
+		return ""
+	}
+	if ch := dec3Channels(init); ch != "" {
+		return ch
+	}
+	if ch := dac3Channels(init); ch != "" {
+		return ch
+	}
+	if ch := esdsChannels(init); ch != "" {
+		return ch
+	}
+	return sampleEntryChannels(init, codec)
+}
+
+var ac3AcmodChannels = [8]int{2, 1, 2, 3, 3, 4, 4, 5}
+
+func dec3Channels(init []byte) string {
+	i := bytes.Index(init, []byte("dec3"))
+	if i < 4 {
+		return ""
+	}
+	boxSize := int(binary.BigEndian.Uint32(init[i-4 : i]))
+	if boxSize < 13 || i-4+boxSize > len(init) {
+		return ""
+	}
+	body := init[i+4 : i-4+boxSize]
+	if len(body) < 5 {
+		return ""
+	}
+	numIndSub := int(body[1] & 0x07)
+	cursor := 2
+	totalChannels := 0
+	for sub := 0; sub <= numIndSub; sub++ {
+		if cursor+3 > len(body) {
+			return ""
+		}
+		b0, b1, b2 := body[cursor], body[cursor+1], body[cursor+2]
+		_ = b0
+		acmod := (b1 >> 1) & 0x07
+		lfeon := int(b1 & 0x01)
+		numDepSub := (b2 >> 1) & 0x0f
+		cursor += 3
+		if sub == 0 {
+			totalChannels = ac3AcmodChannels[acmod] + lfeon
+		}
+		if numDepSub > 0 {
+			if cursor+1 > len(body) {
+				break
+			}
+			cursor++
+		}
+	}
+	if totalChannels <= 0 {
+		return ""
+	}
+	// ETSI TS 102 366 Annex F.6: trailing byte bit 0 indicates EC3 extension type A (JOC / Atmos).
+	joc := false
+	if cursor+2 <= len(body) && (body[cursor]&0x01) != 0 {
+		joc = true
+	}
+	if joc {
+		return formatChannelCount(totalChannels) + "/JOC"
+	}
+	return formatChannelCount(totalChannels)
+}
+
+func dac3Channels(init []byte) string {
+	i := bytes.Index(init, []byte("dac3"))
+	if i < 4 {
+		return ""
+	}
+	boxSize := int(binary.BigEndian.Uint32(init[i-4 : i]))
+	if boxSize < 11 || i-4+boxSize > len(init) {
+		return ""
+	}
+	body := init[i+4 : i-4+boxSize]
+	if len(body) < 3 {
+		return ""
+	}
+	acmod := (body[1] >> 3) & 0x07
+	lfeon := int((body[1] >> 2) & 0x01)
+	ch := ac3AcmodChannels[acmod] + lfeon
+	if ch <= 0 {
+		return ""
+	}
+	return formatChannelCount(ch)
+}
+
+func esdsChannels(init []byte) string {
+	i := bytes.Index(init, []byte("esds"))
+	if i < 4 {
+		return ""
+	}
+	boxSize := int(binary.BigEndian.Uint32(init[i-4 : i]))
+	if boxSize < 16 || i-4+boxSize > len(init) {
+		return ""
+	}
+	// Skip 4-byte version+flags of FullBox esds.
+	body := init[i+8 : i-4+boxSize]
+	asc := findMP4Descriptor(body, 0x05)
+	if len(asc) < 2 {
+		return ""
+	}
+	r := bitReader{data: asc}
+	aot, ok := r.bits(5)
+	if !ok {
+		return ""
+	}
+	if aot == 31 {
+		if !r.skip(6) {
+			return ""
+		}
+	}
+	freqIdx, ok := r.bits(4)
+	if !ok {
+		return ""
+	}
+	if freqIdx == 15 {
+		if !r.skip(24) {
+			return ""
+		}
+	}
+	chCfg, ok := r.bits(4)
+	if !ok {
+		return ""
+	}
+	switch {
+	case chCfg >= 1 && chCfg <= 6:
+		return formatChannelCount(int(chCfg))
+	case chCfg == 7:
+		return "8"
+	default:
+		return ""
+	}
+}
+
+func findMP4Descriptor(data []byte, wantTag byte) []byte {
+	for pos := 0; pos < len(data); {
+		tag := data[pos]
+		pos++
+		length := 0
+		for range 4 {
+			if pos >= len(data) {
+				return nil
+			}
+			b := data[pos]
+			pos++
+			length = (length << 7) | int(b&0x7f)
+			if b&0x80 == 0 {
+				break
+			}
+		}
+		if length < 0 || pos+length > len(data) {
+			return nil
+		}
+		payload := data[pos : pos+length]
+		if tag == wantTag {
+			return payload
+		}
+		switch tag {
+		case 0x03: // ES_DescrTag
+			if len(payload) >= 3 {
+				flags := payload[2]
+				off := 3
+				if flags&0x80 != 0 {
+					off += 2
+				}
+				if flags&0x40 != 0 && off < len(payload) {
+					off += 1 + int(payload[off])
+				}
+				if flags&0x20 != 0 {
+					off += 2
+				}
+				if off < len(payload) {
+					if found := findMP4Descriptor(payload[off:], wantTag); found != nil {
+						return found
+					}
+				}
+			}
+		case 0x04: // DecoderConfigDescrTag
+			if len(payload) > 13 {
+				if found := findMP4Descriptor(payload[13:], wantTag); found != nil {
+					return found
+				}
+			}
+		}
+		pos += length
+	}
+	return nil
+}
+
+func sampleEntryChannels(init []byte, _ string) string {
+	for _, tag := range [][]byte{[]byte("mp4a"), []byte("ec-3"), []byte("ac-3"), []byte("Opus"), []byte("fLaC")} {
+		i := bytes.Index(init, tag)
+		if i < 4 {
+			continue
+		}
+		boxSize := int(binary.BigEndian.Uint32(init[i-4 : i]))
+		// AudioSampleEntry header: 8-byte box header + 6 reserved + 2 data_ref_idx + 8 reserved + 2 channelcount = 26 bytes minimum.
+		if boxSize < 28 || i-4+boxSize > len(init) || i+22 > len(init) {
+			continue
+		}
+		ch := int(binary.BigEndian.Uint16(init[i+20 : i+22]))
+		if ch >= 1 && ch <= 16 {
+			return formatChannelCount(ch)
+		}
+	}
+	return ""
+}
+
+func formatChannelCount(ch int) string {
+	if ch <= 0 || ch > 32 {
+		return ""
+	}
+	if ch < 10 {
+		return string(rune('0' + ch))
+	}
+	return string([]byte{byte('0' + ch/10), byte('0' + ch%10)})
+}
