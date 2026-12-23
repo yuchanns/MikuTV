@@ -1041,7 +1041,7 @@ func (p *tvosPlayer) setAudioOnly(audioOnly bool) {
 		}
 	}
 	p.applyIdle()
-	if (p.fullscreen || p.preview || p.audioOnly) && (p.rate > 0 || (p.player != 0 && n.getObj(p.player, n.selCurrentItem) != 0)) {
+	if (p.fullscreen || p.preview || p.audioOnly) && p.player != 0 && n.getObj(p.player, n.selCurrentItem) != 0 {
 		p.setAudioSessionActive(true, false)
 	}
 }
@@ -1156,7 +1156,8 @@ func (p *tvosPlayer) onBecomeActive() {
 		}
 		p.foreground = true
 		p.refreshMatchDisplay()
-		if p.fullscreen || p.preview || p.hasActiveAudioOnlyItem() {
+		hasMedia := p.asset != 0 || (p.player != 0 && tvosNative.getObj(p.player, tvosNative.selCurrentItem) != 0)
+		if hasMedia && (p.fullscreen || p.preview || p.audioOnly) {
 			p.setAudioSessionActive(true, true)
 		}
 		p.applyDisplayCriteria()
@@ -1982,10 +1983,12 @@ func (p *tvosPlayer) seek(seconds float64) {
 }
 
 func (p *tvosPlayer) setRate(rate float64) {
+	n := &tvosNative
 	p.rate = float32(rate)
 	if rate > 0 {
 		p.audioInterrupted = false
-		if ((p.fullscreen || p.preview) && p.foreground) || p.hasActiveAudioOnlyItem() {
+		hasMedia := p.asset != 0 || (p.player != 0 && n.getObj(p.player, n.selCurrentItem) != 0)
+		if hasMedia && (((p.fullscreen || p.preview) && p.foreground) || p.audioOnly) {
 			p.activateAudioSession()
 		}
 	}
@@ -2160,7 +2163,7 @@ func (p *tvosPlayer) setFullscreen(active bool) {
 	p.applyDisplayCriteria()
 	p.applyIdle()
 	if p.fullscreen {
-		if p.rate > 0 || n.getObj(p.player, n.selCurrentItem) != 0 {
+		if n.getObj(p.player, n.selCurrentItem) != 0 {
 			p.setAudioSessionActive(true, false)
 		}
 	} else if !p.preview && !p.audioOnly {
@@ -2174,7 +2177,7 @@ func (p *tvosPlayer) setPreview(active bool) {
 	p.preview = active
 	if !p.fullscreen {
 		if active {
-			if p.rate > 0 || n.getObj(p.player, n.selCurrentItem) != 0 {
+			if n.getObj(p.player, n.selCurrentItem) != 0 {
 				p.setAudioSessionActive(true, false)
 			}
 		} else {

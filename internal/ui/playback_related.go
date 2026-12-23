@@ -20,6 +20,7 @@ const (
 	relatedSideMargin       = float32(96)
 	relatedColGap           = float32(36)
 	relatedAnchorTop        = float32(480)
+	relatedAudioClipTop     = float32(456)
 	relatedRowPitch         = float32(543)
 	relatedPeekHeight       = float32(183)
 	relatedEpisodeRowHeight = float32(316)
@@ -610,19 +611,31 @@ func (p *PageContext) playbackRelatedOverlay(state app.PlaybackState) {
 		}},
 	})
 
+	clipTop := float32(0)
+	if state.AudioOnly {
+		clipTop = relatedAudioClipTop
+	}
+	anchorTop := relatedAnchorTop - clipTop
+	viewH := max(float32(360), p.Height-clipTop)
+
 	gridHeight := float32(0)
 	if numGridRows > 0 {
 		gridHeight = float32(numGridRows) * relatedRowPitch
 	}
-	bottomPad := max(float32(160), p.Height-relatedAnchorTop-relatedRowPitch+160)
-	if numGridRows == 0 {
-		bottomPad = max(float32(160), p.Height-relatedAnchorTop-relatedEpisodeRowHeight)
+	maxScrollTarget := float32(0)
+	if numGridRows > 0 {
+		maxScrollTarget = gridOriginY + float32(numGridRows-1)*relatedRowPitch
 	}
-	totalContentH := relatedAnchorTop + gridOriginY + gridHeight + bottomPad
+	bottomPad := max(float32(160), viewH-anchorTop-relatedRowPitch+160)
+	if numGridRows == 0 {
+		bottomPad = max(float32(160), viewH-anchorTop-relatedEpisodeRowHeight)
+	}
+	totalContentH := max(anchorTop+gridOriginY+gridHeight+bottomPad, maxScrollTarget+viewH)
 
 	ui.Box().Key("player-related-overlay").Style(
 		style.Position(style.Absolute),
-		style.Left(0), style.Top(0), style.Width(style.Fill), style.Height(style.Fill),
+		style.Left(0), style.Right(0), style.Top(clipTop), style.Bottom(0),
+		style.Overflow(style.Clip),
 		style.ZIndex(3),
 		playbackRelatedTransition.attr(v.reduceMotionEnabled()),
 	).Children(func() {
@@ -633,10 +646,10 @@ func (p *PageContext) playbackRelatedOverlay(state app.PlaybackState) {
 				style.Width(style.Fill), style.Height(totalContentH),
 			).Children(func() {
 				if hasEpisodes {
-					p.renderRelatedEpisodeShelf(related)
+					p.renderRelatedEpisodeShelf(related, anchorTop)
 				}
 				if numGridRows > 0 {
-					p.renderRelatedGrid(related, hasEpisodes, gridOriginY, numGridRows, cardW, thumbH, scroll)
+					p.renderRelatedGrid(related, hasEpisodes, anchorTop, viewH, gridOriginY, numGridRows, cardW, thumbH, scroll)
 				}
 			})
 		})
@@ -652,7 +665,7 @@ func (p *PageContext) playbackRelatedOverlay(state app.PlaybackState) {
 	})
 }
 
-func (p *PageContext) renderRelatedEpisodeShelf(related []provider.MediaItem) {
+func (p *PageContext) renderRelatedEpisodeShelf(related []provider.MediaItem, anchorTop float32) {
 	v, s, colors := p.host, &p.host.player, p.Theme.Colors
 	epScroll := s.ensureRelatedEpisodeScroll()
 	total := len(s.items)
@@ -661,7 +674,7 @@ func (p *PageContext) renderRelatedEpisodeShelf(related []provider.MediaItem) {
 
 	ui.Column().Key("player-related-ep-section").Style(
 		style.Position(style.Absolute),
-		style.Top(relatedAnchorTop), style.Left(0), style.Right(0),
+		style.Top(anchorTop), style.Left(0), style.Right(0),
 		style.Height(relatedEpisodeRowHeight),
 		style.Gap(18),
 	).Children(func() {
@@ -873,7 +886,7 @@ func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, rela
 func (p *PageContext) renderRelatedGrid(
 	related []provider.MediaItem,
 	hasEpisodes bool,
-	gridOriginY float32,
+	anchorTop, viewH, gridOriginY float32,
 	numRows int,
 	cardW, thumbH float32,
 	scroll *ui.ScrollState,
@@ -882,7 +895,7 @@ func (p *PageContext) renderRelatedGrid(
 	virtualFor(func() []int {
 		scrollY := scroll.Y() - gridOriginY
 		first := min(numRows, max(0, int(scrollY/relatedRowPitch)-1))
-		end := min(numRows, max(first, int((scrollY+p.Height)/relatedRowPitch)+2))
+		end := min(numRows, max(first, int((scrollY+viewH)/relatedRowPitch)+2))
 		pinned := make([]int, 0, 6)
 		pinned = append(pinned, 0, numRows-1)
 		if idx, ok := parsePlayerRelatedCardID(v.focusSig.Get()); ok {
@@ -894,7 +907,7 @@ func (p *PageContext) renderRelatedGrid(
 		}
 		return virtualWindowIndicesPinned(first, end, pinned, numRows)
 	}, func(rowIdx int) {
-		top := relatedAnchorTop + gridOriginY + float32(rowIdx)*relatedRowPitch
+		top := anchorTop + gridOriginY + float32(rowIdx)*relatedRowPitch
 		rowStart := rowIdx * relatedGridCols
 		rowEnd := min(len(related), rowStart+relatedGridCols)
 		ui.Row().Key(fmt.Sprintf("player/related-row/%d", rowIdx)).Style(
@@ -1066,7 +1079,15 @@ func (p *PageContext) renderRelatedCardMeta(item provider.MediaItem, width float
 	ui.Row().Style(style.Width(style.Fill), style.Margin(8, 0, 0, 0), style.Gap(9), style.Align(style.Center)).Children(func() {
 		if hasCreator {
 			if item.Creator.AvatarURL != "" {
-				p.catalogCreatorPortrait(item.Creator.AvatarURL)
+				avatar := p.coverImage(item.Creator.AvatarURL)
+				ui.Show(func() bool { return avatar() != nil }, func() {
+					ui.Box().Key(fmt.Sprintf("player-related-avatar-%s", item.Ref.ID)).Style(
+						style.Width(17), style.Height(17), style.Radius(8.5), style.Overflow(style.Clip),
+						style.NoShrink(true),
+					).Children(func() {
+						ui.Image(avatar).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+					})
+				})
 			}
 			ui.Text(item.Creator.Name).Style(style.Shrink(1), style.MaxWidth(0.6*width), style.FontSize(17), style.SingleLine(true), style.TextColor(ink))
 		}

@@ -448,7 +448,7 @@ func (p *PageContext) videoDiscussionHeader(d *videoDiscussionState, info *provi
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
 	ui.Column().Style(style.Width(style.Fill), style.Padding(36, 32, 0, 32), style.Background(fill)).Children(func() {
 		if d.root != nil {
-			p.videoDiscussionThreadHeader(d.root.ReplyCount)
+			p.videoDiscussionThreadHeader(d)
 		} else {
 			ui.Row().Style(style.Width(style.Fill), style.Height(44), style.Padding(0, 0, 0, layout.headerTitleX), style.Gap(layout.headerCountGap), style.Align(style.Center)).Children(func() {
 				ui.Text(text.Comments).Style(style.FontSize(30), style.FontWeight(550), style.TextColor(paint(colors.Text.Primary)), style.Y(layout.headerTitleY)).
@@ -472,9 +472,13 @@ func (p *PageContext) videoDiscussionHeader(d *videoDiscussionState, info *provi
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(paint(colors.Border.Subtle)))
 }
 
-func (p *PageContext) videoDiscussionThreadHeader(count *int64) {
+func (p *PageContext) videoDiscussionThreadHeader(d *videoDiscussionState) {
 	const padding, iconSize, gap = 7, 22, 8
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
+	var count *int64
+	if d != nil && d.root != nil {
+		count = d.root.ReplyCount
+	}
 	labelInk := p.animateFocusColor(func() style.Color {
 		th := p.currentTheme()
 		if p.isFocused(videoDiscussionBack) {
@@ -489,7 +493,13 @@ func (p *PageContext) videoDiscussionThreadHeader(count *int64) {
 				style.BorderWidth(0), style.BorderColor(style.Transparent),
 				style.Background(style.Transparent), style.TextColor(labelInk.Get),
 			).OnClick(func() { p.dispatch(p.host.closeVideoThread) })
-		p.bind(button, videoDiscussionBack, videoDiscussionRegion)
+		p.bindDirection(button, videoDiscussionBack, videoDiscussionRegion, func(direction app.Direction) bool {
+			if direction == app.Down && d != nil && d.root != nil && len(d.root.Images) > 0 {
+				p.host.moveFocus(videoCommentImageFocus(d.root.ID, 0), direction, true)
+				return true
+			}
+			return false
+		})
 		button.Children(func() {
 			ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
 				ui.Icon(p.Assets.Icon("detail/back")).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(func() style.Color {
@@ -690,7 +700,7 @@ func (p *PageContext) videoDiscussionThreadRoot(d *videoDiscussionState, layout 
 				}),
 			)
 			root.Children(func() {
-				p.videoCommentContent(*d.root, false, layout, func() { p.videoCommentActions(d, *d.root) })
+				p.videoCommentContent(*d.root, false, true, layout, func() { p.videoCommentActions(d, *d.root) })
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(7), style.Background(paint(colors.Surface.Canvas)))
@@ -716,7 +726,7 @@ func (p *PageContext) videoCommentRow(d *videoDiscussionState, comment provider.
 			}),
 		)
 		row.Children(func() {
-			p.videoCommentContent(comment, false, layout, func() { p.videoCommentActions(d, comment) })
+			p.videoCommentContent(comment, false, false, layout, func() { p.videoCommentActions(d, comment) })
 		})
 		return
 	}
@@ -778,11 +788,11 @@ func (p *PageContext) videoCommentRow(d *videoDiscussionState, comment provider.
 		return true
 	})
 	button.Children(func() {
-		p.videoCommentContent(comment, d.root == nil, layout, func() { p.videoCommentSummary(comment) })
+		p.videoCommentContent(comment, d.root == nil, false, layout, func() { p.videoCommentSummary(comment) })
 	})
 }
 
-func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview bool, layout videoDiscussionLayout, actions func()) {
+func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview, isRoot bool, layout videoDiscussionLayout, actions func()) {
 	colors := p.Theme.Colors
 	name := p.videoCommentAuthor(comment)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(layout.avatarGap), style.Align(style.Start)).Children(func() {
@@ -820,7 +830,7 @@ func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview
 				p.playbackCommentLinks(comment)
 			}
 			if len(comment.Images) > 0 {
-				p.videoCommentImages(comment, preview, layout, hasBody)
+				p.videoCommentImages(comment, preview, isRoot, layout, hasBody)
 			}
 			actions()
 			if preview {
@@ -1026,7 +1036,7 @@ func commentImageTileSize(img provider.CommentImage, count int, player bool) (fl
 	return 176, 124
 }
 
-func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview bool, layout videoDiscussionLayout, hasBody bool) {
+func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview, isRoot bool, layout videoDiscussionLayout, hasBody bool) {
 	const maxCols = 3
 	gap := float32(10)
 	if layout.player {
@@ -1080,6 +1090,8 @@ func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview 
 					}
 					id := videoCommentImageFocus(comment.ID, idx)
 					imageIdx := idx
+					row := imageIdx / maxCols
+					col := imageIdx % maxCols
 					btn := ui.Button("").Key(string(id)).Label(fmt.Sprintf("Image %d", idx+1)).Style(
 						style.Width(tileW), style.Height(tileH),
 						style.Padding(0), style.Radius(8), style.Overflow(style.Clip),
@@ -1105,7 +1117,40 @@ func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview 
 							p.host.openCommentLightbox(comment.Images, imageIdx, id)
 						})
 					})
-					p.bind(btn, id, videoDiscussionRegion)
+					p.bindDirection(btn, id, videoDiscussionRegion, func(direction app.Direction) bool {
+						switch direction {
+						case app.Left:
+							if col > 0 {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx-1), direction, true)
+								return true
+							}
+						case app.Right:
+							if col+1 < maxCols && imageIdx+1 < len(images) {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx+1), direction, true)
+								return true
+							}
+						case app.Up:
+							if row > 0 {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx-maxCols), direction, true)
+								return true
+							}
+							if isRoot {
+								p.host.moveFocus(videoDiscussionBack, direction, true)
+								return true
+							}
+						case app.Down:
+							if (row+1)*maxCols < len(images) {
+								target := min(len(images)-1, imageIdx+maxCols)
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, target), direction, true)
+								return true
+							}
+							if target := p.firstVideoCommentActionFocus(comment.ID); target != "" {
+								p.host.moveFocus(target, direction, true)
+								return true
+							}
+						}
+						return false
+					})
 					btn.Children(renderInner)
 				}
 			})

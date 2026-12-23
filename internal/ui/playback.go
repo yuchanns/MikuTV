@@ -918,6 +918,7 @@ type playbackAudioStageKey struct {
 	loadingSub  bool
 	compact     bool
 	relatedOpen bool
+	hudPeek     bool
 	theme       pageThemeKey
 }
 
@@ -1409,6 +1410,7 @@ func (playbackPage) Render(p *PageContext) {
 						loadingSub:  s.content.subtitleQuery != nil,
 						compact:     sh.surfaceWidth < 1500,
 						relatedOpen: sh.relatedOpen,
+						hudPeek:     sh.visible && !sh.relatedOpen && s.canShowRelatedTray(disp, sh.liveMode),
 						theme:       p.pageTheme(),
 					}
 				}, func(_ playbackAudioStageKey) {
@@ -1846,6 +1848,14 @@ func (p *PageContext) playbackShade(mode func() (chapters, audioOnly, relatedOpe
 				},
 			}
 			switch {
+			case relatedOpen && audioOnly:
+				shade.Stops = []ui.GradientStop{
+					{Color: style.Transparent},
+					{At: .34, Color: style.Transparent},
+					{At: .43, Color: withAlpha(base, 0xc8)},
+					{At: .72, Color: withAlpha(base, 0xe8)},
+					{At: 1, Color: withAlpha(base, 0xf6)},
+				}
 			case relatedOpen:
 				shade.Stops = []ui.GradientStop{
 					{Color: withAlpha(colors.Overlay.PlayerTop, 0x38)},

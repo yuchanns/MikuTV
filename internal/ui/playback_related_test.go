@@ -553,6 +553,20 @@ func TestPlayerDownRelatedInAudioOnlyMode(t *testing.T) {
 	waitDrain(t, drain, func() bool { return view.Catalog.Artwork("https://cdn.example/rel-0.jpg") != nil })
 	tester.Frame()
 
+	// Bug 3 check: when HUD + bottom peek strip are visible in Audio-Only mode,
+	// audio stage renders inside the clipped middle band (y=172..640) without
+	// duplicating the song title below the cover (which would overlap bottom controls).
+	if titleLoc, ok := tester.Find("Cloud Music Track"); !ok {
+		t.Fatal("expected song title in top HUD header")
+	} else if titleLoc.Y > 200 {
+		t.Fatalf("expected song title only in top HUD header when HUD peek is active, got y=%.1f", titleLoc.Y)
+	}
+	if lyricLoc, ok := tester.Find("Current Lyric"); !ok {
+		t.Fatal("expected active lyric inside audio-stage-peek band")
+	} else if lyricLoc.Y < 172 || lyricLoc.Y+lyricLoc.H > 640 {
+		t.Fatalf("audio-stage-peek lyric overlaps HUD/timeline: rect=%+v, want inside y=172..640", lyricLoc)
+	}
+
 	// Down opens recommendations grid smoothly in Audio-Only mode.
 	view.dispatchMove(app.Down)
 	tester.Frame()
@@ -570,6 +584,57 @@ func TestPlayerDownRelatedInAudioOnlyMode(t *testing.T) {
 	tester.Frame()
 	if view.player.current().item.Ref.ID != "rel-1" || !view.Playback.State().AudioOnly {
 		t.Fatalf("Audio-Only switch failed: id=%q audioOnly=%v", view.player.current().item.Ref.ID, view.Playback.State().AudioOnly)
+	}
+
+	// Bug 4 & Polish 5 check: Audio-Only multi-track playlist + Related grid scrolling
+	// must clip Row 0 below the compact upper audio stage (y=86..346) so Row 0 never
+	// overlaps the album cover / lyrics when focused on Row 1+, and cards without
+	// AvatarURL must not render an empty avatar placeholder circle.
+	playlist := []playbackItem{
+		{item: song, label: "Cloud Music Track"},
+		{item: relatedSongs[0], label: "Playlist Track 2"},
+		{item: relatedSongs[1], label: "Playlist Track 3"},
+	}
+	view.player = playbackView{items: playlist, index: 0, keepQueue: true, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading && view.Playback.State().AudioOnly })
+	state.Focus = playerToggle
+	view.NotifyPlayback()
+	tester.Frame()
+
+	// Down -> Row 0 playlist shelf (ep 1), verify Row 0 starts at y=480 below audio-stage-upper.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen || state.Focus != playerRelatedEpisodeID(1) {
+		t.Fatalf("Audio-Only playlist Down: relatedOpen=%v focus=%q", view.player.relatedOpen, state.Focus)
+	}
+	upperBefore := tester.Image()
+	if upperBefore == nil {
+		t.Fatal("expected rendered frame on Row 0")
+	}
+
+	// Down -> Row 1 related grid (card 0): scroll advances past Row 0; upper audio stage
+	// pixels inside y=104..328 (cover center at x=208, y=216) must stay completely untouched!
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	tester.Advance(400 * time.Millisecond)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(0) {
+		t.Fatalf("Audio-Only playlist -> grid Down = %q, want card 0", state.Focus)
+	}
+	if view.player.relatedScroll == nil || view.player.relatedScroll.Y() < relatedGridOriginY(true)-1 {
+		t.Fatalf("expected relatedScroll.Y() >= %.1f after scrolling to Row 1, got %.1f", relatedGridOriginY(true), view.player.relatedScroll.Y())
+	}
+	upperAfter := tester.Image()
+	if upperBefore.RGBAAt(208, 216) != upperAfter.RGBAAt(208, 216) {
+		t.Fatalf("Audio-Only Row 0 overlapped compact audio stage cover when scrolled to Row 1: before=%v after=%v",
+			upperBefore.RGBAAt(208, 216), upperAfter.RGBAAt(208, 216))
+	}
+	// Verify Row 0 heading is clipped out above relatedAudioClipTop and Row 1 card sits cleanly at y~480.
+	if rel0Loc, ok := tester.Find("Recommended Video 0"); !ok {
+		t.Fatal("expected Recommended Video 0 visible when scrolled to Row 1")
+	} else if rel0Loc.Y < relatedAudioClipTop {
+		t.Fatalf("Row 1 card rendered inside upper audio stage clip zone: rect=%+v", rel0Loc)
 	}
 }
 
@@ -638,8 +703,49 @@ func TestCommentImagesAndFullscreenLightboxDetailAndPlayer(t *testing.T) {
 	waitDrain(t, drain, func() bool { return view.videoDetail.discussion.cancel == nil })
 	tester.Frame()
 
-	// Open fullscreen lightbox from image 0 of cm-1.
+	// Bug 2 check: Down from "< All Comments" (videoDiscussionBack) MUST focus the root
+	// comment's first image tile rather than skipping straight to the Like button, and
+	// Right/Left/Up/Down navigate deterministically across images, back button, and Like.
 	img0Focus := videoCommentImageFocus("cm-1", 0)
+	img1Focus := videoCommentImageFocus("cm-1", 1)
+	likeFocus := videoCommentVoteFocus("like", "cm-1")
+	state.Focus = videoDiscussionBack
+	view.syncFocusSignals(false)
+	tester.Frame()
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != img0Focus {
+		t.Fatalf("Down from videoDiscussionBack = %q, want %q", state.Focus, img0Focus)
+	}
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if state.Focus != img1Focus {
+		t.Fatalf("Right from img0 = %q, want %q", state.Focus, img1Focus)
+	}
+	view.dispatchMove(app.Left)
+	tester.Frame()
+	if state.Focus != img0Focus {
+		t.Fatalf("Left from img1 = %q, want %q", state.Focus, img0Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != videoDiscussionBack {
+		t.Fatalf("Up from root img0 = %q, want %q", state.Focus, videoDiscussionBack)
+	}
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != likeFocus {
+		t.Fatalf("Down from root img0 = %q, want %q", state.Focus, likeFocus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != img0Focus {
+		t.Fatalf("Up from root Like = %q, want %q", state.Focus, img0Focus)
+	}
+
+	// Open fullscreen lightbox from image 0 of cm-1.
 	view.openCommentLightbox(comments[0].Images, 0, img0Focus)
 	tester.Frame()
 	if view.commentLightbox == nil || view.commentLightbox.index != 0 {

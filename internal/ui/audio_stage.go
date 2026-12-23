@@ -257,6 +257,10 @@ func (p *PageContext) renderAudioStage(state app.PlaybackState, item playbackIte
 				p.renderAudioStageUpperBand(cover, title, sub, cues, state.Position)
 				return
 			}
+			if s.visible && s.canShowRelatedTray(state, false) {
+				p.renderAudioStagePeekBand(cover, cues, state.Position, compact)
+				return
+			}
 			if len(cues) == 0 && s.content.subtitleQuery == nil {
 				p.renderAudioStageArtworkOnly(cover, title, sub, compact)
 				return
@@ -308,6 +312,83 @@ func (p *PageContext) renderAudioStageUpperBand(cover *ui.Bitmap, title, sub str
 				if transLine != "" {
 					ui.Text(transLine).Style(style.FontSize(19), style.MaxLines(1), style.TextColor(withAlpha(colors.Text.Secondary, 0xc0)))
 				}
+			}
+		})
+	})
+}
+
+// renderAudioStagePeekBand fits album artwork and a clipped 3-line lyrics window cleanly
+// inside the free middle band between the top HUD header (y~148) and the lifted timeline
+// bar (y~681) when the HUD + bottom related/playlist peek strip are visible.
+func (p *PageContext) renderAudioStagePeekBand(cover *ui.Bitmap, cues []provider.SubtitleCue, position float64, compact bool) {
+	s, colors := &p.host.player, p.Theme.Colors
+	bandTop, bandH := float32(172), float32(468)
+	if len(cues) == 0 && s.content.subtitleQuery == nil {
+		coverSize := float32(348)
+		if compact {
+			coverSize = 296
+		}
+		ui.Box().Key("audio-stage-peek").Style(
+			style.Position(style.Absolute),
+			style.Top(bandTop), style.Left(0), style.Right(0), style.Height(bandH),
+			style.Overflow(style.Clip),
+			style.Align(style.Center), style.Justify(style.Center),
+		).Children(func() {
+			p.renderAudioCoverSquare("audio-cover-peek", cover, coverSize, 20)
+		})
+		return
+	}
+
+	coverSize := float32(336)
+	padLeft, padRight, gap := float32(140), float32(124), float32(96)
+	if compact {
+		coverSize = 280
+		padLeft, padRight, gap = 72, 64, 52
+	}
+	activeIdx := activeAudioLyricIndex(cues, position)
+	const windowHalf = 1
+	startIdx := max(0, activeIdx-windowHalf)
+	endIdx := min(len(cues), activeIdx+windowHalf+1)
+
+	ui.Row().Key("audio-stage-peek").Style(
+		style.Position(style.Absolute),
+		style.Top(bandTop), style.Left(0), style.Right(0), style.Height(bandH),
+		style.Overflow(style.Clip),
+		style.Padding(0, padRight, 0, padLeft), style.Gap(gap), style.Align(style.Center),
+	).Children(func() {
+		ui.Box().Key("audio-stage-peek-left").Style(style.Width(coverSize), style.NoShrink(true)).Children(func() {
+			p.renderAudioCoverSquare("audio-cover-peek", cover, coverSize, 20)
+		})
+		ui.Column().Key("audio-stage-peek-lyrics").Style(style.Grow(1), style.MinWidth(0), style.Gap(24)).Children(func() {
+			for i := startIdx; i < endIdx; i++ {
+				mainLine, transLine := splitAudioLyricText(cues[i].Text)
+				dist := i - activeIdx
+				if dist < 0 {
+					dist = -dist
+				}
+				mainSize, subSize := float32(28), float32(18)
+				if compact {
+					mainSize, subSize = 24, 16
+				}
+				mainWeight := 550
+				var mainCol, subCol style.Color
+				if dist == 0 {
+					mainSize, subSize, mainWeight = 38, 22, 700
+					if compact {
+						mainSize, subSize = 32, 19
+					}
+					mainCol = paint(colors.Text.Primary)
+					subCol = withAlpha(colors.Text.Primary, 0xc8)
+				} else {
+					mainCol = withAlpha(colors.Text.Primary, 0x5c)
+					subCol = withAlpha(colors.Text.Primary, 0x3d)
+				}
+				ui.Column().Key(i).Style(style.Gap(6)).Children(func() {
+					ui.Text(mainLine).Style(style.FontSize(mainSize), style.FontWeight(style.Weight(mainWeight)), style.MaxLines(2), style.TextColor(mainCol))
+					if transLine != "" {
+						ui.Text(transLine).Style(style.FontSize(subSize), style.MaxLines(1), style.TextColor(subCol))
+					}
+				})
 			}
 		})
 	})
