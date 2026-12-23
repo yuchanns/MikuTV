@@ -202,6 +202,7 @@ func (p *PageContext) openVideoDetailInQueue(item provider.MediaItem, queue []pl
 }
 
 func (v *View) closeAllVideoDetails() {
+	v.clearCommentLightbox()
 	v.videoDetail.close()
 	for i := range v.videoDetailStack {
 		v.videoDetailStack[i].close()
@@ -210,6 +211,7 @@ func (v *View) closeAllVideoDetails() {
 }
 
 func (v *View) leaveVideoDetail() {
+	v.clearCommentLightbox()
 	needed := v.State.RouteCount(app.VideoDetail)
 	have := len(v.videoDetailStack)
 	if v.videoDetail.seed.Ref.ID != "" {
@@ -291,6 +293,9 @@ func (p *PageContext) openRelatedVideoDetail(item provider.MediaItem, queue []pl
 }
 
 func (v *View) backFromVideoDetail() bool {
+	if v.closeCommentLightbox() {
+		return true
+	}
 	detail := &v.videoDetail
 	if detail.expanded {
 		v.setVideoSynopsisExpanded(false)
@@ -424,8 +429,12 @@ func (p *PageContext) renderVideoDetail() {
 		covers = detail.videoDiscussion().artwork(covers, item.VideoDetails)
 	}
 	catalog.PrepareArtwork(covers)
+	backdrops := p.host.lightboxBackdropURLs()
 	if item.BackdropURL != "" {
-		catalog.PrepareBackdrops([]string{item.BackdropURL})
+		backdrops = append(backdrops, item.BackdropURL)
+	}
+	if len(backdrops) > 0 {
+		catalog.PrepareBackdrops(backdrops)
 	}
 
 	p.region(videoDetailControls, nil)

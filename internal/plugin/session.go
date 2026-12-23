@@ -102,6 +102,9 @@ func (s *Session) allowRequestForSession(secure bool) func(*http.Request) error 
 }
 
 func (s *Session) allowedURL(raw string) *url.URL {
+	if s == nil || s.source == nil {
+		return httpsURL(raw)
+	}
 	return allowedMediaURL(raw, s.source.AllowsUserServerOrigin(), s.activeUserOrigin())
 }
 
@@ -279,7 +282,7 @@ func (s *Session) ownVideoSections(detail *provider.VideoDetails) error {
 			segment.Ref.EntryID = s.entryID
 		}
 	}
-	if err := ownVideoComments(detail.Discussion, true); err != nil {
+	if err := s.ownVideoComments(detail.Discussion, true); err != nil {
 		return err
 	}
 	if err := ownVideoActions(detail.Actions); err != nil {

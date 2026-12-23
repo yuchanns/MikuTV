@@ -212,6 +212,7 @@ type View struct {
 	noticeFeedback      videoDetailFeedback
 	messagesTab         messagesTabKind
 	privateUI           privateMessagesUI
+	commentLightbox     *commentLightboxState
 
 	viewSignals
 	dispatching int
@@ -568,6 +569,7 @@ func (v *View) Render() {
 			return style.Background(style.Palette.Background)
 		}),
 	).Blur(func() float64 {
+		v.lightboxSig.Get()
 		return float64(v.modalBlur(v.topRouteSig.Get()))
 	}).Lang(func() string {
 		return v.localeSig.Get().tag
@@ -730,6 +732,15 @@ func (v *View) Render() {
 		return m
 	}, func(m modalLayerDesc) {
 		v.renderModalLayer(m)
+	})
+
+	// Fullscreen comment image lightbox overlay (mounted above root + modal layers).
+	hasLightbox := ui.NewMemo(func() bool {
+		v.lightboxSig.Get()
+		return v.commentLightbox != nil && len(v.commentLightbox.images) > 0
+	})
+	ui.Show(hasLightbox, func() {
+		v.renderCommentLightbox()
 	})
 }
 
@@ -1104,6 +1115,10 @@ func (v *View) dispatch(action func()) {
 }
 
 func (v *View) goBack() bool {
+	if v.commentLightbox != nil {
+		v.dispatch(func() { v.closeCommentLightbox() })
+		return true
+	}
 	if !v.State.CanGoBack() {
 		return false
 	}
@@ -1133,6 +1148,7 @@ func (v *View) SyncEntry() {
 			v.homeStates[v.home.entry] = saved
 		}
 		if v.home.entry != "" {
+			v.clearCommentLightbox()
 			v.closeAllVideoDetails()
 			v.closeAllCreators()
 		}

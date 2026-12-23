@@ -42,10 +42,32 @@ func videoCommentVoteFocus(icon, id string) app.FocusID {
 	return app.FocusID("video-discussion/" + icon + "/" + id)
 }
 
-func (p *PageContext) videoCommentActionsFocused(comment string) bool {
-	return p.isFocused(videoCommentReplyFocus(comment)) ||
+func videoCommentImageFocus(commentID string, index int) app.FocusID {
+	return app.FocusID(fmt.Sprintf("video-discussion/image/%s/%d", commentID, index))
+}
+
+func commentFocusBelongsTo(focus app.FocusID, commentID string) bool {
+	if focus == videoCommentFocus(commentID) ||
+		focus == videoCommentReplyFocus(commentID) ||
+		focus == videoCommentVoteFocus("like", commentID) ||
+		focus == videoCommentVoteFocus("dislike", commentID) {
+		return true
+	}
+	return strings.HasPrefix(string(focus), "video-discussion/image/"+commentID+"/")
+}
+
+func (p *PageContext) videoCommentActionsFocused(comment string, imageCount int) bool {
+	if p.isFocused(videoCommentReplyFocus(comment)) ||
 		p.isFocused(videoCommentVoteFocus("like", comment)) ||
-		p.isFocused(videoCommentVoteFocus("dislike", comment))
+		p.isFocused(videoCommentVoteFocus("dislike", comment)) {
+		return true
+	}
+	for i := range imageCount {
+		if p.isFocused(videoCommentImageFocus(comment, i)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *PageContext) videoDiscussionComposer(d *videoDiscussionState, fill s.Color) {

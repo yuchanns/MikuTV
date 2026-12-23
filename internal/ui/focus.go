@@ -197,7 +197,7 @@ func (f *focusController) neighbor(current *focusItem, direction app.Direction) 
 
 func (v *View) move(direction app.Direction) {
 	reg := v.Pages.components[v.State.Route]
-	if reg.BeforeMove != nil {
+	if v.commentLightbox == nil && reg.BeforeMove != nil {
 		reg.BeforeMove(v)
 	}
 	current := v.focus.item(v.State.Focus)
@@ -398,12 +398,14 @@ func (v *View) handleFocusedKey(event ui.KeyEvent, group string) bool {
 	if v.Trace {
 		log.Printf("remote input: key=%v focus=%s repeat=%t", event.Key, v.State.Focus, event.Repeat)
 	}
-	if handle := v.Pages.components[v.State.Route].HandleKey; handle != nil && handle(v, event, group) {
-		return true
-	}
-	if event.Key == ui.KeySpace && !event.Repeat && v.HasBackgroundAudio() && v.backgroundAudioPlayPauseAllowed() {
-		v.dispatch(func() { v.Playback.Toggle() })
-		return true
+	if v.commentLightbox == nil {
+		if handle := v.Pages.components[v.State.Route].HandleKey; handle != nil && handle(v, event, group) {
+			return true
+		}
+		if event.Key == ui.KeySpace && !event.Repeat && v.HasBackgroundAudio() && v.backgroundAudioPlayPauseAllowed() {
+			v.dispatch(func() { v.Playback.Toggle() })
+			return true
+		}
 	}
 	switch event.Key {
 	case ui.KeyLeft:

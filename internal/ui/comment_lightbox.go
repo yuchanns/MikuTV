@@ -1,0 +1,340 @@
+package tvui
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/yuchanns/MikuTV/internal/app"
+	"github.com/yuchanns/MikuTV/internal/provider"
+)
+
+const (
+	commentLightboxRegion             = "comment-lightbox"
+	commentLightboxStage  app.FocusID = "comment-lightbox/stage"
+)
+
+type commentLightboxState struct {
+	images      []provider.CommentImage
+	index       int
+	returnFocus app.FocusID
+}
+
+func (v *View) openCommentLightbox(images []provider.CommentImage, index int, returnFocus app.FocusID) {
+	if len(images) == 0 {
+		return
+	}
+	index = min(max(0, index), len(images)-1)
+	v.ensureSignals()
+	v.commentLightbox = &commentLightboxState{
+		images:      slices.Clone(images),
+		index:       index,
+		returnFocus: returnFocus,
+	}
+	if v.State != nil {
+		v.State.Focus = commentLightboxStage
+		v.State.Area = app.ContentArea
+		v.reveal = false
+	}
+	v.prepareLightboxArtwork()
+	bumpSignal(v.lightboxSig)
+	v.syncFocusSignals(false)
+}
+
+func (v *View) closeCommentLightbox() bool {
+	if v.commentLightbox == nil {
+		return false
+	}
+	ret := v.commentLightbox.returnFocus
+	v.commentLightbox = nil
+	if v.State != nil && ret != "" {
+		v.State.Focus = ret
+		v.State.Area = app.ContentArea
+		v.reveal = true
+	}
+	bumpSignal(v.lightboxSig)
+	v.syncFocusSignals(true)
+	return true
+}
+
+func (v *View) clearCommentLightbox() {
+	if v.commentLightbox == nil {
+		return
+	}
+	v.commentLightbox = nil
+	bumpSignal(v.lightboxSig)
+}
+
+func (v *View) stepCommentLightbox(delta int) bool {
+	lb := v.commentLightbox
+	if lb == nil || len(lb.images) == 0 {
+		return false
+	}
+	next := min(max(0, lb.index+delta), len(lb.images)-1)
+	if next == lb.index {
+		return true
+	}
+	lb.index = next
+	v.prepareLightboxArtwork()
+	bumpSignal(v.lightboxSig)
+	return true
+}
+
+func (v *View) lightboxBackdropURLs() []string {
+	lb := v.commentLightbox
+	if lb == nil || len(lb.images) == 0 {
+		return nil
+	}
+	urls := make([]string, 0, 3)
+	add := func(idx int) {
+		if idx < 0 || idx >= len(lb.images) {
+			return
+		}
+		if full := lb.images[idx].FullURL; full != "" {
+			urls = append(urls, full)
+		}
+	}
+	add(lb.index)
+	add(lb.index + 1)
+	add(lb.index - 1)
+	return urls
+}
+
+func (v *View) prepareLightboxArtwork() {
+	lb := v.commentLightbox
+	if lb == nil || v.Catalog == nil || len(lb.images) == 0 {
+		return
+	}
+	if backdrops := v.lightboxBackdropURLs(); len(backdrops) > 0 {
+		v.Catalog.PrepareBackdrops(backdrops)
+	}
+	thumbs := make([]string, 0, len(lb.images))
+	for _, img := range lb.images {
+		if img.URL != "" {
+			thumbs = append(thumbs, img.URL)
+		}
+	}
+	if len(thumbs) > 0 {
+		v.Catalog.PrepareArtwork(thumbs)
+	}
+}
+
+func (v *View) renderCommentLightbox() {
+	c := ui.Current()
+	scope := newFocusScope()
+	v.focus.pushScope(scope)
+	ui.OnCleanup(func() { v.focus.popScope(scope) })
+
+	sz := c.Size().Peek()
+	loc := app.Location{}
+	if v.State != nil {
+		loc = v.State.Location
+	}
+	page := v.context(loc, scope, true, sz.Width, sz.Height)
+	page.left = focusDestination{}
+	page.region(commentLightboxRegion, focusEdges{})
+	reduceMotion := v.reduceMotionEnabled()
+
+	ui.Overlay(func() {
+		// Theme-aware frosted backdrop scrim + subtle glow matching MikuTV frameless modals
+		// (underlying root screen / player video frame is GPU-blurred via View.modalBlur).
+		ui.Box().Key("comment-lightbox-scrim").Style(
+			style.Position(style.Absolute),
+			style.Left(0),
+			style.Top(0),
+			framelessTransition.fadeAttr(reduceMotion),
+			style.Dynamic(func() style.Attr {
+				d := page.colors()
+				cur := c.Size().Get()
+				return style.Of(style.Background(d.framelessScrim), style.Width(cur.Width), style.Height(cur.Height))
+			}),
+		)
+
+		ui.Box().Key("comment-lightbox-glow").Style(
+			style.Position(style.Absolute),
+			style.Left(0),
+			style.Top(0),
+			style.Dynamic(func() style.Attr {
+				d := page.colors()
+				cur := c.Size().Get()
+				return style.Of(
+					ui.GradientFill(ui.LinearGradient{
+						Angle: 155,
+						Stops: []ui.GradientStop{
+							{Color: d.framelessGlow, At: 0},
+							{Color: style.Transparent, At: 0.55},
+						},
+					}),
+					style.Width(cur.Width),
+					style.Height(cur.Height),
+				)
+			}),
+		)
+
+		root := ui.Box().Key("comment-lightbox-root").Style(
+			style.Position(style.Absolute),
+			style.Left(0),
+			style.Top(0),
+			style.Align(style.Center),
+			style.Justify(style.Center),
+			framelessTransition.attr(reduceMotion),
+			style.Dynamic(func() style.Attr {
+				cur := c.Size().Get()
+				return style.Of(style.Width(cur.Width), style.Height(cur.Height))
+			}),
+		).Modal()
+
+		root.Children(func() {
+			imgMemo := ui.NewMemo(func() ui.ImageSource {
+				v.lightboxSig.Get()
+				v.artworkSig.Get()
+				lb := v.commentLightbox
+				if lb == nil || lb.index < 0 || lb.index >= len(lb.images) {
+					return nil
+				}
+				cur := lb.images[lb.index]
+				if cur.FullURL != "" {
+					if bmp := page.catalogBitmap(catalogImageKey{location: cur.FullURL, backdrop: true}); bmp != nil {
+						return bmp
+					}
+				}
+				if cur.URL != "" {
+					if bmp := page.catalogCover(cur.URL); bmp != nil {
+						return bmp
+					}
+				}
+				return nil
+			})
+
+			stage := ui.Button("").Key(string(commentLightboxStage)).Label("Image").Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.BorderWidth(0),
+				style.BorderColor(style.Transparent),
+				style.Background(style.Transparent),
+				style.Align(style.Center),
+				style.Justify(style.Center),
+			)
+			page.bindDirection(stage, commentLightboxStage, commentLightboxRegion, func(direction app.Direction) bool {
+				switch direction {
+				case app.Left:
+					return v.stepCommentLightbox(-1)
+				case app.Right:
+					return v.stepCommentLightbox(1)
+				default:
+					return true
+				}
+			})
+			stage.Children(func() {
+				ui.Show(func() bool { return imgMemo.Get() != nil }, func() {
+					ui.Box().Key("comment-lightbox-frame").Style(
+						style.Radius(16),
+						style.Overflow(style.Clip),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Dynamic(func() style.Attr {
+							th := page.currentTheme()
+							cur := c.Size().Get()
+							w := max(float32(320), cur.Width-220)
+							h := max(float32(240), cur.Height-190)
+							shadowAlpha := uint8(0x66)
+							if !th.Dark {
+								shadowAlpha = 0x38
+							}
+							return style.Of(
+								style.Width(w),
+								style.Height(h),
+								style.Shadow(style.BoxShadow{Y: 24, Blur: 68, Color: withAlpha(th.Colors.Overlay.Shadow, shadowAlpha)}),
+							)
+						}),
+					).Children(func() {
+						ui.Image(imgMemo).Fit(ui.Contain).Key("comment-lightbox-image").Style(
+							style.Width(style.Fill),
+							style.Height(style.Fill),
+						)
+					})
+				}, func() {
+					page.loadingSpinner(44)
+				})
+			})
+
+			ui.DynamicOn(func() [2]int {
+				v.lightboxSig.Get()
+				lb := v.commentLightbox
+				if lb == nil {
+					return [2]int{}
+				}
+				return [2]int{lb.index, len(lb.images)}
+			}, func(state [2]int) {
+				idx, total := state[0], state[1]
+				if total <= 1 {
+					return
+				}
+				pillAttr := style.Dynamic(func() style.Attr {
+					th := page.currentTheme()
+					d := page.colors()
+					attrs := []style.Attr{
+						style.Background(d.toastFill),
+						style.BorderWidth(1),
+						style.BorderColor(d.toastBorder),
+					}
+					if th.Dark {
+						attrs = append(attrs, style.Shadow(style.BoxShadow{
+							Y: 10, Blur: 32, Color: withAlpha(th.Colors.Overlay.Shadow, 0x44),
+						}))
+					}
+					return style.Of(attrs...)
+				})
+				inkFn := func() style.Color { return page.colors().toastText }
+
+				if idx > 0 {
+					ui.Box().Key("comment-lightbox-prev").Style(
+						style.Position(style.Absolute),
+						style.Left(42),
+						style.Top(max(float32(0), c.Size().Peek().Height/2-28)),
+						style.Width(56),
+						style.Height(56),
+						style.Radius(28),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						pillAttr,
+					).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
+						ui.Text("\u2039").Style(style.FontSize(34), style.FontWeight(500), style.TextColor(inkFn))
+					})
+				}
+				if idx+1 < total {
+					ui.Box().Key("comment-lightbox-next").Style(
+						style.Position(style.Absolute),
+						style.Right(42),
+						style.Top(max(float32(0), c.Size().Peek().Height/2-28)),
+						style.Width(56),
+						style.Height(56),
+						style.Radius(28),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						pillAttr,
+					).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
+						ui.Text("\u203a").Style(style.FontSize(34), style.FontWeight(500), style.TextColor(inkFn))
+					})
+				}
+				ui.Row().Key("comment-lightbox-counter").Style(
+					style.Position(style.Absolute),
+					style.Bottom(40),
+					style.Padding(10, 24),
+					style.Radius(20),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					pillAttr,
+				).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
+					ui.Text(fmt.Sprintf("%d / %d", idx+1, total)).Style(
+						style.FontSize(20),
+						style.FontWeight(500),
+						style.TextColor(inkFn),
+					)
+				})
+			})
+		})
+	})
+}

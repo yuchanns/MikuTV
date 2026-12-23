@@ -1,0 +1,719 @@
+package tvui
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"io"
+	"net/http"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yuchanns/MikuTV/internal/app"
+	"github.com/yuchanns/MikuTV/internal/player"
+	"github.com/yuchanns/MikuTV/internal/provider"
+	"github.com/yuchanns/MikuTV/internal/theme"
+)
+
+type relatedTestSession struct {
+	mu           sync.Mutex
+	audioOnly    bool
+	chapters     []provider.PlaybackChapter
+	subtitles    []provider.PlaybackTrack
+	cues         []provider.SubtitleCue
+	details      map[string]provider.MediaItem
+	comments     []provider.VideoComment
+	artwork      map[string]image.Image
+	backdrops    map[string]image.Image
+	backdropReqs []string
+	artworkReqs  []string
+	detailReqs   []string
+}
+
+func (s *relatedTestSession) Close() {}
+
+func (s *relatedTestSession) Browse(context.Context, provider.BrowseRequest) (provider.CollectionPage, error) {
+	return provider.CollectionPage{}, nil
+}
+
+func (s *relatedTestSession) Item(_ context.Context, ref provider.MediaRef) (provider.MediaItem, error) {
+	return s.VideoDetail(context.Background(), ref)
+}
+
+func (s *relatedTestSession) VideoDetail(_ context.Context, ref provider.MediaRef) (provider.MediaItem, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.detailReqs = append(s.detailReqs, ref.ID)
+	if it, ok := s.details[ref.ID]; ok {
+		return it, nil
+	}
+	return provider.MediaItem{Ref: ref, Title: "Detail " + ref.ID}, nil
+}
+
+func (s *relatedTestSession) VideoComments(_ context.Context, q provider.VideoCommentQuery) (provider.VideoCommentPage, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if q.ThreadID != "" {
+		for _, c := range s.comments {
+			if c.ID == q.ThreadID {
+				return provider.VideoCommentPage{Comments: c.Replies}, nil
+			}
+		}
+		return provider.VideoCommentPage{}, nil
+	}
+	return provider.VideoCommentPage{Comments: s.comments}, nil
+}
+
+func (s *relatedTestSession) LoadCatalogArtwork(_ context.Context, location string) (image.Image, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.artworkReqs = append(s.artworkReqs, location)
+	if img, ok := s.artwork[location]; ok {
+		return img, nil
+	}
+	return solidTestCover(color.NRGBA{40, 120, 180, 255}), nil
+}
+
+func (s *relatedTestSession) LoadCatalogBackdrop(_ context.Context, location string) (image.Image, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.backdropReqs = append(s.backdropReqs, location)
+	if img, ok := s.backdrops[location]; ok {
+		return img, nil
+	}
+	return solidTestCover(color.NRGBA{180, 90, 60, 255}), nil
+}
+
+func (s *relatedTestSession) ResolvePlayback(_ context.Context, req provider.PlaybackRequest) (provider.Playback, error) {
+	stream := provider.PlaybackStream{Format: provider.PlaybackDirect}
+	if s.audioOnly {
+		stream.Audio = &provider.PlaybackTrack{
+			ContentType: "audio/mpeg",
+			Resource:    provider.PlaybackResource{URLs: []string{"https://cdn.example/" + req.Ref.ID + ".mp3"}},
+		}
+	} else {
+		stream.Video = provider.PlaybackTrack{
+			ContentType: "video/mp4",
+			Resource:    provider.PlaybackResource{URLs: []string{"https://cdn.example/" + req.Ref.ID + ".mp4"}},
+		}
+	}
+	return provider.Playback{
+		Plan: provider.PlaybackPlan{
+			PartID:    req.PartID,
+			ItemID:    req.Ref.ID,
+			Duration:  300,
+			Chapters:  s.chapters,
+			Subtitles: s.subtitles,
+			Streams:   []provider.PlaybackStream{stream},
+		},
+		Transport: relatedMockTransport{},
+	}, nil
+}
+
+func (s *relatedTestSession) PlaybackSubtitles(context.Context, provider.PlaybackSubtitleQuery) ([]provider.SubtitleCue, error) {
+	return s.cues, nil
+}
+
+type relatedMockTransport struct{}
+
+func (relatedMockTransport) OpenResource(context.Context, provider.PlaybackResource, string, string) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"video/mp4"}},
+		Body:       io.NopCloser(bytes.NewReader([]byte("mp4"))),
+	}, nil
+}
+
+func makeRelatedItems(entryID string, count int) []provider.MediaItem {
+	items := make([]provider.MediaItem, 0, count)
+	for i := range count {
+		dur := int64(180 + i*30)
+		views := int64(12000 + i*1000)
+		items = append(items, provider.MediaItem{
+			Ref:             provider.MediaRef{EntryID: entryID, Kind: provider.Video, ID: fmt.Sprintf("rel-%d", i)},
+			Title:           fmt.Sprintf("Recommended Video %d", i),
+			CoverURL:        fmt.Sprintf("https://cdn.example/rel-%d.jpg", i),
+			DurationSeconds: &dur,
+			Views:           &views,
+			Creator:         &provider.Creator{ID: fmt.Sprintf("up-%d", i), Name: fmt.Sprintf("Creator %d", i)},
+		})
+	}
+	return items
+}
+
+func setupRelatedTestEnv(t *testing.T, sess *relatedTestSession) (*View, *app.State, *player.Status, func()) {
+	t.Helper()
+	assets, err := LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := NewPages(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []app.Entry{{
+		ID: "demo", SourceID: "demo", Name: "Demo",
+		Capabilities: provider.Capabilities{
+			provider.BrowseCatalog,
+			provider.GetCatalogItem,
+			provider.ResolvePlayback,
+			provider.ReadSubtitles,
+			provider.ReadVideoComments,
+			provider.EditVideo,
+			provider.WriteVideoComments,
+		},
+	}}
+	state, err := app.NewState(entries, "demo", pages.Routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan func(), 64)
+	drain := func() {
+		for {
+			select {
+			case fn := <-queue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+	var view *View
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.Notify()
+		}
+	})
+	catalog.Open(entries[0])
+
+	clock := &player.Status{HasFrame: true, AudioOnly: sess.audioOnly, Position: 15, Duration: 300}
+	pb := app.NewPlayback(catalog, player.Engine{
+		Open:     func(string, float64) bool { return true },
+		SetRate:  func(float64) {},
+		Stop:     func() {},
+		Snapshot: func() player.Status { return *clock },
+	}, nil, func(fn func()) { queue <- fn }, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
+
+	view = newTestView(t, Options{
+		State:   state,
+		Catalog: catalog,
+		Pages:   pages,
+		Assets:  assets,
+		Theme:   theme.Default(),
+	})
+	view.Playback = pb
+	t.Cleanup(func() {
+		pb.Close()
+		catalog.Close()
+	})
+	return view, state, clock, drain
+}
+
+func waitDrain(t *testing.T, drain func(), cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		drain()
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for async condition")
+}
+
+func TestPlayerDownRelatedStandaloneFlow(t *testing.T) {
+	related := makeRelatedItems("demo", 8)
+	mainRef := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "main-video"}
+	rel1Detail := related[1]
+	rel1Detail.VideoDetails = &provider.VideoDetails{
+		Related: makeRelatedItems("demo", 3),
+	}
+	sess := &relatedTestSession{
+		chapters: []provider.PlaybackChapter{
+			{Title: "Intro", Start: 0},
+			{Title: "Main Part", Start: 60},
+		},
+		details: map[string]provider.MediaItem{
+			"rel-1": rel1Detail,
+		},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+	mainItem := provider.MediaItem{
+		Ref:      mainRef,
+		Title:    "Main Standalone Video",
+		CoverURL: "https://cdn.example/main.jpg",
+		VideoDetails: &provider.VideoDetails{
+			Related: related,
+		},
+	}
+	view.player = playbackView{
+		items:   []playbackItem{{item: mainItem}},
+		visible: true,
+	}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+
+	// Add an active subtitle cue so we verify subtitle repositions to top when related grid opens.
+	view.player.content.cues = []provider.SubtitleCue{{Start: 0, End: 60, Text: "Hello Subtitle"}}
+	state.Focus = playerInfo
+	view.NotifyPlayback()
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	if view.player.relatedOpen {
+		t.Fatal("relatedOpen should be false initially")
+	}
+
+	// Timeline Up -> Chapters remains untouched!
+	view.dispatchMove(app.Up) // playerInfo -> playerTimeline
+	tester.Frame()
+	if state.Focus != playerTimeline {
+		t.Fatalf("Up from controls = %q, want %q", state.Focus, playerTimeline)
+	}
+	view.dispatchMove(app.Up) // playerTimeline -> Chapters
+	tester.Frame()
+	if !view.player.selectingChapter {
+		t.Fatal("Up from timeline should still enter Chapters")
+	}
+	view.goBack() // close Chapters -> back to playerTimeline
+	tester.Frame()
+	view.dispatchMove(app.Down) // playerTimeline -> playerToggle
+	tester.Frame()
+
+	// Move to playerInfo so we also verify exact relatedReturnFocus restoration!
+	state.Focus = playerInfo
+	view.syncFocusSignals(false)
+	tester.Frame()
+
+	// Down from playerInfo opens related grid at card 0.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen {
+		t.Fatal("Down from playerControls did not open related grid")
+	}
+	if state.Focus != playerRelatedCardID(0) {
+		t.Fatalf("focus after Down = %q, want %q", state.Focus, playerRelatedCardID(0))
+	}
+
+	// Auto-hide timer must stay paused while relatedOpen == true.
+	view.player.hideAt = view.now().Add(-time.Second)
+	view.NotifyPlayback()
+	tester.Frame()
+	if !view.player.visible || !view.player.relatedOpen {
+		t.Fatalf("auto-hide closed HUD while relatedOpen was active: visible=%v relatedOpen=%v", view.player.visible, view.player.relatedOpen)
+	}
+
+	// Down -> Row 1 (card 3), Right -> 4 -> 5, Right clamped at col 2 (stays 5).
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(3) {
+		t.Fatalf("Down from card 0 = %q, want card 3", state.Focus)
+	}
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(4) {
+		t.Fatalf("Right from card 3 = %q, want card 4", state.Focus)
+	}
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(5) {
+		t.Fatalf("Right from card 4 = %q, want card 5", state.Focus)
+	}
+	view.dispatchMove(app.Right) // clamped at col 2
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(5) {
+		t.Fatalf("Right at right edge wrapped to %q, want card 5", state.Focus)
+	}
+
+	// Down from card 5 into partial last row (cards 6, 7) clamps to card 7!
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(7) {
+		t.Fatalf("Down from card 5 to partial row = %q, want card 7", state.Focus)
+	}
+
+	// Up -> card 4 -> Up -> card 1 -> Up closes grid & restores exact relatedReturnFocus (playerInfo).
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(4) {
+		t.Fatalf("Up from card 7 = %q, want card 4", state.Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(1) {
+		t.Fatalf("Up from card 4 = %q, want card 1", state.Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if view.player.relatedOpen {
+		t.Fatal("Up from row 0 did not close related grid")
+	}
+	if state.Focus != playerInfo {
+		t.Fatalf("focus after Up close = %q, want %q", state.Focus, playerInfo)
+	}
+
+	// Re-open with Down, then Back closes grid restoring playerToggle WITHOUT exiting Player.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen {
+		t.Fatal("re-open failed")
+	}
+	if !view.goBack() {
+		t.Fatal("goBack returned false while related grid was open")
+	}
+	tester.Frame()
+	if state.Page != app.Player {
+		t.Fatalf("Back exited Player instead of closing related grid: page=%q", state.Page)
+	}
+	if view.player.relatedOpen || state.Focus != playerToggle {
+		t.Fatalf("after Back: relatedOpen=%v focus=%q, want false / %q", view.player.relatedOpen, state.Focus, playerToggle)
+	}
+
+	// Mutual exclusion: opening a side panel resets relatedOpen.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	view.player.openPanel(view, playerQuality)
+	tester.Frame()
+	if view.player.relatedOpen {
+		t.Fatal("openPanel did not reset relatedOpen")
+	}
+	view.player.closePanel(view)
+	tester.Frame()
+
+	// Select card 1 switches playback seamlessly inside the active Player!
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	view.selectRelatedPlaybackItem(related[1])
+	waitDrain(t, drain, func() bool {
+		return !view.Playback.State().Loading && view.player.current().item.VideoDetails != nil
+	})
+	tester.Frame()
+	if view.player.relatedOpen {
+		t.Fatal("selecting related item left relatedOpen=true")
+	}
+	if got := view.player.current().item.Ref.ID; got != "rel-1" {
+		t.Fatalf("active item after select = %q, want rel-1", got)
+	}
+	if len(view.player.relatedItems()) != 3 {
+		t.Fatalf("loaded new related items = %d, want 3", len(view.player.relatedItems()))
+	}
+}
+
+func TestPlayerDownMultiEpisodeQueueThenRelatedGrid(t *testing.T) {
+	related := makeRelatedItems("demo", 4)
+	sess := &relatedTestSession{}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+
+	epItems := make([]playbackItem, 4)
+	for i := range 4 {
+		epItems[i] = playbackItem{
+			item: provider.MediaItem{
+				Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: fmt.Sprintf("ep-%d", i)},
+				Title:    fmt.Sprintf("Episode %d", i+1),
+				CoverURL: fmt.Sprintf("https://cdn.example/ep-%d.jpg", i),
+				VideoDetails: &provider.VideoDetails{
+					Related: related,
+				},
+			},
+			partID: fmt.Sprintf("p%d", i+1),
+			label:  fmt.Sprintf("Part %d", i+1),
+		}
+	}
+	view.player = playbackView{items: epItems, index: 0, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	state.Focus = playerToggle
+	view.NotifyPlayback()
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+
+	// Down opens Row 0 episode shelf defaulting to NEXT playable episode (index 1).
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen {
+		t.Fatal("Down did not open multi-episode tray")
+	}
+	if state.Focus != playerRelatedEpisodeID(1) {
+		t.Fatalf("Row 0 default focus = %q, want next episode %q", state.Focus, playerRelatedEpisodeID(1))
+	}
+
+	// Right/Left navigate episodes on Row 0.
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if state.Focus != playerRelatedEpisodeID(2) {
+		t.Fatalf("Right on Row 0 = %q, want ep 2", state.Focus)
+	}
+	view.dispatchMove(app.Left)
+	tester.Frame()
+	if state.Focus != playerRelatedEpisodeID(1) {
+		t.Fatalf("Left on Row 0 = %q, want ep 1", state.Focus)
+	}
+
+	// Down transitions from Row 0 episode shelf into Row 1 (3-column related grid card 0).
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(0) {
+		t.Fatalf("Down from Row 0 = %q, want related card 0", state.Focus)
+	}
+
+	// Down -> Row 2 (card 3), Up -> Row 1 (card 0), Up -> Row 0 (ep 1), Up -> closes to HUD (playerToggle).
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(3) {
+		t.Fatalf("Down from card 0 = %q, want card 3", state.Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(0) {
+		t.Fatalf("Up from card 3 = %q, want card 0", state.Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != playerRelatedEpisodeID(1) {
+		t.Fatalf("Up from Row 1 grid = %q, want Row 0 ep 1", state.Focus)
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if view.player.relatedOpen || state.Focus != playerToggle {
+		t.Fatalf("Up from Row 0: relatedOpen=%v focus=%q, want false / %q", view.player.relatedOpen, state.Focus, playerToggle)
+	}
+
+	// Re-open and select episode 1 switches part seamlessly.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	view.selectRelatedEpisode(1)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	tester.Frame()
+	if view.player.index != 1 || view.player.relatedOpen {
+		t.Fatalf("after select ep 1: index=%d relatedOpen=%v", view.player.index, view.player.relatedOpen)
+	}
+
+	// Verify multi-episode queue still opens on Down even when Related is empty.
+	view.player.items[1].item.VideoDetails = &provider.VideoDetails{}
+	view.NotifyPlayback()
+	tester.Frame()
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen || state.Focus != playerRelatedEpisodeID(2) {
+		t.Fatalf("empty-related multi-ep Down: relatedOpen=%v focus=%q, want true / ep 2", view.player.relatedOpen, state.Focus)
+	}
+}
+
+func TestPlayerDownRelatedInAudioOnlyMode(t *testing.T) {
+	relatedSongs := makeRelatedItems("demo", 4)
+	for i := range relatedSongs {
+		relatedSongs[i].Category = "Midnight Album"
+		relatedSongs[i].Views = nil
+	}
+	sess := &relatedTestSession{
+		audioOnly: true,
+		subtitles: []provider.PlaybackTrack{{ID: "lrc", Label: "Lyrics", Default: true}},
+		cues: []provider.SubtitleCue{
+			{Start: 0, End: 10, Text: "First Lyric\n第一句歌词"},
+			{Start: 10, End: 30, Text: "Current Lyric\n当前歌词"},
+		},
+		artwork: map[string]image.Image{
+			"https://cdn.example/song-0.jpg": solidTestCover(color.NRGBA{30, 80, 140, 255}),
+			"https://cdn.example/rel-0.jpg":  solidTestCover(color.NRGBA{140, 60, 80, 255}),
+			"https://cdn.example/rel-1.jpg":  solidTestCover(color.NRGBA{60, 140, 90, 255}),
+		},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+	song := provider.MediaItem{
+		Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "song-0"},
+		Title:    "Cloud Music Track",
+		Category: "Studio Album",
+		CoverURL: "https://cdn.example/song-0.jpg",
+		Creator:  &provider.Creator{ID: "artist-1", Name: "Artist One"},
+		VideoDetails: &provider.VideoDetails{
+			Related: relatedSongs,
+		},
+	}
+	view.player = playbackView{items: []playbackItem{{item: song}}, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading && view.Playback.State().AudioOnly })
+	state.Focus = playerToggle
+	view.NotifyPlayback()
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	waitDrain(t, drain, func() bool { return view.Catalog.Artwork("https://cdn.example/rel-0.jpg") != nil })
+	tester.Frame()
+
+	// Down opens recommendations grid smoothly in Audio-Only mode.
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if !view.player.relatedOpen || state.Focus != playerRelatedCardID(0) {
+		t.Fatalf("Audio-Only Down: relatedOpen=%v focus=%q, want true / rel 0", view.player.relatedOpen, state.Focus)
+	}
+	// Right navigates to second related song and Select switches seamlessly.
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if state.Focus != playerRelatedCardID(1) {
+		t.Fatalf("Audio-Only Right = %q, want rel 1", state.Focus)
+	}
+	view.selectRelatedPlaybackItem(relatedSongs[1])
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	tester.Frame()
+	if view.player.current().item.Ref.ID != "rel-1" || !view.Playback.State().AudioOnly {
+		t.Fatalf("Audio-Only switch failed: id=%q audioOnly=%v", view.player.current().item.Ref.ID, view.Playback.State().AudioOnly)
+	}
+}
+
+func TestCommentImagesAndFullscreenLightboxDetailAndPlayer(t *testing.T) {
+	likes := int64(12)
+	repliesCount := int64(1)
+	comments := []provider.VideoComment{
+		{
+			ID:         "cm-1",
+			Author:     "Alice",
+			Body:       "Look at these two captures",
+			Likes:      &likes,
+			ReplyCount: &repliesCount,
+			Images: []provider.CommentImage{
+				{URL: "https://cdn.example/thumb-1.webp", FullURL: "https://cdn.example/full-1.jpg", Width: 1600, Height: 900},
+				{URL: "https://cdn.example/thumb-2.webp", FullURL: "https://cdn.example/full-2.jpg", Width: 900, Height: 1200},
+			},
+			Replies: []provider.VideoComment{
+				{
+					ID:     "cm-1-r1",
+					Author: "Bob",
+					Body:   "",
+					Images: []provider.CommentImage{
+						{URL: "https://cdn.example/reply-thumb.webp", FullURL: "https://cdn.example/reply-full.jpg", Width: 800, Height: 800},
+					},
+				},
+			},
+		},
+		{
+			ID:     "cm-2",
+			Author: "PureImageUser",
+			Body:   "",
+			Images: []provider.CommentImage{
+				{URL: "https://cdn.example/pure-thumb.webp", Width: 1000, Height: 750},
+			},
+		},
+	}
+	detailItem := provider.MediaItem{
+		Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "v-img"},
+		Title:    "Video With Comment Images",
+		CoverURL: "https://cdn.example/v-cover.jpg",
+		VideoDetails: &provider.VideoDetails{
+			Discussion: comments,
+		},
+	}
+	sess := &relatedTestSession{
+		details:  map[string]provider.MediaItem{"v-img": detailItem},
+		comments: comments,
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+
+	// Part A: Video Detail comments tab + thread + fullscreen lightbox.
+	state.Push(app.Route{Page: app.VideoDetail})
+	view.videoDetail = videoDetailState{
+		seed: detailItem,
+		item: detailItem,
+		tab:  videoDetailComments,
+	}
+	view.NotifyVideoDetail()
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+
+	// Open thread on comment cm-1.
+	pageCtx := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+	pageCtx.openVideoThread(comments[0])
+	waitDrain(t, drain, func() bool { return view.videoDetail.discussion.cancel == nil })
+	tester.Frame()
+
+	// Open fullscreen lightbox from image 0 of cm-1.
+	img0Focus := videoCommentImageFocus("cm-1", 0)
+	view.openCommentLightbox(comments[0].Images, 0, img0Focus)
+	tester.Frame()
+	if view.commentLightbox == nil || view.commentLightbox.index != 0 {
+		t.Fatalf("lightbox did not open at index 0: %+v", view.commentLightbox)
+	}
+	if blur := view.modalBlur(state.Route); blur != framelessBlurRadius {
+		t.Fatalf("modalBlur while lightbox open = %v, want %v", blur, framelessBlurRadius)
+	}
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.BackdropArtwork("https://cdn.example/full-1.jpg") != nil
+	})
+	tester.Frame()
+
+	// Right switches to image 2/2; Right again clamps; Left switches back to 1/2.
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if view.commentLightbox.index != 1 {
+		t.Fatalf("lightbox index after Right = %d, want 1", view.commentLightbox.index)
+	}
+	view.dispatchMove(app.Right)
+	tester.Frame()
+	if view.commentLightbox.index != 1 {
+		t.Fatalf("lightbox index should clamp at 1, got %d", view.commentLightbox.index)
+	}
+	view.dispatchMove(app.Left)
+	tester.Frame()
+	if view.commentLightbox.index != 0 {
+		t.Fatalf("lightbox index after Left = %d, want 0", view.commentLightbox.index)
+	}
+
+	// Back closes lightbox, restores exact image focus, and keeps thread & VideoDetail open!
+	if !view.goBack() {
+		t.Fatal("goBack returned false for VideoDetail lightbox")
+	}
+	tester.Frame()
+	if view.commentLightbox != nil {
+		t.Fatal("lightbox still open after Back")
+	}
+	if state.Page != app.VideoDetail || view.videoDetail.discussion.root == nil || state.Focus != img0Focus {
+		t.Fatalf("after Back: page=%q root=%v focus=%q, want VideoDetail / open thread / %q",
+			state.Page, view.videoDetail.discussion.root != nil, state.Focus, img0Focus)
+	}
+
+	// Part B: Player 565px comments drawer + fullscreen lightbox.
+	state.Push(app.Route{Page: app.Player})
+	view.player = playbackView{items: []playbackItem{{item: detailItem}}, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	view.player.openPanel(view, playerComments)
+	tester.Frame()
+
+	playerCtx := view.context(state.Location, view.focus.currentScope(), true, 1920, 1080)
+	playerCtx.openVideoThread(comments[0])
+	waitDrain(t, drain, func() bool { return view.player.discussion.discussion.cancel == nil })
+	tester.Frame()
+
+	view.openCommentLightbox(comments[0].Images, 0, img0Focus)
+	tester.Frame()
+	// Verify Player auto-hide stays paused while lightbox is open.
+	view.player.hideAt = view.now().Add(-time.Second)
+	view.NotifyPlayback()
+	tester.Frame()
+	if !view.player.visible || view.player.panel != playerComments {
+		t.Fatalf("player auto-hid while comment lightbox was open: visible=%v panel=%q", view.player.visible, view.player.panel)
+	}
+	if !view.goBack() {
+		t.Fatal("goBack returned false for Player lightbox")
+	}
+	tester.Frame()
+	if view.commentLightbox != nil {
+		t.Fatal("player lightbox still open after Back")
+	}
+	if state.Page != app.Player || view.player.panel != playerComments || state.Focus != img0Focus {
+		t.Fatalf("after Player lightbox Back: page=%q panel=%q focus=%q, want Player / %q / %q",
+			state.Page, view.player.panel, state.Focus, playerComments, img0Focus)
+	}
+}

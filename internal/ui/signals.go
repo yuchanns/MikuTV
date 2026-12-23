@@ -76,6 +76,9 @@ type playbackMediaState struct {
 
 type playbackHudState struct {
 	Visible          bool
+	RelatedOpen      bool
+	RelatedCount     int
+	EpisodeShelf     bool
 	Panel            app.FocusID
 	Scrubbing        bool
 	ScrubPosition    float64
@@ -161,6 +164,7 @@ type viewSignals struct {
 	pluginsSig       *ui.Signal[uint64]
 	recoverySig      *ui.Signal[app.PluginRecoveryState]
 	feedbackSig      *ui.Signal[uint64]
+	lightboxSig      *ui.Signal[uint64]
 
 	// Fine-grained playback signals.
 	hasBgAudioSig *ui.Signal[bool]
@@ -241,6 +245,7 @@ func (v *View) ensureSignals() {
 		v.pluginsSig = ui.NewSignal(uint64(1))
 		v.recoverySig = ui.NewSignal(app.PluginRecoveryState{})
 		v.feedbackSig = ui.NewSignal(uint64(1))
+		v.lightboxSig = ui.NewSignal(uint64(1))
 
 		v.hasBgAudioSig = ui.NewSignal(false)
 		v.pbPulseSig = ui.NewSignal(uint64(1))
@@ -361,6 +366,9 @@ func (v *View) syncPlaybackSnapshot(tickOverlay bool) {
 	})
 	hud := playbackHudState{
 		Visible:          v.player.visible,
+		RelatedOpen:      v.player.relatedOpen,
+		RelatedCount:     len(v.player.relatedItems()),
+		EpisodeShelf:     v.player.hasEpisodeShelf(),
 		Panel:            v.player.panel,
 		Scrubbing:        v.player.scrubbing,
 		ScrubPosition:    v.player.scrubPosition,

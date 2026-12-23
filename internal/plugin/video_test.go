@@ -1,6 +1,10 @@
 package plugin
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/gif"
 	"testing"
 
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -28,5 +32,84 @@ func TestOwnVideoActionsValidation(t *testing.T) {
 		if err := ownVideoActions(actions); provider.CodeOf(err) != provider.PluginFailed {
 			t.Fatalf("case %d: got %v, want PluginFailed", i, err)
 		}
+	}
+}
+
+func TestOwnVideoCommentImagesSanitizationAndPureImage(t *testing.T) {
+	sess := &Session{}
+
+	// 1. Text + mixed valid/invalid images, negative dims, >9 cap, invalid avatar.
+	many := make([]provider.CommentImage, 0, 12)
+	many = append(many,
+		provider.CommentImage{URL: "http://insecure.example/nope.jpg", Width: 100, Height: 100},
+		provider.CommentImage{URL: "https://cdn.example/one.webp", FullURL: "javascript:alert(1)", Width: -50, Height: 400},
+	)
+	for i := 0; i < 10; i++ {
+		many = append(many, provider.CommentImage{
+			URL:     "https://cdn.example/img.webp",
+			FullURL: "https://cdn.example/img_full.jpg",
+			Width:   1200,
+			Height:  900,
+		})
+	}
+	c := provider.VideoComment{
+		ID:        "c1",
+		Body:      "Nice frames",
+		AvatarURL: "http://insecure.example/avatar.jpg",
+		Images:    many,
+	}
+	if err := sess.ownVideoComment(&c, false); err != nil {
+		t.Fatalf("ownVideoComment rejected valid comment with images: %v", err)
+	}
+	if c.AvatarURL != "" {
+		t.Fatalf("AvatarURL = %q, want empty for non-https URL", c.AvatarURL)
+	}
+	if len(c.Images) != maxCommentImages {
+		t.Fatalf("len(Images) = %d, want %d", len(c.Images), maxCommentImages)
+	}
+	if c.Images[0].URL != "https://cdn.example/one.webp" || c.Images[0].FullURL != "" || c.Images[0].Width != 0 || c.Images[0].Height != 400 {
+		t.Fatalf("Images[0] = %+v, want sanitized entry", c.Images[0])
+	}
+
+	// 2. Pure-image comment with whitespace-only body is allowed.
+	pure := provider.VideoComment{
+		ID:   "c2",
+		Body: "   ",
+		Images: []provider.CommentImage{
+			{URL: "https://cdn.example/only.png", FullURL: "https://cdn.example/only_full.jpg", Width: 800, Height: 600},
+		},
+	}
+	if err := sess.ownVideoComment(&pure, false); err != nil {
+		t.Fatalf("pure-image comment rejected: %v", err)
+	}
+	if len(pure.Images) != 1 {
+		t.Fatalf("pure-image count = %d, want 1", len(pure.Images))
+	}
+
+	// 3. Empty body + all-invalid images must fail with PluginFailed.
+	empty := provider.VideoComment{
+		ID:     "c3",
+		Body:   "   ",
+		Images: []provider.CommentImage{{URL: "http://blocked.example/x.jpg"}},
+	}
+	if err := sess.ownVideoComment(&empty, false); provider.CodeOf(err) != provider.PluginFailed {
+		t.Fatalf("empty comment after image sanitization: got %v, want PluginFailed", err)
+	}
+}
+
+func TestGIFDecoderRegisteredInPluginPackage(t *testing.T) {
+	pal := color.Palette{color.Black, color.White}
+	img := image.NewPaletted(image.Rect(0, 0, 2, 2), pal)
+	img.SetColorIndex(0, 0, 1)
+	var buf bytes.Buffer
+	if err := gif.Encode(&buf, img, nil); err != nil {
+		t.Fatalf("gif.Encode: %v", err)
+	}
+	decoded, format, err := image.Decode(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("image.Decode(gif): %v", err)
+	}
+	if format != "gif" || decoded.Bounds().Dx() != 2 || decoded.Bounds().Dy() != 2 {
+		t.Fatalf("decoded gif format=%q bounds=%v", format, decoded.Bounds())
 	}
 }

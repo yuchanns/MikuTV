@@ -12,7 +12,7 @@ const (
 	maxCatalogArtwork   = 96
 	catalogArtworkCache = 128
 	catalogImageWorkers = 6
-	maxCatalogBackdrops = 2
+	maxCatalogBackdrops = 4
 )
 
 type CatalogArtwork struct {
@@ -87,7 +87,22 @@ func (c *Catalog) PrepareBackdrops(locations []string) {
 		}
 		c.backdrops = newCatalogArtwork(loader.LoadCatalogBackdrop, maxCatalogBackdrops, 1)
 	}
-	c.prepareArtwork(c.backdrops, locations[:min(len(locations), maxCatalogBackdrops)])
+	deduped := make([]string, 0, min(len(locations), maxCatalogBackdrops))
+	seen := make(map[string]struct{}, min(len(locations), maxCatalogBackdrops))
+	for _, location := range locations {
+		if location == "" {
+			continue
+		}
+		if _, ok := seen[location]; ok {
+			continue
+		}
+		seen[location] = struct{}{}
+		deduped = append(deduped, location)
+		if len(deduped) >= maxCatalogBackdrops {
+			break
+		}
+	}
+	c.prepareArtwork(c.backdrops, deduped)
 }
 
 func newCatalogArtwork(load artworkLoader, size, workers int) *catalogArtwork {

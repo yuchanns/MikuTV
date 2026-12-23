@@ -12,6 +12,7 @@ import (
 const (
 	maxVideoActions   = 6
 	maxCelebrateIcons = 5
+	maxCommentImages  = 9
 )
 
 var (
@@ -90,7 +91,7 @@ func (s *Session) EditVideo(ctx context.Context, request provider.VideoEdit) (pr
 		}
 	}
 	if result.Comment != nil {
-		if err := ownVideoComment(result.Comment, false); err != nil {
+		if err := s.ownVideoComment(result.Comment, false); err != nil {
 			return provider.VideoEditResult{}, err
 		}
 	}
@@ -112,7 +113,7 @@ func (s *Session) VideoComments(ctx context.Context, query provider.VideoComment
 	if err := s.invoke(ctx, auth.scope, auth.client, provider.ReadVideoComments, "videoComments", input, &page); err != nil {
 		return provider.VideoCommentPage{}, err
 	}
-	if err := ownVideoComments(page.Comments, query.ThreadID == ""); err != nil {
+	if err := s.ownVideoComments(page.Comments, query.ThreadID == ""); err != nil {
 		return provider.VideoCommentPage{}, err
 	}
 	if page.NextPage < 0 || page.NextPage != 0 && (page.NextPage == query.Page ||
@@ -122,26 +123,55 @@ func (s *Session) VideoComments(ctx context.Context, query provider.VideoComment
 	return page, nil
 }
 
-func ownVideoComments(comments []provider.VideoComment, previews bool) error {
+func (s *Session) ownVideoComments(comments []provider.VideoComment, previews bool) error {
 	for index := range comments {
-		if err := ownVideoComment(&comments[index], previews); err != nil {
+		if err := s.ownVideoComment(&comments[index], previews); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func ownVideoComment(comment *provider.VideoComment, previews bool) error {
-	if comment.ID == "" || len(comment.ID) > 512 || strings.TrimSpace(comment.Body) == "" ||
+func (s *Session) ownVideoComment(comment *provider.VideoComment, previews bool) error {
+	if len(comment.Images) > 0 {
+		cleaned := make([]provider.CommentImage, 0, min(len(comment.Images), maxCommentImages))
+		for _, img := range comment.Images {
+			rawURL := strings.TrimSpace(img.URL)
+			if rawURL == "" || s.allowedURL(rawURL) == nil {
+				continue
+			}
+			fullURL := strings.TrimSpace(img.FullURL)
+			if fullURL != "" && s.allowedURL(fullURL) == nil {
+				fullURL = ""
+			}
+			width := max(img.Width, 0)
+			height := max(img.Height, 0)
+			cleaned = append(cleaned, provider.CommentImage{
+				URL:     rawURL,
+				FullURL: fullURL,
+				Width:   width,
+				Height:  height,
+			})
+			if len(cleaned) >= maxCommentImages {
+				break
+			}
+		}
+		if len(cleaned) == 0 {
+			comment.Images = nil
+		} else {
+			comment.Images = cleaned
+		}
+	}
+	if comment.ID == "" || len(comment.ID) > 512 || (strings.TrimSpace(comment.Body) == "" && len(comment.Images) == 0) ||
 		comment.PublishedAt < 0 || comment.Likes != nil && *comment.Likes < 0 ||
 		comment.ReplyCount != nil && *comment.ReplyCount < 0 || !previews && len(comment.Replies) != 0 {
 		return &provider.Error{Code: provider.PluginFailed}
 	}
-	if comment.AvatarURL != "" && httpsURL(comment.AvatarURL) == nil {
+	if comment.AvatarURL != "" && s.allowedURL(comment.AvatarURL) == nil {
 		comment.AvatarURL = ""
 	}
 	if previews {
-		return ownVideoComments(comment.Replies, false)
+		return s.ownVideoComments(comment.Replies, false)
 	}
 	return nil
 }

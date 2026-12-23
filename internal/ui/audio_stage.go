@@ -253,6 +253,10 @@ func (p *PageContext) renderAudioStage(state app.PlaybackState, item playbackIte
 			sub := audioStageSubtitle(item)
 			compact := p.Width < 1500
 
+			if s.relatedOpen {
+				p.renderAudioStageUpperBand(cover, title, sub, cues, state.Position)
+				return
+			}
 			if len(cues) == 0 && s.content.subtitleQuery == nil {
 				p.renderAudioStageArtworkOnly(cover, title, sub, compact)
 				return
@@ -279,6 +283,33 @@ func (p *PageContext) renderAudioCoverSquare(key string, cover *ui.Bitmap, size,
 				ui.Icon(p.Assets.Icon("stage-audio")).Style(style.Width(size*0.24), style.Height(size*0.24), style.TextColor(paint(colors.Text.Muted)))
 			})
 		}
+	})
+}
+
+func (p *PageContext) renderAudioStageUpperBand(cover *ui.Bitmap, title, sub string, cues []provider.SubtitleCue, position float64) {
+	colors := p.Theme.Colors
+	ui.Row().Key("audio-stage-upper").Style(
+		style.Position(style.Absolute),
+		style.Top(86), style.Left(96), style.Right(96), style.Height(260),
+		style.Gap(40), style.Align(style.Center),
+	).Children(func() {
+		p.renderAudioCoverSquare("audio-cover-upper", cover, 224, 18)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(12)).Children(func() {
+			ui.Text(title).Style(style.FontSize(36), style.FontWeight(650), style.MaxLines(1), style.TextColor(paint(colors.Text.Primary)))
+			if sub != "" {
+				ui.Text(sub).Style(style.FontSize(22), style.MaxLines(1), style.TextColor(paint(colors.Text.Secondary)))
+			}
+			if len(cues) > 0 {
+				activeIdx := activeAudioLyricIndex(cues, position)
+				mainLine, transLine := splitAudioLyricText(cues[activeIdx].Text)
+				if mainLine != "" {
+					ui.Text(mainLine).Style(style.Margin(10, 0, 0, 0), style.FontSize(28), style.FontWeight(600), style.MaxLines(1), style.TextColor(withAlpha(colors.Text.Primary, 0xe8)))
+				}
+				if transLine != "" {
+					ui.Text(transLine).Style(style.FontSize(19), style.MaxLines(1), style.TextColor(withAlpha(colors.Text.Secondary, 0xc0)))
+				}
+			}
+		})
 	})
 }
 
