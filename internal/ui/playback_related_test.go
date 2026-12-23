@@ -823,3 +823,124 @@ func TestCommentImagesAndFullscreenLightboxDetailAndPlayer(t *testing.T) {
 			state.Page, view.player.panel, state.Focus, playerComments, img0Focus)
 	}
 }
+
+func solidTestRect(w, h int, col color.NRGBA) image.Image {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, col)
+		}
+	}
+	return img
+}
+
+func TestCommentLightboxCounterCenteringContrastAndAspectFit(t *testing.T) {
+	// 1. Unit-verify aspect-fitted frame dimensions for ultra-wide, portrait, square, and unknown sizes.
+	if w, h := commentLightboxFrameSize(1600, 720, 1700, 890); w != 1700 || h != 765 {
+		t.Fatalf("ultra-wide 1600x720 fit = (%.1f, %.1f), want (1700.0, 765.0)", w, h)
+	}
+	if w, h := commentLightboxFrameSize(900, 1200, 1700, 890); w != 667.5 || h != 890 {
+		t.Fatalf("portrait 900x1200 fit = (%.1f, %.1f), want (667.5, 890.0)", w, h)
+	}
+	if w, h := commentLightboxFrameSize(0, 0, 1700, 890); w != 1700 || h != 890 {
+		t.Fatalf("unknown size fallback = (%.1f, %.1f), want (1700.0, 890.0)", w, h)
+	}
+
+	// 2. Unit-verify high-contrast frosted pill ink vs fill across both Dark and Light themes.
+	luma := func(r, g, b uint8) float64 {
+		return 0.2126*float64(r) + 0.7152*float64(g) + 0.0722*float64(b)
+	}
+	for _, tc := range []struct {
+		name string
+		th   theme.Theme
+	}{
+		{"dark", theme.Default()},
+		{"light", theme.DefaultLight()},
+	} {
+		fill, border, ink, _ := lightboxControlPalette(tc.th)
+		if fill.A < 180 || border.A == 0 {
+			t.Fatalf("%s theme: expected opaque-enough translucent fill & subtle border, got fill=%+v border=%+v", tc.name, fill, border)
+		}
+		diff := luma(ink.R, ink.G, ink.B) - luma(fill.R, fill.G, fill.B)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < 120 {
+			t.Fatalf("%s theme: insufficient contrast between lightbox ink %+v and fill %+v (luma diff=%.1f)", tc.name, ink, fill, diff)
+		}
+	}
+
+	// 3. Render lightbox on 1920x1080 in both Dark and Light themes with ultra-wide + portrait images:
+	// verify counter pill is horizontally centered (not pinned to x=0) and frame hugs image aspect ratio.
+	wideCol := color.NRGBA{220, 40, 40, 255}
+	portCol := color.NRGBA{40, 200, 80, 255}
+	images := []provider.CommentImage{
+		{URL: "https://cdn.example/wide-thumb.webp", FullURL: "https://cdn.example/wide-full.jpg", Width: 1600, Height: 720},
+		{URL: "https://cdn.example/port-thumb.webp", FullURL: "https://cdn.example/port-full.jpg", Width: 900, Height: 1200},
+	}
+	sess := &relatedTestSession{
+		backdrops: map[string]image.Image{
+			"https://cdn.example/wide-full.jpg": solidTestRect(1600, 720, wideCol),
+			"https://cdn.example/port-full.jpg": solidTestRect(900, 1200, portCol),
+		},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.VideoDetail})
+	view.openCommentLightbox(images, 0, videoCommentImageFocus("cm-1", 0))
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.BackdropArtwork("https://cdn.example/wide-full.jpg") != nil
+	})
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+
+	counterRect, ok := tester.Find("1 / 2")
+	if !ok {
+		t.Fatal("expected lightbox counter text '1 / 2'")
+	}
+	centerX := counterRect.X + counterRect.W/2
+	if centerX < 920 || centerX > 1000 || counterRect.Y < 960 {
+		t.Fatalf("lightbox counter '1 / 2' not centered at bottom: rect=%+v (centerX=%.1f, want ~960)", counterRect, centerX)
+	}
+
+	// Ultra-wide 1600x720 fitted to 1700x765 sits vertically at y=157.5..922.5:
+	// center pixel (960, 540) must be wideCol, while y=120 (which would have been inside
+	// a fixed 1700x890 frame at y=95..985) must NOT be wideCol.
+	imgWide := tester.Image()
+	if got := imgWide.RGBAAt(960, 540); got.R < 180 || got.G > 80 {
+		t.Fatalf("expected ultra-wide image at center (960, 540), got %+v", got)
+	}
+	if got := imgWide.RGBAAt(960, 115); got.R > 150 {
+		t.Fatalf("expected no ultra-wide image bleed at y=115 outside fitted 1700x765 frame, got %+v", got)
+	}
+
+	// Switch to portrait 900x1200 (fitted to 667.5x890 -> x=626.25..1293.75) and Light theme.
+	view.SetTheme(theme.DefaultLight())
+	view.dispatchMove(app.Right)
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.BackdropArtwork("https://cdn.example/port-full.jpg") != nil
+	})
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+
+	counter2Rect, ok := tester.Find("2 / 2")
+	if !ok {
+		t.Fatal("expected lightbox counter text '2 / 2' in Light theme")
+	}
+	center2X := counter2Rect.X + counter2Rect.W/2
+	if center2X < 920 || center2X > 1000 {
+		t.Fatalf("lightbox counter '2 / 2' not centered in Light theme: rect=%+v (centerX=%.1f)", counter2Rect, center2X)
+	}
+	imgPort := tester.Image()
+	if got := imgPort.RGBAAt(960, 540); got.G < 160 || got.R > 90 {
+		t.Fatalf("expected portrait image at center (960, 540), got %+v", got)
+	}
+	// x=300 is well outside portrait width [626..1294] (would have been inside fixed 1700x890 frame).
+	if got := imgPort.RGBAAt(300, 540); got.G > 160 && got.R < 90 {
+		t.Fatalf("expected no portrait image bleed at x=300 outside fitted 667.5x890 frame, got %+v", got)
+	}
+}

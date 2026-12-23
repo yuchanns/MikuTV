@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
+	"github.com/yuchanns/MikuTV/internal/theme"
 )
 
 const (
@@ -119,6 +120,54 @@ func (v *View) prepareLightboxArtwork() {
 	if len(thumbs) > 0 {
 		v.Catalog.PrepareArtwork(thumbs)
 	}
+}
+
+func lightboxControlPalette(th theme.Theme) (fill, border, ink, shadow style.Color) {
+	c := th.Colors
+	if th.Dark {
+		return withAlpha(c.Surface.Raised, 0xc8),
+			withAlpha(c.Text.Primary, 0x2a),
+			paint(c.Text.Primary),
+			withAlpha(c.Overlay.Shadow, 0x66)
+	}
+	return withAlpha(c.Surface.Raised, 0xd8),
+		withAlpha(c.Text.Primary, 0x20),
+		paint(c.Text.Primary),
+		withAlpha(c.Overlay.Shadow, 0x26)
+}
+
+func commentLightboxFrameSize(imgW, imgH int, maxW, maxH float32) (float32, float32) {
+	maxW = max(float32(320), maxW)
+	maxH = max(float32(240), maxH)
+	if imgW <= 0 || imgH <= 0 {
+		return maxW, maxH
+	}
+	scale := min(maxW/float32(imgW), maxH/float32(imgH))
+	return max(float32(1), float32(imgW)*scale), max(float32(1), float32(imgH)*scale)
+}
+
+func (p *PageContext) lightboxActiveImageSize(lb *commentLightboxState) (int, int) {
+	if lb == nil || lb.index < 0 || lb.index >= len(lb.images) {
+		return 0, 0
+	}
+	cur := lb.images[lb.index]
+	if cur.FullURL != "" {
+		if art := p.catalogArtwork(catalogImageKey{location: cur.FullURL, backdrop: true}); art != nil && art.Image != nil {
+			b := art.Image.Bounds()
+			if b.Dx() > 0 && b.Dy() > 0 {
+				return b.Dx(), b.Dy()
+			}
+		}
+	}
+	if cur.URL != "" {
+		if art := p.catalogArtwork(catalogImageKey{location: cur.URL}); art != nil && art.Image != nil {
+			b := art.Image.Bounds()
+			if b.Dx() > 0 && b.Dy() > 0 {
+				return b.Dx(), b.Dy()
+			}
+		}
+	}
+	return cur.Width, cur.Height
 }
 
 func (v *View) renderCommentLightbox() {
@@ -235,10 +284,12 @@ func (v *View) renderCommentLightbox() {
 						style.Align(style.Center),
 						style.Justify(style.Center),
 						style.Dynamic(func() style.Attr {
+							v.lightboxSig.Get()
+							v.artworkSig.Get()
 							th := page.currentTheme()
 							cur := c.Size().Get()
-							w := max(float32(320), cur.Width-220)
-							h := max(float32(240), cur.Height-190)
+							imgW, imgH := page.lightboxActiveImageSize(v.commentLightbox)
+							w, h := commentLightboxFrameSize(imgW, imgH, cur.Width-220, cur.Height-190)
 							shadowAlpha := uint8(0x66)
 							if !th.Dark {
 								shadowAlpha = 0x38
@@ -272,67 +323,103 @@ func (v *View) renderCommentLightbox() {
 				if total <= 1 {
 					return
 				}
-				pillAttr := style.Dynamic(func() style.Attr {
-					th := page.currentTheme()
-					d := page.colors()
-					attrs := []style.Attr{
-						style.Background(d.toastFill),
-						style.BorderWidth(1),
-						style.BorderColor(d.toastBorder),
-					}
-					if th.Dark {
-						attrs = append(attrs, style.Shadow(style.BoxShadow{
-							Y: 10, Blur: 32, Color: withAlpha(th.Colors.Overlay.Shadow, 0x44),
-						}))
-					}
-					return style.Of(attrs...)
+				// MyGo Element.Material replaces Background on the same node, so keep
+				// glass.Blur on the outer shell and paint the theme-aware translucent
+				// tint + border on the inner container for crisp contrast in Dark & Light themes.
+				pillShadowAttr := style.Dynamic(func() style.Attr {
+					_, _, _, shadow := lightboxControlPalette(page.currentTheme())
+					return style.Shadow(style.BoxShadow{Y: 10, Blur: 32, Color: shadow})
 				})
-				inkFn := func() style.Color { return page.colors().toastText }
+				pillSurfaceAttr := style.Dynamic(func() style.Attr {
+					fill, border, _, _ := lightboxControlPalette(page.currentTheme())
+					return style.Of(
+						style.Background(fill),
+						style.BorderWidth(1),
+						style.BorderColor(border),
+					)
+				})
+				inkFn := func() style.Color {
+					_, _, ink, _ := lightboxControlPalette(page.currentTheme())
+					return ink
+				}
+				chevronTopAttr := style.Dynamic(func() style.Attr {
+					return style.Top(max(float32(0), c.Size().Get().Height/2-28))
+				})
 
 				if idx > 0 {
 					ui.Box().Key("comment-lightbox-prev").Style(
 						style.Position(style.Absolute),
 						style.Left(42),
-						style.Top(max(float32(0), c.Size().Peek().Height/2-28)),
+						chevronTopAttr,
 						style.Width(56),
 						style.Height(56),
 						style.Radius(28),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-						pillAttr,
+						style.Overflow(style.Clip),
+						pillShadowAttr,
 					).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
-						ui.Text("\u2039").Style(style.FontSize(34), style.FontWeight(500), style.TextColor(inkFn))
+						ui.Box().Style(
+							style.Width(style.Fill),
+							style.Height(style.Fill),
+							style.Radius(28),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							pillSurfaceAttr,
+						).Children(func() {
+							ui.Text("\u2039").Style(style.FontSize(34), style.FontWeight(500), style.Y(-2), style.TextColor(inkFn))
+						})
 					})
 				}
 				if idx+1 < total {
 					ui.Box().Key("comment-lightbox-next").Style(
 						style.Position(style.Absolute),
 						style.Right(42),
-						style.Top(max(float32(0), c.Size().Peek().Height/2-28)),
+						chevronTopAttr,
 						style.Width(56),
 						style.Height(56),
 						style.Radius(28),
-						style.Align(style.Center),
-						style.Justify(style.Center),
-						pillAttr,
+						style.Overflow(style.Clip),
+						pillShadowAttr,
 					).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
-						ui.Text("\u203a").Style(style.FontSize(34), style.FontWeight(500), style.TextColor(inkFn))
+						ui.Box().Style(
+							style.Width(style.Fill),
+							style.Height(style.Fill),
+							style.Radius(28),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							pillSurfaceAttr,
+						).Children(func() {
+							ui.Text("\u203a").Style(style.FontSize(34), style.FontWeight(500), style.Y(-2), style.TextColor(inkFn))
+						})
 					})
 				}
-				ui.Row().Key("comment-lightbox-counter").Style(
+				ui.Row().Key("comment-lightbox-counter-bar").Style(
 					style.Position(style.Absolute),
-					style.Bottom(40),
-					style.Padding(10, 24),
-					style.Radius(20),
-					style.Align(style.Center),
+					style.Left(0),
+					style.Right(0),
+					style.Bottom(36),
 					style.Justify(style.Center),
-					pillAttr,
-				).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
-					ui.Text(fmt.Sprintf("%d / %d", idx+1, total)).Style(
-						style.FontSize(20),
-						style.FontWeight(500),
-						style.TextColor(inkFn),
-					)
+					style.Align(style.Center),
+				).IgnoreInput(true).Children(func() {
+					ui.Box().Key("comment-lightbox-counter").Style(
+						style.Radius(22),
+						style.Overflow(style.Clip),
+						pillShadowAttr,
+					).Material(glass.Blur{Radius: 25}).IgnoreInput(true).Children(func() {
+						ui.Row().Style(
+							style.Padding(9, 24),
+							style.Radius(22),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							pillSurfaceAttr,
+						).Children(func() {
+							ui.Text(fmt.Sprintf("%d / %d", idx+1, total)).Style(
+								style.FontSize(20),
+								style.FontWeight(600),
+								style.FontFeatures("tnum"),
+								style.TextColor(inkFn),
+							)
+						})
+					})
 				})
 			})
 		})
