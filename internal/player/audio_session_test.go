@@ -181,11 +181,16 @@ func TestAudioSessionMusicModeSwitchGatesPlayback(t *testing.T) {
 }
 
 func TestAudioSessionActivationErrorDoesNotMarkActiveOrDeadlock(t *testing.T) {
-	readyCh := make(chan struct{}, 4)
+	readyCh := make(chan struct{}, 8)
+	deactCh := make(chan struct{}, 4)
 	var mu sync.Mutex
 	attempts := 0
 
 	coord := newAudioSessionCoordinator(func(op audioSessionOp, _ bool) error {
+		if op == audioSessionOpDeactivate {
+			deactCh <- struct{}{}
+			return nil
+		}
 		if op != audioSessionOpActivate {
 			return nil
 		}
@@ -193,7 +198,7 @@ func TestAudioSessionActivationErrorDoesNotMarkActiveOrDeadlock(t *testing.T) {
 		attempts++
 		n := attempts
 		mu.Unlock()
-		if n == 1 {
+		if n == 1 || n == 3 {
 			return errors.New("AVAudioSession error -50")
 		}
 		return nil
@@ -225,10 +230,37 @@ func TestAudioSessionActivationErrorDoesNotMarkActiveOrDeadlock(t *testing.T) {
 	if !coord.Active() {
 		t.Fatal("Active() = false after successful retry activation")
 	}
+
+	// Failed forced reactivation after a prior active session must clear Active()
+	// so the next normal RequestActive retries rather than skipping.
+	coord.RequestActive(false, true)
+	select {
+	case <-readyCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for failed forced reactivation")
+	}
+	if coord.Active() {
+		t.Fatal("Active() = true after failed forced reactivation; must clear stale active")
+	}
+	coord.RequestDeactivate(true)
+	select {
+	case <-deactCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RequestDeactivate(true) skipped after failed forced reactivation")
+	}
+	coord.RequestActive(false, false)
+	select {
+	case <-readyCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for activation retry after failed force")
+	}
+	if !coord.Active() {
+		t.Fatal("Active() = false after successful post-force retry")
+	}
 	mu.Lock()
 	gotAttempts := attempts
 	mu.Unlock()
-	if gotAttempts != 2 {
-		t.Fatalf("attempts = %d, want 2", gotAttempts)
+	if gotAttempts != 4 {
+		t.Fatalf("attempts = %d, want 4", gotAttempts)
 	}
 }

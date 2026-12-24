@@ -153,16 +153,16 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // The native HLS client can seek in those resources without proxying a CDN URL
 // or receiving the source account's request headers.
 type Media struct {
-	URL          string
-	VideoRange   string
-	AudioOnly    bool
-	server       *http.Server
-	transport    provider.PlaybackTransport
-	prefix       string
-	mux          *http.ServeMux
-	ctx          context.Context
-	cancel       context.CancelFunc
-	wg           sync.WaitGroup
+	URL              string
+	VideoRange       string
+	AudioOnly        bool
+	server           *http.Server
+	transport        provider.PlaybackTransport
+	prefix           string
+	mux              *http.ServeMux
+	ctx              context.Context
+	cancel           context.CancelFunc
+	wg               sync.WaitGroup
 	mu               sync.Mutex
 	closed           bool
 	hlsChildren      map[string]hlsChildEntry
@@ -205,7 +205,7 @@ func OpenMediaWithAudio(ctx context.Context, playback provider.Playback, selecte
 		mux: http.NewServeMux(), ctx: mctx, cancel: mcancel,
 		hlsChildren:     make(map[string]hlsChildEntry),
 		hlsPlaylistRefs: make(map[string]map[string]struct{}),
-		speed:       speedMeter{origin: time.Now()},
+		speed:           speedMeter{origin: time.Now()},
 	}
 	m.mux.HandleFunc(m.prefix+"c/", m.serveHLSChild)
 	for _, stream := range playback.Plan.Streams {
@@ -566,6 +566,10 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 			desiredIdx = idx
 		}
 
+		desiredFamily := ""
+		if len(candidates) > 0 {
+			desiredFamily = audioCodecFamily(candidates[desiredIdx].Codec)
+		}
 		type audioReadResult struct {
 			fragments []fragment
 			initData  []byte
@@ -575,17 +579,18 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 		}
 		results := make([]audioReadResult, len(candidates))
 		if len(candidates) == 1 {
-			frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, candidates[0])
+			frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, candidates[0], true)
 			results[0] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
 		} else if len(candidates) > 1 {
 			var wg sync.WaitGroup
 			for i, track := range candidates {
+				probeInit := desiredFamily == "" || audioCodecFamily(track.Codec) == desiredFamily
 				wg.Add(1)
-				go func(idx int, tr provider.PlaybackTrack) {
+				go func(idx int, tr provider.PlaybackTrack, probe bool) {
 					defer wg.Done()
-					frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, tr)
+					frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, tr, probe)
 					results[idx] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
-				}(i, track)
+				}(i, track, probeInit)
 			}
 			wg.Wait()
 		}
@@ -669,12 +674,12 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 	return "", false, &provider.Error{Code: provider.Unsupported}
 }
 
-func (m *Media) readAudioTrack(ctx context.Context, track provider.PlaybackTrack) ([]fragment, []byte, string, string, error) {
+func (m *Media) readAudioTrack(ctx context.Context, track provider.PlaybackTrack, probeInit bool) ([]fragment, []byte, string, string, error) {
 	frags, _, _, _, err := m.readTrack(ctx, track, false)
 	if err != nil {
 		return nil, nil, "", "", err
 	}
-	if track.Channels != "" || track.Init == nil {
+	if !probeInit || track.Channels != "" || track.Init == nil {
 		return frags, nil, "", track.Channels, nil
 	}
 	initData, initCR, initErr := m.readRange(ctx, track.Resource, *track.Init)

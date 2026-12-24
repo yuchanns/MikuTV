@@ -889,6 +889,10 @@ func TestCommentLightboxCounterCenteringContrastAndAspectFit(t *testing.T) {
 		},
 	}
 	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	view.SyncEntry()
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.Snapshot().Phase == app.CatalogReady
+	})
 	state.Push(app.Route{Page: app.VideoDetail})
 	view.openCommentLightbox(images, 0, videoCommentImageFocus("cm-1", 0))
 
@@ -1042,15 +1046,21 @@ func TestPlayerSelectRelatedCollectionPopulatesEpisodeQueue(t *testing.T) {
 }
 
 func TestCommentImageURLOnlyLoadsViaBackdropInThumbAndLightbox(t *testing.T) {
-	urlOnly := "https://cdn.example/large-comment-2048.jpg"
 	imgCol := color.NRGBA{30, 190, 120, 255}
+	var imgs []provider.CommentImage
+	artworkErr := make(map[string]error, 6)
+	backdrops := make(map[string]image.Image, 6)
+	for i := range 6 {
+		loc := fmt.Sprintf("https://cdn.example/large-comment-%d.jpg", i+1)
+		imgs = append(imgs, provider.CommentImage{URL: loc, Width: 2048, Height: 1152})
+		artworkErr[loc] = fmt.Errorf("exceeds 1024px artwork limit")
+		backdrops[loc] = solidTestRect(2048, 1152, imgCol)
+	}
 	comments := []provider.VideoComment{{
 		ID:     "cm-url-only",
 		Author: "Poster",
-		Body:   "Large attachment without separate FullURL",
-		Images: []provider.CommentImage{
-			{URL: urlOnly, Width: 2048, Height: 1152},
-		},
+		Body:   "Six large attachments without separate FullURL",
+		Images: imgs,
 	}}
 	detailItem := provider.MediaItem{
 		Ref:          provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "v-url-only"},
@@ -1060,10 +1070,14 @@ func TestCommentImageURLOnlyLoadsViaBackdropInThumbAndLightbox(t *testing.T) {
 	sess := &relatedTestSession{
 		details:    map[string]provider.MediaItem{"v-url-only": detailItem},
 		comments:   comments,
-		artworkErr: map[string]error{urlOnly: fmt.Errorf("exceeds 1024px artwork limit")},
-		backdrops:  map[string]image.Image{urlOnly: solidTestRect(2048, 1152, imgCol)},
+		artworkErr: artworkErr,
+		backdrops:  backdrops,
 	}
 	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	view.SyncEntry()
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.Snapshot().Phase == app.CatalogReady
+	})
 	state.Push(app.Route{Page: app.VideoDetail})
 	view.videoDetail = videoDetailState{
 		seed: detailItem,
@@ -1074,28 +1088,54 @@ func TestCommentImageURLOnlyLoadsViaBackdropInThumbAndLightbox(t *testing.T) {
 	tester := ui.NewTester(view.Render, 1920, 1080)
 	tester.Frame()
 	waitDrain(t, drain, func() bool {
-		return view.Catalog.BackdropArtwork(urlOnly) != nil
+		for _, im := range imgs {
+			if view.Catalog.Artwork(im.URL) == nil {
+				return false
+			}
+		}
+		return true
 	})
 	tester.Frame()
 
-	// Must have fetched via LoadCatalogBackdrop rather than LoadCatalogArtwork.
+	// All 6 thumbnails must load via LoadCatalogBackdrop (downscaled <= 512px)
+	// into the thumbnail cache, never via LoadCatalogArtwork and never capped at 4.
+	for _, im := range imgs {
+		art := view.Catalog.Artwork(im.URL)
+		if art == nil || art.Image == nil {
+			t.Fatalf("missing thumbnail for %q", im.URL)
+		}
+		b := art.Image.Bounds()
+		if b.Dx() > 512 || b.Dy() > 512 {
+			t.Fatalf("thumbnail %q not downscaled: %dx%d", im.URL, b.Dx(), b.Dy())
+		}
+	}
 	sess.mu.Lock()
 	for _, req := range sess.artworkReqs {
-		if req == urlOnly {
+		if _, rejected := artworkErr[req]; rejected {
 			sess.mu.Unlock()
-			t.Fatalf("URL-only comment image %q unexpectedly requested via LoadCatalogArtwork", urlOnly)
+			t.Fatalf("URL-only comment image %q unexpectedly requested via LoadCatalogArtwork", req)
 		}
 	}
 	sess.mu.Unlock()
 
-	// Open fullscreen lightbox and verify the 2048px image renders via backdrop loader.
-	view.openCommentLightbox(comments[0].Images, 0, videoCommentImageFocus("cm-url-only", 0))
+	// Open fullscreen lightbox on image 5 and verify full-res loads via backdrop cache
+	// while leaving all 6 thumbnails cached after closing the lightbox.
+	view.openCommentLightbox(comments[0].Images, 4, videoCommentImageFocus("cm-url-only", 4))
+	tester.Frame()
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.BackdropArtwork(imgs[4].URL) != nil
+	})
 	tester.Frame()
 	tester.Advance(300 * time.Millisecond)
 	tester.Frame()
 	img := tester.Image()
 	if got := img.RGBAAt(960, 540); got.G < 160 || got.R > 80 {
-		t.Fatalf("expected URL-only lightbox image at center (960, 540), got %+v", got)
+		t.Fatalf("expected URL-only lightbox image 5 at center (960, 540), got %+v", got)
+	}
+	view.goBack()
+	tester.Frame()
+	if view.Catalog.Artwork(imgs[4].URL) == nil {
+		t.Fatal("thumbnail 5 missing after closing lightbox")
 	}
 }
 

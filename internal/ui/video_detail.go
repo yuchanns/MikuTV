@@ -425,14 +425,13 @@ func (p *PageContext) renderVideoDetail() {
 	if sections := item.VideoDetails; detail.tab == videoDetailRelated && sections != nil {
 		covers = p.videoDetailRelatedArtwork(covers, sections.Related)
 	}
+	var commentBackdrops []string
 	if detail.tab == videoDetailComments {
 		covers = detail.videoDiscussion().artwork(covers, item.VideoDetails)
+		commentBackdrops = detail.videoDiscussion().backdrops(nil, item.VideoDetails)
 	}
-	catalog.PrepareArtwork(covers)
+	catalog.PrepareArtworkWithBackdrops(covers, commentBackdrops)
 	backdrops := p.host.lightboxBackdropURLs()
-	if detail.tab == videoDetailComments {
-		backdrops = detail.videoDiscussion().backdrops(backdrops, item.VideoDetails)
-	}
 	if item.BackdropURL != "" {
 		backdrops = append(backdrops, item.BackdropURL)
 	}

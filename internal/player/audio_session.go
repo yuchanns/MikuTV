@@ -35,6 +35,7 @@ type audioSessionCoordinator struct {
 	force           bool
 	configured      bool
 	active          bool
+	needDeactivate  bool
 	activeMusicMode bool
 	attemptFailed   bool
 	failedMusicMode bool
@@ -189,7 +190,7 @@ func (c *audioSessionCoordinator) cancelDeactivateLocked() {
 }
 
 func (c *audioSessionCoordinator) scheduleDeactivateLocked() {
-	if !c.active && !(c.working && c.inFlightOp == audioSessionOpActivate) && !(c.dirty && c.wantOp == audioSessionOpActivate) {
+	if !c.active && !c.needDeactivate && !(c.working && c.inFlightOp == audioSessionOpActivate) && !(c.dirty && c.wantOp == audioSessionOpActivate) {
 		return
 	}
 	c.wantOp = audioSessionOpDeactivate
@@ -227,7 +228,7 @@ func (c *audioSessionCoordinator) drain() {
 		case audioSessionOpActivate:
 			skip = !force && c.active && c.activeMusicMode == musicMode
 		case audioSessionOpDeactivate:
-			skip = !force && !c.active
+			skip = !force && !c.active && !c.needDeactivate
 		default:
 			skip = true
 		}
@@ -260,12 +261,14 @@ func (c *audioSessionCoordinator) drain() {
 			if err == nil {
 				c.configured = true
 				c.active = true
+				c.needDeactivate = true
 				c.activeMusicMode = musicMode
 				c.attemptFailed = false
 			} else {
 				// Never falsely mark the session active on error so future
-				// activations retry, while still unblocking the current rate
-				// gate so playback cannot deadlock.
+				// activations retry, while preserving needDeactivate if a prior
+				// activation succeeded and unblocking the current rate gate.
+				c.active = false
 				c.attemptFailed = true
 				c.failedMusicMode = musicMode
 			}
@@ -273,6 +276,7 @@ func (c *audioSessionCoordinator) drain() {
 		case audioSessionOpDeactivate:
 			if err == nil {
 				c.active = false
+				c.needDeactivate = false
 				c.attemptFailed = false
 			}
 		}

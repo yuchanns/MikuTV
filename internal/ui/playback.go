@@ -575,18 +575,11 @@ func (s *playbackView) stepIndex(dir int, mode app.PlaybackLoopMode) (int, bool)
 
 func (v *View) nextRelatedPlaybackItem() (provider.MediaItem, bool) {
 	s := &v.player
-	current := s.current().item
 	entry, ok := v.State.Current()
 	if !ok || !entry.Capabilities.Has(provider.ResolvePlayback) {
 		return provider.MediaItem{}, false
 	}
-	var related []provider.MediaItem
-	if current.VideoDetails != nil && len(current.VideoDetails.Related) > 0 {
-		related = current.VideoDetails.Related
-	} else if s.discussion.item.Ref == current.Ref && s.discussion.item.VideoDetails != nil && len(s.discussion.item.VideoDetails.Related) > 0 {
-		related = s.discussion.item.VideoDetails.Related
-	}
-	for _, cand := range related {
+	for _, cand := range s.relatedItems() {
 		if cand.Ref.EntryID != entry.ID || !cand.Ref.Kind.Valid() || cand.Ref.Kind == provider.Live {
 			continue
 		}
@@ -1047,17 +1040,16 @@ func (playbackPage) Render(p *PageContext) {
 					images = append(images, location)
 				}
 			}
+			var commentBackdrops []string
 			if s.panel == playerComments {
 				images = s.discussion.videoDiscussion().artwork(images, item.item.VideoDetails)
+				commentBackdrops = s.discussion.videoDiscussion().backdrops(nil, item.item.VideoDetails)
 			}
 			if s.visible && canShowRelated {
 				images = s.appendRelatedArtwork(images)
 			}
-			v.Catalog.PrepareArtwork(images)
+			v.Catalog.PrepareArtworkWithBackdrops(images, commentBackdrops)
 			backdrops := v.lightboxBackdropURLs()
-			if s.panel == playerComments {
-				backdrops = s.discussion.videoDiscussion().backdrops(backdrops, item.item.VideoDetails)
-			}
 			if state.AudioOnly && item.item.BackdropURL != "" {
 				backdrops = append(backdrops, item.item.BackdropURL)
 			}

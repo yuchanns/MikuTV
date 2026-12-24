@@ -78,26 +78,26 @@ type preloadedPlayback struct {
 }
 
 type PlaybackState struct {
-	Target         provider.PlaybackTarget
-	Resolution     provider.Playback
-	Clock          player.Status
-	Revision       uint64
-	Position       float64
-	Duration       float64
-	Selected       string
-	SelectedLine   string
-	AudioTracks    []provider.PlaybackTrack
-	SelectedAudio  string
-	ActiveAudio    string
-	DefaultAudio   string
-	Fallback       string
-	Limit          provider.PlaybackLimit
-	Failure        provider.ErrorCode
-	LiveEnded      bool
-	Playing        bool
-	Loading        bool
-	Switching      bool
-	NeedsReload    bool
+	Target          provider.PlaybackTarget
+	Resolution      provider.Playback
+	Clock           player.Status
+	Revision        uint64
+	Position        float64
+	Duration        float64
+	Selected        string
+	SelectedLine    string
+	AudioTracks     []provider.PlaybackTrack
+	SelectedAudio   string
+	ActiveAudio     string
+	DefaultAudio    string
+	Fallback        string
+	Limit           provider.PlaybackLimit
+	Failure         provider.ErrorCode
+	LiveEnded       bool
+	Playing         bool
+	Loading         bool
+	Switching       bool
+	NeedsReload     bool
 	VideoRange      string
 	AudioOnly       bool
 	AudioDimmed     bool
@@ -109,12 +109,12 @@ type PlaybackState struct {
 }
 
 type Playback struct {
-	catalog *Catalog
-	engine  player.Engine
-	store   PlaybackStore
-	prefs   *PlaybackSettings
-	post    func(func())
-	changed func()
+	catalog    *Catalog
+	engine     player.Engine
+	store      PlaybackStore
+	prefs      *PlaybackSettings
+	post       func(func())
+	changed    func()
 	onReported func()
 
 	state            PlaybackState
@@ -668,28 +668,20 @@ func (p *Playback) accept(result provider.Playback, media *player.Media, err err
 	if !preserve && !plan.Live && p.selectedAudio == "" && target.PartID != "" && p.initialTarget.PartID == "" {
 		if ts, ok := p.store.(PlaybackTrackStore); ok {
 			if sel, found := ts.PlaybackTrackSelection(p.owner, target); found && sel.Audio != "" {
-				if mediaTracks := media.AudioTracks(); len(mediaTracks) > 0 {
-					if sel.Audio != media.ActiveAudioID() &&
-						slices.ContainsFunc(mediaTracks, func(t provider.PlaybackTrack) bool { return t.ID == sel.Audio }) {
-						if media != nil {
-							media.CloseAsync()
-						}
-						p.state.Target = target
-						p.initialTarget.PartID = target.PartID
-						p.selectedAudio = sel.Audio
-						p.reopenRememberedAudio(result, quality, selectedLine, useResume, sel.Audio)
-						return
-					}
-				} else if len(plan.AudioTracks) > 0 {
-					activePlanAudio := activePlanAudioID(plan.AudioTracks, plan.AudioTrack, "")
-					if sel.Audio != activePlanAudio &&
-						slices.ContainsFunc(plan.AudioTracks, func(t provider.PlaybackTrack) bool { return t.ID == sel.Audio }) {
-						p.state.Target = target
-						p.initialTarget.PartID = target.PartID
-						p.selectedAudio = sel.Audio
-						p.resolveRememberedAudio(result, media, quality, p.effectiveQuality(), selectedLine, useResume, sel.Audio)
-						return
-					}
+				tracks := media.AudioTracks()
+				active := media.ActiveAudioID()
+				resolve := len(tracks) == 0
+				if resolve {
+					tracks = plan.AudioTracks
+					active = activePlanAudioID(tracks, plan.AudioTrack, "")
+				}
+				if sel.Audio != active &&
+					slices.ContainsFunc(tracks, func(t provider.PlaybackTrack) bool { return t.ID == sel.Audio }) {
+					p.state.Target = target
+					p.initialTarget.PartID = target.PartID
+					p.selectedAudio = sel.Audio
+					p.resolveRememberedAudio(result, media, quality, p.effectiveQuality(), selectedLine, useResume, sel.Audio, resolve)
+					return
 				}
 			}
 		}
@@ -819,7 +811,7 @@ func (p *Playback) accept(result provider.Playback, media *player.Media, err err
 	p.applyRate()
 }
 
-func (p *Playback) resolveRememberedAudio(fallbackResult provider.Playback, fallbackMedia *player.Media, selected, requestQuality, selectedLine string, useResume bool, audioID string) {
+func (p *Playback) resolveRememberedAudio(fallbackResult provider.Playback, fallbackMedia *player.Media, selected, requestQuality, selectedLine string, useResume bool, audioID string, resolve bool) {
 	if p.cancel != nil {
 		p.cancel()
 	}
@@ -855,12 +847,14 @@ func (p *Playback) resolveRememberedAudio(fallbackResult provider.Playback, fall
 		var result provider.Playback
 		var media *player.Media
 		var err error
-		if resolver == nil {
+		if !resolve {
+			result = fallbackResult
+		} else if resolver == nil {
 			err = &provider.Error{Code: provider.Unsupported}
 		} else {
 			result, err = resolver.ResolvePlayback(ctx, input)
 		}
-		if err == nil && result.Plan.Access != provider.VideoAccessRestricted && !result.Plan.LiveEnded {
+		if err == nil && result.Plan.Access != provider.VideoAccessRestricted && !result.Plan.LiveEnded && (!resolve || result.Plan.Restriction == "") {
 			timeout, stop := context.WithTimeout(ctx, 15*time.Second)
 			media, err = player.OpenMediaWithAudio(timeout, result, audioID)
 			stop()
@@ -895,45 +889,6 @@ func (p *Playback) resolveRememberedAudio(fallbackResult provider.Playback, fall
 				p.selectedAudio = ""
 			}
 			p.accept(result, media, err, selected, selectedLine, false, useResume)
-			p.changed()
-		})
-	}()
-	p.changed()
-}
-
-func (p *Playback) reopenRememberedAudio(result provider.Playback, quality, selectedLine string, useResume bool, audioID string) {
-	if p.cancel != nil {
-		p.cancel()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
-	p.request++
-	request := p.request
-	p.state.Loading = true
-	p.state.Switching = false
-	go func() {
-		timeout, stop := context.WithTimeout(ctx, 15*time.Second)
-		media, err := player.OpenMediaWithAudio(timeout, result, audioID)
-		stop()
-		if err != nil && ctx.Err() == nil {
-			fallbackCtx, stopFallback := context.WithTimeout(ctx, 15*time.Second)
-			media, err = player.OpenMediaWithAudio(fallbackCtx, result, "")
-			stopFallback()
-			audioID = ""
-		}
-		p.post(func() {
-			if !p.active || p.request != request || ctx.Err() != nil {
-				if media != nil {
-					media.CloseAsync()
-				}
-				return
-			}
-			cancel()
-			p.cancel = nil
-			if audioID == "" {
-				p.selectedAudio = ""
-			}
-			p.accept(result, media, err, quality, selectedLine, false, useResume)
 			p.changed()
 		})
 	}()

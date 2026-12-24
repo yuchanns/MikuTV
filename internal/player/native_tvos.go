@@ -1355,7 +1355,12 @@ func (p *tvosPlayer) onAudioRouteChange(note objc.ID) {
 			reason = n.getUintptr(reasonNum, n.selUnsignedIntegerValue)
 		}
 	}
-	log.Printf("player-audio-route: reason=%d active=%t audioOnly=%t", reason, p.audioSession.Active(), p.audioOnly)
+	runOnMain(func() {
+		if p.destroyed {
+			return
+		}
+		log.Printf("player-audio-route: reason=%d active=%t audioOnly=%t", reason, p.audioSession.Active(), p.audioOnly)
+	})
 }
 
 func (p *tvosPlayer) onTrackEvent() {

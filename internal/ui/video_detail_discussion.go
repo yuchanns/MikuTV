@@ -217,10 +217,11 @@ func (v *View) prepareDiscussionArtwork(d *videoDiscussionState, info *provider.
 		}
 	}
 	covers = d.artwork(covers, info)
-	if len(covers) > 0 {
-		v.Catalog.PrepareArtwork(covers)
+	commentBackdrops := d.backdrops(nil, info)
+	if len(covers) > 0 || len(commentBackdrops) > 0 {
+		v.Catalog.PrepareArtworkWithBackdrops(covers, commentBackdrops)
 	}
-	if backdrops := d.backdrops(v.lightboxBackdropURLs(), info); len(backdrops) > 0 {
+	if backdrops := v.lightboxBackdropURLs(); len(backdrops) > 0 {
 		v.Catalog.PrepareBackdrops(backdrops)
 	}
 }
@@ -1110,13 +1111,13 @@ func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview,
 						if p.host != nil && p.host.artworkSig != nil {
 							p.host.artworkSig.Get()
 						}
+						if bmp := p.catalogCover(url); bmp != nil {
+							return bmp
+						}
 						if useBackdrop {
 							if bmp := p.catalogBitmap(catalogImageKey{location: url, backdrop: true}); bmp != nil {
 								return bmp
 							}
-						}
-						if bmp := p.catalogCover(url); bmp != nil {
-							return bmp
 						}
 						return nil
 					})

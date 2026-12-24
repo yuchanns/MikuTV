@@ -268,8 +268,11 @@ func (v *View) selectRelatedEpisode(index int) {
 
 func (s *playbackView) appendRelatedArtwork(images []string) []string {
 	if s.hasEpisodeShelf() {
-		start := max(0, s.relatedEpisodeIndex-2)
-		end := min(len(s.items), max(start+8, s.index+6))
+		start := max(0, s.index)
+		if s.relatedOpen {
+			start = max(0, s.relatedEpisodeIndex-2)
+		}
+		end := min(len(s.items), start+8)
 		for i := start; i < end; i++ {
 			if cov := s.items[i].item.CoverURL; cov != "" {
 				images = append(images, cov)
