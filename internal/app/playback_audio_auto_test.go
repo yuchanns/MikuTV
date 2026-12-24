@@ -496,3 +496,59 @@ func TestPlaybackPreselectsRememberedAudioBeforeEngineOpen(t *testing.T) {
 		t.Fatalf("ActiveAudio = %q, want 2", pb.State().ActiveAudio)
 	}
 }
+
+func TestPlaybackPreselectsRememberedAudioFallsBackOnError(t *testing.T) {
+	deliveries := make(chan func(), 16)
+	deliver := func() {
+		t.Helper()
+		select {
+		case fn := <-deliveries:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for playback delivery")
+		}
+	}
+
+	store := &trackMemoryStore{}
+	unresolved := provider.PlaybackTarget{Ref: provider.MediaRef{EntryID: "entry", Kind: provider.Series, ID: "show-fallback"}}
+	resolved := provider.PlaybackTarget{Ref: unresolved.Ref, PartID: "ep-1"}
+	_ = store.SavePlaybackTrackSelection("user", resolved, PlaybackTrackSelection{Audio: "2"})
+
+	source := &hlsPlanAudioSession{requests: make(chan provider.PlaybackRequest, 8), resolvedPart: "ep-1", failAudio: "2"}
+	cat := &Catalog{entryID: "entry", session: source, canReport: true}
+
+	var openCalls int
+	pb := NewPlayback(cat, player.Engine{
+		Open: func(string, float64) bool {
+			openCalls++
+			return true
+		},
+		Snapshot:     func() player.Status { return player.Status{HasFrame: true, Duration: 300, Position: 0} },
+		SetRate:      func(float64) {},
+		Capabilities: func() player.Capabilities { return player.Capabilities{HDR: true, HEVC: true} },
+	}, store, func(fn func()) { deliveries <- fn }, func() {})
+	defer pb.Close()
+
+	pb.Start(unresolved, "user", true, nil)
+	deliver() // Initial resolve succeeds on default track "1", then attempts remembered track "2".
+	<-source.requests
+	if openCalls != 0 {
+		t.Fatalf("engine opened prematurely before remembered audio attempt: openCalls=%d", openCalls)
+	}
+
+	deliver() // Remembered track "2" fails; must fall back to already-opened default media.
+	req2 := <-source.requests
+	if req2.PartID != "ep-1" || req2.AudioTrack != "2" {
+		t.Fatalf("req2 = %+v, want PartID=ep-1 AudioTrack=2", req2)
+	}
+	if openCalls != 1 {
+		t.Fatalf("expected 1 engine.Open on fallback default track, got %d", openCalls)
+	}
+	st := pb.State()
+	if st.Failure != "" {
+		t.Fatalf("unexpected playback failure on remembered-audio fallback: %q", st.Failure)
+	}
+	if st.ActiveAudio != "1" || st.SelectedAudio != "" {
+		t.Fatalf("ActiveAudio=%q SelectedAudio=%q, want active=1 selected=\"\"", st.ActiveAudio, st.SelectedAudio)
+	}
+}

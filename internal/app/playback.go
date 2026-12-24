@@ -684,13 +684,10 @@ func (p *Playback) accept(result provider.Playback, media *player.Media, err err
 					activePlanAudio := activePlanAudioID(plan.AudioTracks, plan.AudioTrack, "")
 					if sel.Audio != activePlanAudio &&
 						slices.ContainsFunc(plan.AudioTracks, func(t provider.PlaybackTrack) bool { return t.ID == sel.Audio }) {
-						if media != nil {
-							media.CloseAsync()
-						}
 						p.state.Target = target
 						p.initialTarget.PartID = target.PartID
 						p.selectedAudio = sel.Audio
-						p.resolveMode(quality, p.effectiveQuality(), selectedLine, false, useResume)
+						p.resolveRememberedAudio(result, media, quality, p.effectiveQuality(), selectedLine, useResume, sel.Audio)
 						return
 					}
 				}
@@ -820,6 +817,88 @@ func (p *Playback) accept(result provider.Playback, media *player.Media, err err
 	p.autoStallActive = false
 	p.state.Revision++
 	p.applyRate()
+}
+
+func (p *Playback) resolveRememberedAudio(fallbackResult provider.Playback, fallbackMedia *player.Media, selected, requestQuality, selectedLine string, useResume bool, audioID string) {
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.audioCancel != nil {
+		p.audioCancel()
+		p.audioCancel = nil
+	}
+	p.audioRequest++
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.request++
+	request := p.request
+	p.state.Loading = true
+	p.state.Switching = false
+	var caps player.Capabilities
+	if p.engine.Capabilities != nil {
+		caps = p.engine.Capabilities()
+	}
+	if p.hdrBlocked || (selected == "" && p.autoHDRBlocked) {
+		caps.HDR = false
+	}
+	preferredQ := ""
+	if requestQuality == "" {
+		preferredQ = p.preferredQuality()
+	}
+	mediaKind := p.mediaKind
+	resolver, _ := p.catalog.session.(provider.PlaybackReader)
+	input := provider.PlaybackRequest{
+		PlaybackTarget: p.state.Target, Quality: requestQuality, PreferredQuality: preferredQ, Line: selectedLine,
+		AudioTrack: audioID, MediaKind: mediaKind, BranchID: p.branchID, BranchState: p.branchState, HDR: caps.HDR, HEVC: caps.HEVC,
+	}
+	go func() {
+		var result provider.Playback
+		var media *player.Media
+		var err error
+		if resolver == nil {
+			err = &provider.Error{Code: provider.Unsupported}
+		} else {
+			result, err = resolver.ResolvePlayback(ctx, input)
+		}
+		if err == nil && result.Plan.Access != provider.VideoAccessRestricted && !result.Plan.LiveEnded {
+			timeout, stop := context.WithTimeout(ctx, 15*time.Second)
+			media, err = player.OpenMediaWithAudio(timeout, result, audioID)
+			stop()
+		} else if err == nil {
+			err = &provider.Error{Code: provider.Unsupported}
+		}
+		fellBack := false
+		if err != nil && ctx.Err() == nil {
+			if media != nil {
+				media.CloseAsync()
+				media = nil
+			}
+			result = fallbackResult
+			media = fallbackMedia
+			fallbackMedia = nil
+			err = nil
+			fellBack = true
+		} else if fallbackMedia != nil {
+			fallbackMedia.CloseAsync()
+			fallbackMedia = nil
+		}
+		p.post(func() {
+			if !p.active || p.request != request || ctx.Err() != nil {
+				if media != nil {
+					media.CloseAsync()
+				}
+				return
+			}
+			cancel()
+			p.cancel = nil
+			if fellBack {
+				p.selectedAudio = ""
+			}
+			p.accept(result, media, err, selected, selectedLine, false, useResume)
+			p.changed()
+		})
+	}()
+	p.changed()
 }
 
 func (p *Playback) reopenRememberedAudio(result provider.Playback, quality, selectedLine string, useResume bool, audioID string) {

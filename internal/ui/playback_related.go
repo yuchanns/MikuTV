@@ -158,11 +158,11 @@ func (p *PageContext) handlePlayerControlDown(id app.FocusID, direction app.Dire
 	if !s.canShowRelatedTray(state, isLivePlayback(state, s.current())) {
 		return false
 	}
-	s.openRelatedTray(v, id)
+	s.openRelatedTray(v, id, p.Width)
 	return true
 }
 
-func (s *playbackView) openRelatedTray(v *View, returnFocus app.FocusID) {
+func (s *playbackView) openRelatedTray(v *View, returnFocus app.FocusID, viewportWidth float32) {
 	related := s.relatedItems()
 	hasEpisodes := s.hasEpisodeShelf()
 	if !hasEpisodes && len(related) == 0 {
@@ -182,7 +182,10 @@ func (s *playbackView) openRelatedTray(v *View, returnFocus app.FocusID) {
 		epIdx := s.defaultRelatedEpisodeIndex()
 		s.relatedEpisodeIndex = epIdx
 		scroll.ScrollTo(0, 0)
-		s.scrollRelatedEpisode(epIdx, 1920)
+		if viewportWidth <= 0 {
+			viewportWidth = 1920
+		}
+		s.scrollRelatedEpisode(epIdx, viewportWidth)
 		v.State.Focus = playerRelatedEpisodeID(epIdx)
 		v.State.Area = app.ContentArea
 		v.reveal = false

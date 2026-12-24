@@ -518,7 +518,7 @@ func parseHEVCShortTermRPS(r *bitReader, idx int, prevDelta []int) (int, bool) {
 }
 
 // audioChannels inspects an MP4 audio initialization segment to determine the
-// HLS RFC 8216 CHANNELS attribute (e.g. "2", "6", "6/JOC") before AVPlayer
+// HLS RFC 8216 CHANNELS attribute (e.g. "2", "6", "16/JOC") before AVPlayer
 // probes the first audio init segment. Returns "" if unknown.
 func audioChannels(init []byte, codec string) string {
 	if len(init) < 11 {
@@ -577,13 +577,14 @@ func dec3Channels(init []byte) string {
 	if totalChannels <= 0 {
 		return ""
 	}
-	// ETSI TS 102 366 Annex F.6: trailing byte bit 0 indicates EC3 extension type A (JOC / Atmos).
-	joc := false
+	// ETSI TS 102 366 Annex F.6: trailing byte bit 0 indicates EC3 extension type A (JOC / Atmos),
+	// followed by complexity_index_type_a (e.g. 16 for 16/JOC per Apple's HLS Authoring Spec).
 	if cursor+2 <= len(body) && (body[cursor]&0x01) != 0 {
-		joc = true
-	}
-	if joc {
-		return formatChannelCount(totalChannels) + "/JOC"
+		jocChannels := int(body[cursor+1])
+		if jocChannels <= 0 {
+			jocChannels = totalChannels
+		}
+		return formatChannelCount(jocChannels) + "/JOC"
 	}
 	return formatChannelCount(totalChannels)
 }

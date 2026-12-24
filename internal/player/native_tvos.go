@@ -1330,10 +1330,13 @@ func (p *tvosPlayer) onAudioInterruption(note objc.ID) {
 			p.audioInterrupted = true
 			p.applyRate()
 		case avAudioSessionInterruptEnded:
-			p.audioInterrupted = false
+			shouldResume := options&avAudioSessionOptShouldResume != 0
+			if shouldResume {
+				p.audioInterrupted = false
+			}
 			if ((p.fullscreen || p.preview) && p.foreground) || p.hasActiveAudioOnlyItem() {
 				p.setAudioSessionActive(true, true)
-				if options&avAudioSessionOptShouldResume != 0 {
+				if shouldResume {
 					p.applyRate()
 				}
 			}

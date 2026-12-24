@@ -944,3 +944,46 @@ func TestCommentLightboxCounterCenteringContrastAndAspectFit(t *testing.T) {
 		t.Fatalf("expected no portrait image bleed at x=300 outside fitted 667.5x890 frame, got %+v", got)
 	}
 }
+
+func TestPlayerOpenEpisodeShelfUsesActualViewportWidth(t *testing.T) {
+	sess := &relatedTestSession{}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+
+	epItems := make([]playbackItem, 5)
+	for i := range 5 {
+		epItems[i] = playbackItem{
+			item: provider.MediaItem{
+				Ref:      provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: fmt.Sprintf("ep-%d", i)},
+				Title:    fmt.Sprintf("Episode %d", i+1),
+				CoverURL: fmt.Sprintf("https://cdn.example/ep-%d.jpg", i),
+			},
+			partID: fmt.Sprintf("p%d", i+1),
+			label:  fmt.Sprintf("Part %d", i+1),
+		}
+	}
+	view.player = playbackView{items: epItems, index: 3, visible: true}
+	view.startPlaybackItem(3, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	state.Focus = playerToggle
+	view.NotifyPlayback()
+
+	tester := ui.NewTester(view.Render, 1280, 720)
+	tester.Frame()
+
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	tester.Advance(500 * time.Millisecond)
+	tester.Frame()
+
+	if state.Focus != playerRelatedEpisodeID(4) {
+		t.Fatalf("focus = %q, want 5th episode %q", state.Focus, playerRelatedEpisodeID(4))
+	}
+	rect, ok := tester.Find("Part 5")
+	if !ok {
+		t.Fatal("expected 5th episode label 'Part 5' in rendered tree")
+	}
+	if rect.X < 0 || rect.X+rect.W > 1280 {
+		t.Fatalf("5th episode card scrolled outside 1280px viewport: rect=%+v", rect)
+	}
+}

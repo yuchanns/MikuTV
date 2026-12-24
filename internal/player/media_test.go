@@ -922,13 +922,13 @@ func TestMasterPlaylistEmitsAudioChannels(t *testing.T) {
 		Video:  provider.PlaybackTrack{Codec: "hvc1.2.4.L153.90", Bandwidth: 8000000, Width: 3840, Height: 2160, FrameRate: 60},
 	}
 	tracks := []provider.PlaybackTrack{
-		{ID: "ec3-atmos", Codec: "ec-3", Bandwidth: 768000, Label: "Dolby Atmos", Channels: "6/JOC"},
+		{ID: "ec3-atmos", Codec: "ec-3", Bandwidth: 768000, Label: "Dolby Atmos", Channels: "16/JOC"},
 		{ID: "ec3-51", Codec: "ec-3", Bandwidth: 384000, Label: "5.1 Surround", Channels: "6"},
 		{ID: "ec3-bad", Codec: "ec-3", Bandwidth: 192000, Label: "Invalid", Channels: "bad/value!"},
 	}
 	got := masterPlaylist(stream, tracks, "PQ")
-	if !strings.Contains(got, `NAME="Dolby Atmos",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="6/JOC",URI="audio.m3u8"`) {
-		t.Fatalf("missing CHANNELS=6/JOC in playlist:\n%s", got)
+	if !strings.Contains(got, `NAME="Dolby Atmos",DEFAULT=YES,AUTOSELECT=YES,CHANNELS="16/JOC",URI="audio.m3u8"`) {
+		t.Fatalf("missing CHANNELS=16/JOC in playlist:\n%s", got)
 	}
 	if !strings.Contains(got, `NAME="5.1 Surround",DEFAULT=NO,AUTOSELECT=NO,CHANNELS="6",URI="audio-1.m3u8"`) {
 		t.Fatalf("missing CHANNELS=6 in playlist:\n%s", got)
@@ -955,10 +955,10 @@ func TestAudioChannelsExtractionFromMP4Init(t *testing.T) {
 	if got := audioChannels(makeBox("dec3", dec3Payload), "ec-3"); got != "6" {
 		t.Fatalf("dec3 5.1 = %q, want 6", got)
 	}
-	// E-AC-3 dec3 box with JOC extension flag set (Atmos).
+	// E-AC-3 dec3 box with JOC extension flag set (Atmos, complexity_index_type_a = 16).
 	dec3Atmos := append(append([]byte(nil), dec3Payload...), 0x01, 0x10)
-	if got := audioChannels(makeBox("dec3", dec3Atmos), "ec-3"); got != "6/JOC" {
-		t.Fatalf("dec3 Atmos = %q, want 6/JOC", got)
+	if got := audioChannels(makeBox("dec3", dec3Atmos), "ec-3"); got != "16/JOC" {
+		t.Fatalf("dec3 Atmos = %q, want 16/JOC", got)
 	}
 
 	// 2. AC-3 dac3 box: acmod=7 (5ch) + lfeon=1 = 6ch.
