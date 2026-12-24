@@ -23,6 +23,9 @@ const (
 	relatedAudioClipTop     = float32(456)
 	relatedRowPitch         = float32(543)
 	relatedPeekHeight       = float32(183)
+	peekControlsH           = float32(138)
+	peekControlsBottom      = float32(226)
+	peekHUDReserve          = peekControlsH + peekControlsBottom + 38 + 12
 	relatedEpisodeRowHeight = float32(316)
 	relatedEpisodeRowGap    = float32(56)
 	relatedEpisodeCardW     = float32(364)
@@ -235,7 +238,6 @@ func (v *View) selectRelatedPlaybackItem(chosen provider.MediaItem) {
 	if chosen.Ref.EntryID == "" && v.State != nil {
 		chosen.Ref.EntryID = v.State.CurrentEntry
 	}
-	s.closeRelatedTrayState()
 	items, selected := playbackEpisodes(chosen, nil, chosen.Ref, "", -1, 0)
 	s.items = items
 	s.keepQueue = len(items) > 1 && chosen.VideoDetails != nil && chosen.VideoDetails.SegmentKind == provider.VideoCollection
@@ -258,7 +260,6 @@ func (v *View) selectRelatedEpisode(index int) {
 		s.closeRelatedTray(v, playerToggle)
 		return
 	}
-	s.closeRelatedTrayState()
 	v.State.Focus = playerToggle
 	v.State.Area = app.ContentArea
 	v.reveal = true

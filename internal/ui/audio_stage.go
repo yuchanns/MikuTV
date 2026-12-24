@@ -322,7 +322,8 @@ func (p *PageContext) renderAudioStageUpperBand(cover *ui.Bitmap, title, sub str
 // bar (y~681) when the HUD + bottom related/playlist peek strip are visible.
 func (p *PageContext) renderAudioStagePeekBand(cover *ui.Bitmap, cues []provider.SubtitleCue, position float64, compact bool) {
 	s, colors := &p.host.player, p.Theme.Colors
-	bandTop, bandH := float32(172), float32(468)
+	bandTop := float32(172)
+	bandH := max(float32(1), min(float32(468), p.Height-peekHUDReserve-bandTop))
 	if len(cues) == 0 && s.content.subtitleQuery == nil {
 		coverSize := float32(348)
 		if compact {
@@ -334,7 +335,7 @@ func (p *PageContext) renderAudioStagePeekBand(cover *ui.Bitmap, cues []provider
 			style.Overflow(style.Clip),
 			style.Align(style.Center), style.Justify(style.Center),
 		).Children(func() {
-			p.renderAudioCoverSquare("audio-cover-peek", cover, coverSize, 20)
+			p.renderAudioCoverSquare("audio-cover-peek", cover, min(coverSize, bandH), 20)
 		})
 		return
 	}
@@ -345,8 +346,12 @@ func (p *PageContext) renderAudioStagePeekBand(cover *ui.Bitmap, cues []provider
 		coverSize = 280
 		padLeft, padRight, gap = 72, 64, 52
 	}
+	coverSize = min(coverSize, bandH)
 	activeIdx := activeAudioLyricIndex(cues, position)
-	const windowHalf = 1
+	windowHalf := 1
+	if bandH < 250 {
+		windowHalf = 0
+	}
 	startIdx := max(0, activeIdx-windowHalf)
 	endIdx := min(len(cues), activeIdx+windowHalf+1)
 

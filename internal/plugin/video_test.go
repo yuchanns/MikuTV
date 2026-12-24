@@ -34,7 +34,7 @@ func TestOwnVideoActionsValidation(t *testing.T) {
 }
 
 func TestOwnVideoCommentImagesSanitizationAndPureImage(t *testing.T) {
-	sess := &Session{}
+	sess := &Session{source: &Source{}}
 
 	// 1. Text + mixed valid/invalid images, negative dims, >9 cap, invalid avatar.
 	many := make([]provider.CommentImage, 0, 12)

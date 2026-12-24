@@ -102,9 +102,6 @@ func (s *Session) allowRequestForSession(secure bool) func(*http.Request) error 
 }
 
 func (s *Session) allowedURL(raw string) *url.URL {
-	if s == nil || s.source == nil {
-		return httpsURL(raw)
-	}
 	return allowedMediaURL(raw, s.source.AllowsUserServerOrigin(), s.activeUserOrigin())
 }
 

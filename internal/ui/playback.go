@@ -161,7 +161,9 @@ func (v *View) leavePlayback() {
 }
 
 func (v *View) closePlayback() {
-	v.clearCommentLightbox()
+	if !v.player.background && (v.State == nil || v.State.Page == app.Player) {
+		v.clearCommentLightbox()
+	}
 	if v.player.metadata != nil {
 		v.player.metadata()
 	}
@@ -257,7 +259,7 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 		matched := false
 		if targetIndex >= 0 {
 			matched = i == targetIndex
-		} else if selected < 0 {
+		} else if selected < 0 || items[selected].item.Ref != targetRef && row.item.Ref == targetRef {
 			matched = (partID != "" && row.partID == partID && (segment.Ref == nil || row.item.Ref == targetRef || targetRef == item.Ref)) ||
 				(row.item.Ref == targetRef && (row.partID == partID || (partID == "" || row.partID == "") && segment.Ref != nil))
 		}
@@ -347,8 +349,13 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 		v.State.Focus, v.reveal = playerToggle, true
 	}
 	s.visible, s.hideAt, s.scrubbing, s.selectingChapter = true, time.Time{}, false, false
+	if !s.background && (v.State == nil || v.State.Page == app.Player) && (s.relatedOpen || v.commentLightbox != nil) {
+		v.clearCommentLightbox()
+		if v.State != nil {
+			v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
+		}
+	}
 	s.closeRelatedTrayState()
-	v.clearCommentLightbox()
 	s.hasPlanAudioOnly, s.lastAudioOnly = false, false
 	s.trick.reset()
 	s.showAccessHelp = false
@@ -624,9 +631,11 @@ func (v *View) stepPlayback(dir int, ended bool) bool {
 			return false
 		}
 	}
+	if !s.background && s.panel != "" && v.State != nil && v.State.Page == app.Player {
+		v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
+	}
 	s.panel, s.controlFocus = "", ""
 	s.scrubbing, s.selectingChapter = false, false
-	s.closeRelatedTrayState()
 	v.startPlaybackItem(next, nil)
 	return true
 }
@@ -2004,8 +2013,8 @@ func (p *PageContext) playbackControls(state app.PlaybackState, item playbackIte
 	if liveMode {
 		controlHeight = 65
 	} else if s.canShowRelatedTray(v, state, liveMode) && !s.relatedOpen {
-		controlHeight = 138
-		controlBottom = 226
+		controlHeight = peekControlsH
+		controlBottom = peekControlsBottom
 	}
 	ctrlBox := ui.Box().Key("player-controls").Style(
 		style.Position(style.Absolute), style.Bottom(controlBottom), style.Left(playerInset), style.Right(playerInset),
