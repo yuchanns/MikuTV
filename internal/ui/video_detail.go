@@ -86,6 +86,7 @@ type videoDetailState struct {
 	feedback         videoDetailFeedback
 	signInAction     func()
 	afterLoad        func()
+	playAfterLoad    func()
 	synopsisReady    bool
 	synopsisBody     string
 	synopsisWidth    float32
@@ -224,6 +225,7 @@ func (v *View) closeAllVideoDetails() {
 func (v *View) leaveVideoDetail() {
 	v.stopCatalogHold()
 	v.clearCommentLightbox()
+	v.videoDetail.playAfterLoad = nil
 	needed := v.State.RouteCount(app.VideoDetail)
 	have := len(v.videoDetailStack)
 	if v.videoDetail.seed.Ref.ID != "" {
@@ -323,6 +325,12 @@ func (v *View) resolveDefaultEpisode(seedKind provider.MediaKind, item provider.
 	pluginPart := ""
 	if item.VideoDetails != nil {
 		pluginPart = strings.TrimSpace(item.VideoDetails.DefaultPartID)
+		// Some providers keep the episode ref and use its ID as the part ID.
+		// Validate it against the current parts just like an explicit default.
+		if pluginPart == "" && seedKind == provider.Episode && item.Ref.Kind == provider.Episode &&
+			item.VideoDetails.SegmentKind == provider.VideoParts {
+			pluginPart = item.Ref.ID
+		}
 	}
 	owner := ""
 	if v.Auth != nil {
@@ -399,6 +407,7 @@ func (v *View) backFromVideoDetail() bool {
 	detail.cancelOperation()
 	detail.discussion.cancelLoad()
 	detail.feedback, detail.afterLoad = videoDetailFeedback{}, nil
+	detail.playAfterLoad = nil
 	last := len(detail.previous) - 1
 	parent := detail.previous[last]
 	detail.previous[last] = videoDetailLocation{}
@@ -424,6 +433,7 @@ func (v *View) loadVideoDetail() {
 		detail.cancel()
 	}
 	detail.account = v.Auth.Accounts().CurrentID
+	detail.playAfterLoad = nil
 	detail.item, detail.loading, detail.failure = detail.seed, true, ""
 	if v.State.Focus == videoDetailRetry {
 		v.State.Focus = videoDetailOverview.focusID()
@@ -431,8 +441,14 @@ func (v *View) loadVideoDetail() {
 	}
 	detail.cancel = v.Catalog.ReadVideoDetail(detail.seed.Ref, func(item provider.MediaItem, err error) {
 		detail.loading, detail.cancel = false, nil
+		// An account action takes priority if sign-in completed during the load.
+		resume := detail.afterLoad
+		if resume == nil {
+			resume = detail.playAfterLoad
+		}
+		detail.afterLoad, detail.playAfterLoad = nil, nil
 		if err != nil {
-			detail.failure, detail.afterLoad = provider.CodeOf(err), nil
+			detail.failure = provider.CodeOf(err)
 			v.NotifyVideoDetail()
 			return
 		}
@@ -471,8 +487,6 @@ func (v *View) loadVideoDetail() {
 				v.context(v.State.Location, v.focus.currentScope(), true, 1920, 1080).ensureVideoDiscussionHot(detail)
 			}
 		}
-		resume := detail.afterLoad
-		detail.afterLoad = nil
 		if resume != nil && v.State.Page == app.VideoDetail {
 			v.dispatch(resume)
 		} else {
@@ -848,11 +862,8 @@ func (p *PageContext) videoDetailCreators(detail *videoDetailState, creators []p
 func (p *PageContext) playVideoDetail() {
 	detail := &p.host.videoDetail
 	if detail.loading && (detail.seed.Ref.Kind == provider.Series || detail.seed.Ref.Kind == provider.Episode) {
-		// The summary has no resolved episode. Keep a single action and respect
-		// any existing action waiting for an account refresh.
-		if detail.afterLoad == nil {
-			detail.afterLoad = p.playVideoDetail
-		}
+		// Repeated presses request the same start on the resolved item.
+		detail.playAfterLoad = p.playVideoDetail
 		return
 	}
 	if p.canPlay(detail.item.Ref) {

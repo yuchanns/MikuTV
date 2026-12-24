@@ -278,6 +278,8 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 		return true
 	}
 	// Even a deferred link or a missing source supersedes a pending start.
+	// Keep the detail request alive so the picker can return to a usable page.
+	v.videoDetail.playAfterLoad = nil
 	if v.hasPlaybackSession() && !v.Playback.Active() {
 		v.closePlayback()
 		// The source picker saves the current route as its return destination.
