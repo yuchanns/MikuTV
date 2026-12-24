@@ -259,15 +259,12 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 		matched := false
 		if targetIndex >= 0 {
 			matched = i == targetIndex
-		} else if selected < 0 || items[selected].item.Ref != targetRef && row.item.Ref == targetRef {
+		} else if selected < 0 || row.item.Ref == targetRef && (items[selected].item.Ref != targetRef || (partID != "" && row.partID == partID && items[selected].partID == "")) {
 			matched = (partID != "" && row.partID == partID && (segment.Ref == nil || row.item.Ref == targetRef || targetRef == item.Ref)) ||
 				(row.item.Ref == targetRef && (row.partID == partID || (partID == "" || row.partID == "") && segment.Ref != nil))
 		}
 		if matched {
 			selected = len(items)
-			if partID != "" {
-				row.partID = partID
-			}
 		}
 		items = append(items, row)
 	}
@@ -280,6 +277,8 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 	}
 	if selected < 0 {
 		selected = min(max(0, fallback), len(items)-1)
+	} else if partID != "" {
+		items[selected].partID = partID
 	}
 	return items, selected
 }

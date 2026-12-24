@@ -33,6 +33,9 @@ type relatedTestSession struct {
 	backdropReqs []string
 	artworkReqs  []string
 	detailReqs   []string
+	detailGate   <-chan struct{}
+	resolveGate  <-chan struct{}
+	defaultPart  string
 }
 
 func (s *relatedTestSession) Close() {}
@@ -46,6 +49,9 @@ func (s *relatedTestSession) Item(_ context.Context, ref provider.MediaRef) (pro
 }
 
 func (s *relatedTestSession) VideoDetail(_ context.Context, ref provider.MediaRef) (provider.MediaItem, error) {
+	if s.detailGate != nil {
+		<-s.detailGate
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.detailReqs = append(s.detailReqs, ref.ID)
@@ -93,6 +99,12 @@ func (s *relatedTestSession) LoadCatalogBackdrop(_ context.Context, location str
 }
 
 func (s *relatedTestSession) ResolvePlayback(_ context.Context, req provider.PlaybackRequest) (provider.Playback, error) {
+	if s.resolveGate != nil {
+		<-s.resolveGate
+	}
+	if req.PartID == "" && s.defaultPart != "" {
+		req.PartID = s.defaultPart
+	}
 	stream := provider.PlaybackStream{Format: provider.PlaybackDirect}
 	if s.audioOnly {
 		stream.Audio = &provider.PlaybackTrack{
@@ -1207,5 +1219,68 @@ func TestPlayerChaptersPreviewSuppressesRelatedPeekOverlap(t *testing.T) {
 	}
 	if chapRect.Y+chapRect.H > loweredSpeedRect.Y {
 		t.Fatalf("chapter preview %+v overlaps lowered HUD controls %+v", chapRect, loweredSpeedRect)
+	}
+}
+
+func TestPlaybackEpisodesExactPartBeatsEmptyPartInBothOrders(t *testing.T) {
+	for _, kind := range []provider.VideoSegmentKind{provider.VideoParts, provider.VideoCollection} {
+		for _, first := range []string{"detail", "plan"} {
+			t.Run(fmt.Sprintf("%s-%s", kind, first), func(t *testing.T) {
+				items := makeRelatedItems("demo", 3)
+				summary := items[1]
+				items[0].Ref = summary.Ref
+				segs := []provider.VideoSegment{
+					{Ref: &items[0].Ref, Title: items[0].Title},
+					{Ref: &items[1].Ref, Title: items[1].Title, PartID: "b"},
+					{Ref: &items[2].Ref, Title: items[2].Title, PartID: "c"},
+				}
+				detail := summary
+				detail.VideoDetails = &provider.VideoDetails{SegmentKind: kind, Segments: segs}
+				gate := make(chan struct{})
+				sess := &relatedTestSession{
+					details:     map[string]provider.MediaItem{summary.Ref.ID: detail},
+					defaultPart: "b",
+				}
+				if first == "detail" {
+					sess.resolveGate = gate
+				} else {
+					sess.detailGate = gate
+				}
+				view, state, _, drain := setupRelatedTestEnv(t, sess)
+				view.SyncEntry()
+				waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
+				state.Push(app.Route{Page: app.Player})
+				view.selectRelatedPlaybackItem(summary)
+				tester := ui.NewTester(view.Render, 1920, 1080)
+				tester.Frame()
+				waitDrain(t, drain, func() bool {
+					if first == "detail" {
+						return view.player.metadata == nil
+					}
+					return !view.Playback.State().Loading
+				})
+				tester.Frame()
+				close(gate)
+				waitDrain(t, drain, func() bool {
+					return !view.Playback.State().Loading && view.player.metadata == nil
+				})
+				tester.Frame()
+				cur := view.player.current()
+				target := view.Playback.State().Target
+				if cur.item.Ref != target.Ref || cur.partID != "b" || view.player.index != 1 || len(view.player.items) != 3 {
+					t.Fatalf("current=%+v index=%d len=%d target=%+v", cur, view.player.index, len(view.player.items), target)
+				}
+				if view.player.items[0].partID != "" {
+					t.Fatalf("unselected whole-video entry mutated: partID=%q", view.player.items[0].partID)
+				}
+				if !view.stepPlayback(1, false) {
+					t.Fatal("expected next episode")
+				}
+				waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+				if got := view.Playback.State().Target; got.Ref != items[2].Ref || got.PartID != "c" {
+					t.Fatalf("next target = %+v, want %v/c", got, items[2].Ref)
+				}
+			})
+		}
 	}
 }
