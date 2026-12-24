@@ -325,11 +325,17 @@ func (v *View) resolveDefaultEpisode(seedKind provider.MediaKind, item provider.
 	pluginPart := ""
 	if item.VideoDetails != nil {
 		pluginPart = strings.TrimSpace(item.VideoDetails.DefaultPartID)
-		// Some providers keep the episode ref and use its ID as the part ID.
-		// Validate it against the current parts just like an explicit default.
-		if pluginPart == "" && seedKind == provider.Episode && item.Ref.Kind == provider.Episode &&
+		if pluginPart == "" && seedKind == provider.Episode && item.Ref.Kind == provider.Episode && item.Ref.ID != "" &&
 			item.VideoDetails.SegmentKind == provider.VideoParts {
-			pluginPart = item.Ref.ID
+			// A history entry can refer to an episode beyond a partial list.
+			// Keep that ref intact unless a listed part gives us its availability.
+			idx := slices.IndexFunc(episodes, func(ep provider.VideoSegment) bool { return ep.PartID == item.Ref.ID })
+			if idx < 0 {
+				return -1, false
+			}
+			if !episodes[idx].Unavailable {
+				return idx, true
+			}
 		}
 	}
 	owner := ""

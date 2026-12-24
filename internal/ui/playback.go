@@ -215,6 +215,12 @@ func (p *PageContext) startDetailPlayback(item provider.MediaItem, start *float6
 	fallback := 0
 	detail := &p.host.videoDetail
 	if detail.item.Ref == item.Ref {
+		// An unlisted episode must resolve by its own ref. Building a queue
+		// from the partial list would silently select the first listed part.
+		if detail.part < 0 {
+			p.openPlayback([]playbackItem{{item: item}}, 0, false, start)
+			return
+		}
 		fallback = detail.part
 		if idx := detail.episodeIndex(); idx >= 0 {
 			episodes := videoEpisodes(item.VideoDetails)
@@ -397,7 +403,7 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 				}); idx >= 0 {
 					updatedPart = idx
 				}
-			} else if index < len(episodes) && !episodes[index].Unavailable {
+			} else if v.videoDetail.part >= 0 && index < len(episodes) && !episodes[index].Unavailable {
 				updatedPart = index
 			}
 		} else if s.origin.Page == app.VideoDetail {
@@ -528,7 +534,7 @@ func (v *View) selectSeriesEpisode(detail provider.MediaItem) {
 		return
 	}
 	idx, _ := v.resolveDefaultEpisode(detail.Ref.Kind, detail, episodes)
-	if !episodes[idx].Unavailable {
+	if idx >= 0 && !episodes[idx].Unavailable {
 		s.items, s.index = playbackEpisodes(detail, episodes, detail.Ref, episodes[idx].PartID, idx, 0)
 	}
 }

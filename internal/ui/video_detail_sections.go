@@ -403,7 +403,10 @@ func (d *videoDetailState) episodeIndex() int {
 		return -1
 	}
 	if info.SegmentKind == provider.VideoParts {
-		idx := min(max(0, d.part), len(episodes)-1)
+		if d.part < 0 {
+			return -1
+		}
+		idx := min(d.part, len(episodes)-1)
 		if episodes[idx].Unavailable {
 			return firstPlayableEpisode(episodes)
 		}
@@ -571,8 +574,8 @@ func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 		playable := playableEpisodeCount(episodes)
 		if playable < total {
 			ui.Textf("%d / %d", playable, total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
-		} else {
-			ui.Textf("%d / %d", min(max(1, current+1), total), total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
+		} else if current >= 0 {
+			ui.Textf("%d / %d", current+1, total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 		}
 	})
 	if hasBar {

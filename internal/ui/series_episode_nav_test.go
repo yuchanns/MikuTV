@@ -319,7 +319,8 @@ func TestVideoDetailEpisodeIDFallback(t *testing.T) {
 	}{
 		{"episode matches part", provider.Episode, "cid-3", "", "cid-3", 0},
 		{"provider default wins", provider.Episode, "cid-3", "cid-1", "cid-1", 0},
-		{"unknown episode", provider.Episode, "unknown", "", "cid-2", 1},
+		{"unlisted episode", provider.Episode, "cid-5", "", "", 0},
+		{"unlisted with default", provider.Episode, "cid-5", "cid-1", "cid-1", 0},
 		{"unavailable episode", provider.Episode, "cid-4", "", "cid-2", 1},
 		{"canonical series", provider.Series, "cid-3", "", "cid-2", 1},
 	} {
@@ -332,9 +333,63 @@ func TestVideoDetailEpisodeIDFallback(t *testing.T) {
 			}
 			prefs := &epNavPrefsStore{lastParts: map[string]string{":demo:" + string(tc.kind) + ":" + tc.id: "cid-2"}}
 			view := &View{Preferences: prefs}
-			idx, _ := view.resolveDefaultEpisode(provider.Episode, item, episodes)
+			idx, resumed := view.resolveDefaultEpisode(provider.Episode, item, episodes)
+			if tc.want == "" {
+				if idx != -1 || resumed || prefs.lastPartReads != 0 {
+					t.Fatalf("unlisted episode: index=%d resumed=%t reads=%d", idx, resumed, prefs.lastPartReads)
+				}
+				return
+			}
 			if got := episodes[idx].PartID; got != tc.want || prefs.lastPartReads != tc.reads {
 				t.Fatalf("part=%q reads=%d, want %q reads=%d", got, prefs.lastPartReads, tc.want, tc.reads)
+			}
+		})
+	}
+}
+
+func TestVideoDetailUnlistedEpisodePlayback(t *testing.T) {
+	ref := provider.MediaRef{EntryID: "demo", Kind: provider.Episode, ID: "cid-206"}
+	item := provider.MediaItem{Ref: ref, Title: "Episode 206", VideoDetails: &provider.VideoDetails{
+		SegmentKind: provider.VideoParts, Segments: makeSeriesSegments(200),
+	}}
+	for _, early := range []bool{true, false} {
+		t.Run(fmt.Sprintf("early=%t", early), func(t *testing.T) {
+			prefs := &epNavPrefsStore{lastParts: map[string]string{":demo:episode:cid-206": "cid-70"}}
+			sess := &relatedTestSession{details: map[string]provider.MediaItem{ref.ID: item}}
+			view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "")
+			page := view.context(state.Location, nil, true, 1920, 1080)
+			page.openVideoDetail(provider.MediaItem{Ref: ref, Title: item.Title})
+			if !early {
+				waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+			}
+			tester := ui.NewTester(view.Render, 1920, 1080)
+			tester.Frame()
+			tester.Key(0, ui.KeyEnter)
+			waitDrain(t, drain, func() bool { return !view.videoDetail.loading && !view.Playback.State().Loading })
+			if target := view.Playback.State().Target; state.Page != app.Player || target.Ref != ref ||
+				target.PartID != "" || len(view.player.items) != 1 || prefs.lastPartReads != 0 {
+				t.Fatalf("unlisted episode: page=%s target=%+v queue=%d reads=%d", state.Page, target, len(view.player.items), prefs.lastPartReads)
+			}
+			for range 3 {
+				if state.Page != app.Player {
+					break
+				}
+				tester.Frame()
+				tester.Key(0, ui.KeyEscape)
+				drain()
+			}
+			if state.Page != app.VideoDetail || view.videoDetail.episodeIndex() != -1 || view.videoDetail.partSet {
+				t.Fatalf("unexpected selection after back: page=%s index=%d", state.Page, view.videoDetail.episodeIndex())
+			}
+			view.videoDetail.tab = videoDetailEpisodes
+			state.Focus = videoSegmentFocus(1)
+			view.Notify()
+			tester.Frame()
+			tester.Key(0, ui.KeyEnter)
+			waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+			if target := view.Playback.State().Target; state.Page != app.Player || target.PartID != "cid-2" ||
+				view.videoDetail.episodeIndex() != 1 || len(view.player.items) != 200 {
+				t.Fatalf("manual selection: page=%s target=%+v queue=%d", state.Page, target, len(view.player.items))
 			}
 		})
 	}
