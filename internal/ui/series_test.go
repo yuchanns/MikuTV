@@ -290,8 +290,8 @@ func TestSeriesHubIndexFilterModalCalendarAndDetailNavigation(t *testing.T) {
 	tester.Key(0, ui.KeyEnter)
 	drain()
 	tester.Frame()
-	if state.Page != app.VideoDetail {
-		t.Fatalf("expected VideoDetail from calendar row, got %s", state.Page)
+	if state.Page != app.VideoDetail || view.videoDetail.seed.Ref != ref1 {
+		t.Fatalf("expected series detail without episode ID, got page=%s seed=%+v", state.Page, view.videoDetail.seed.Ref)
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
@@ -436,15 +436,25 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 	drain()
 	tester.Frame()
 
-	// 1. Direct play from Series Hub Hero opens Player and hydrates playable episodes (skipping upcoming EP 3).
+	// Back before the detail callback arrives must cancel the pending start.
 	state.Focus = seriesHeroPlayFocus
 	view.Notify()
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
-	for playback.State().Loading {
-		drainOne()
+	tester.Frame()
+	if state.Page != app.Player || playback.Active() || view.player.metadata == nil {
+		t.Fatal("expected to await episode selection in the player")
 	}
-	drain()
+	tester.Key(0, ui.KeyEscape)
+	drainOne()
+	tester.Frame()
+	if state.Page != app.Series || playback.Active() || view.player.metadata != nil {
+		t.Fatalf("late metadata started playback after Back: page=%s active=%t", state.Page, playback.Active())
+	}
+
+	// 1. Direct play from Series Hub Hero skips upcoming EP 3.
+	tester.Key(0, ui.KeyEnter)
+	waitDrain(t, drain, func() bool { return view.player.metadata == nil && !playback.State().Loading })
 	tester.Frame()
 	if state.Page != app.Player || len(view.player.items) != 2 || view.player.index != 0 || playback.State().Target.PartID != "cid-1" {
 		t.Fatalf("expected Player at ep 1 with 2 playable episodes, got page=%s items=%d idx=%d part=%q",
@@ -548,13 +558,19 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 		},
 		calendar: provider.SeriesPage{
 			Days: []provider.SeriesCalendarDay{
-				{Date: "11-22", Month: 11, Day: 22, Weekday: 0, IsToday: true, Entries: []provider.SeriesScheduleEntry{{Time: "18:00", Entry: hero}}},
+				{Date: "11-22", Month: 11, Day: 22, Weekday: 0, IsToday: true, Entries: []provider.SeriesScheduleEntry{{Time: "18:00", Entry: hero, EpisodeID: "ep456"}}},
 			},
 		},
 		detail: map[string]provider.MediaItem{
 			"ss100": {
 				Ref: ref, Title: "Mountains & Seas", Subtitle: "Synopsis",
 				VideoDetails: &provider.VideoDetails{Engagement: provider.VideoEngagement{Tracked: false}},
+			},
+			"ep456": {
+				Ref: ref, Title: hero.Item.Title,
+				VideoDetails: &provider.VideoDetails{
+					SegmentKind: provider.VideoParts, DefaultPartID: "cid-2", Segments: makeSeriesSegments(2),
+				},
 			},
 		},
 	}
@@ -660,6 +676,32 @@ func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {
 	}
 	if view.videoDetail.feedback.text != "已取消追番" {
 		t.Fatalf("expected source-specific untracked feedback, got %q", view.videoDetail.feedback.text)
+	}
+
+	// Tracking uses the series identity. Only the detail request targets the episode.
+	tester.Key(0, ui.KeyEscape)
+	press := func(id app.FocusID) {
+		t.Helper()
+		state.Focus = id
+		view.Notify()
+		tester.Frame()
+		tester.Key(0, ui.KeyEnter)
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading && view.series.trackPending == nil })
+		tester.Frame()
+	}
+	press(seriesToolCalendarFocus)
+	press(seriesCalendarTrackFocus(ref))
+	shelf := series.Hub().Tracked
+	if !series.Hub().Hero.Tracked || !series.Calendar().Days[0].Entries[0].Entry.Tracked ||
+		len(shelf) != 1 || shelf[0].Item.Ref != ref {
+		t.Fatalf("calendar tracking did not update the series shelf: %+v", shelf)
+	}
+	press(seriesCalendarShowFocus(ref))
+	episode := provider.MediaRef{EntryID: entry.ID, Kind: provider.Episode, ID: "ep456"}
+	if state.Page != app.VideoDetail || view.videoDetail.seed.Ref != episode ||
+		view.videoDetail.item.Ref != ref || view.videoDetail.part != 1 {
+		t.Fatalf("calendar detail: page=%s seed=%+v ref=%+v part=%d",
+			state.Page, view.videoDetail.seed.Ref, view.videoDetail.item.Ref, view.videoDetail.part)
 	}
 }
 

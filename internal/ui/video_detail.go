@@ -316,7 +316,7 @@ func matchPlayablePart(episodes []provider.VideoSegment, partID string) int {
 	return -1
 }
 
-func (v *View) resolveDefaultEpisode(detail *videoDetailState, item provider.MediaItem, episodes []provider.VideoSegment) (int, bool) {
+func (v *View) resolveDefaultEpisode(seedKind provider.MediaKind, item provider.MediaItem, episodes []provider.VideoSegment) (int, bool) {
 	if len(episodes) == 0 {
 		return 0, false
 	}
@@ -329,7 +329,7 @@ func (v *View) resolveDefaultEpisode(detail *videoDetailState, item provider.Med
 		owner = v.Auth.Accounts().CurrentID
 	}
 	pluginIndex := matchPlayablePart(episodes, pluginPart)
-	if pluginIndex >= 0 && (detail.seed.Ref.Kind == provider.Episode || v.historySyncEnabled(item.Ref.EntryID, owner)) {
+	if pluginIndex >= 0 && (seedKind == provider.Episode || v.historySyncEnabled(item.Ref.EntryID, owner)) {
 		return pluginIndex, true
 	}
 	if part, _, ok := v.lastPlaybackPart(owner, item.Ref); ok {
@@ -452,7 +452,7 @@ func (v *View) loadVideoDetail() {
 		episodes := videoEpisodes(item.VideoDetails)
 		if len(episodes) > 0 {
 			if !detail.partSet {
-				detail.part, detail.resumed = v.resolveDefaultEpisode(detail, item, episodes)
+				detail.part, detail.resumed = v.resolveDefaultEpisode(detail.seed.Ref.Kind, item, episodes)
 			} else if detail.part < 0 || detail.part >= len(episodes) || episodes[detail.part].Unavailable {
 				detail.part = firstPlayableEpisode(episodes)
 			}

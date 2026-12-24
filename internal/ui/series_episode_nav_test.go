@@ -303,6 +303,65 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 	}
 }
 
+func TestSeriesHeroResolvesEpisodeBeforePlayback(t *testing.T) {
+	ref := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}
+	for _, tc := range []struct {
+		name, owner         string
+		sync                bool
+		local, remote, want string
+		reads               int
+	}{
+		{"guest", "", true, "cid-2", "cid-1", "cid-2", 1},
+		{"sync on", "u1", true, "cid-2", "cid-1", "cid-1", 0},
+		{"sync off", "u1", false, "cid-2", "cid-1", "cid-2", 1},
+		{"missing local", "u1", false, "deleted", "cid-2", "cid-2", 1},
+		{"unavailable remote", "u1", true, "cid-2", "cid-3", "cid-2", 1},
+		{"no valid history", "", false, "cid-3", "deleted", "cid-1", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			segments := makeSeriesSegments(3)
+			segments[2].Unavailable = true
+			item := provider.MediaItem{Ref: ref, Title: "Series", VideoDetails: &provider.VideoDetails{
+				SegmentKind: provider.VideoParts, Segments: segments, DefaultPartID: tc.remote,
+			}}
+			sess := &relatedTestSession{details: map[string]provider.MediaItem{ref.ID: item}}
+			prefs := &epNavPrefsStore{
+				historySync: map[string]bool{"demo:" + tc.owner: tc.sync},
+				lastParts:   map[string]string{tc.owner + ":demo:series:ss123": tc.local},
+			}
+			view, state, drain := setupEpisodeNavEnv(t, sess, prefs, tc.owner)
+			if !state.Navigate(app.Route{Page: app.Series}) {
+				t.Fatal("could not open series hub")
+			}
+			page := view.context(state.Location, nil, true, 1920, 1080)
+			page.startDetailPlayback(provider.MediaItem{Ref: ref, Title: item.Title}, nil)
+			if state.Page != app.Player || view.Playback.Active() {
+				t.Fatal("playback should wait for current episodes")
+			}
+			waitDrain(t, drain, func() bool { return view.player.metadata == nil && !view.Playback.State().Loading })
+			if got := view.Playback.State().Target; got.Ref != ref || got.PartID != tc.want ||
+				view.player.current().partID != tc.want || len(view.player.items) != 2 || prefs.lastPartReads != tc.reads {
+				t.Fatalf("target=%+v queue=%d current=%q reads=%d, want part=%q reads=%d",
+					got, len(view.player.items), view.player.current().partID, prefs.lastPartReads, tc.want, tc.reads)
+			}
+		})
+	}
+}
+
+func TestSeriesHeroPreservesCollectionPosition(t *testing.T) {
+	other := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss1"}
+	current := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss2"}
+	view := &View{}
+	view.player.items = []playbackItem{{item: provider.MediaItem{Ref: current}}}
+	view.selectSeriesEpisode(provider.MediaItem{Ref: current, VideoDetails: &provider.VideoDetails{
+		SegmentKind: provider.VideoCollection,
+		Segments:    []provider.VideoSegment{{Ref: &other, Title: "First"}, {Ref: &current, Title: "Second"}},
+	}})
+	if !view.player.keepQueue || len(view.player.items) != 2 || view.player.index != 1 || view.player.current().item.Ref != current {
+		t.Fatalf("lost current title in collection: index=%d queue=%+v", view.player.index, view.player.items)
+	}
+}
+
 func TestVideoDetailLongEpisodeNavigationAndFastScroll(t *testing.T) {
 	canonicalRef := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss28747"}
 	segs := makeSeriesSegments(220)
@@ -505,6 +564,65 @@ func TestPlayerDrawerLongEpisodesOrderJumpAndFastScroll(t *testing.T) {
 	settle()
 	if view.player.panelScroll.Y() <= 0 || view.home.hold.key != ui.KeyUnknown {
 		t.Fatalf("drawer hold: scroll=%v key=%v", view.player.panelScroll.Y(), view.home.hold.key)
+	}
+}
+
+func TestPlayerDrawerHoldStopsBeforeUpcomingEpisodes(t *testing.T) {
+	const playable = 32
+	ref := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}
+	segments := makeSeriesSegments(playable)
+	for range 10 {
+		segments = append(segments, provider.VideoSegment{Title: "Upcoming", Unavailable: true})
+	}
+	item := provider.MediaItem{Ref: ref, Title: "Series", VideoDetails: &provider.VideoDetails{
+		SegmentKind: provider.VideoParts, Segments: segments,
+	}}
+	for _, reverse := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reverse=%t", reverse), func(t *testing.T) {
+			sess := &relatedTestSession{details: map[string]provider.MediaItem{ref.ID: item}}
+			view, state, drain := setupEpisodeNavEnv(t, sess, &epNavPrefsStore{}, "u1")
+			state.Push(app.Route{Page: app.Player})
+			items, index := playbackEpisodes(item, nil, ref, "cid-1", 0, 0)
+			view.player = playbackView{items: items, visible: true}
+			view.startPlaybackItem(index, nil)
+			waitDrain(t, drain, func() bool { return !view.Playback.State().Loading && view.player.metadata == nil })
+			view.player.openPanel(view, playerInfo)
+			tester := ui.NewTester(view.Render, 1920, 1080)
+			tester.Frame()
+			last := playable - 1
+			if reverse {
+				tester.Key(0, ui.KeyRight)
+				tester.Key(0, ui.KeyEnter)
+				last = 0
+			}
+			tester.Key(0, ui.KeyDown)
+			tester.KeyPress(0, ui.KeyDown)
+			tester.Advance(300 * time.Millisecond)
+			tester.KeyRepeat(0, ui.KeyDown)
+			for frame := range 150 {
+				if frame%7 == 6 {
+					tester.KeyRepeat(0, ui.KeyDown)
+				} else {
+					tester.Frame()
+				}
+			}
+			check := func() {
+				t.Helper()
+				row := view.focus.item(state.Focus)
+				if state.Focus != playerEpisodeID(last) || row == nil || row.target.H <= 0 ||
+					row.target.Y < 0 || row.target.Y+row.target.H > 1080 {
+					t.Fatalf("expected visible episode %d, focus=%s row=%+v", last+1, state.Focus, row)
+				}
+			}
+			check()
+			tester.KeyRelease(0, ui.KeyDown)
+			tester.Advance(time.Second)
+			check()
+			tester.Key(0, ui.KeyEnter)
+			if got := view.Playback.State().Target.PartID; got != segments[last].PartID {
+				t.Fatalf("played %q, want %q", got, segments[last].PartID)
+			}
+		})
 	}
 }
 

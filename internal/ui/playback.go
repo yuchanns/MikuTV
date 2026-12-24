@@ -352,6 +352,7 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 	}
 	if s.metadata != nil {
 		s.metadata()
+		s.metadata = nil
 	}
 	if s.followPending != nil {
 		s.followPending()
@@ -409,42 +410,26 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 			v.NotifyVideoDetail()
 		}
 	}
-	s.discussion.seed, s.discussion.item = item, item
-	owner := v.Auth.Accounts().CurrentID
-	syncSource := false
-	if setting, ok := v.Preferences.(app.HistorySyncStore); ok && owner != "" {
-		syncSource = setting.HistorySync(item.Ref.EntryID, owner)
-	}
-	if v.PlaybackSettings != nil {
-		v.Playback.SetPreferences(v.PlaybackSettings)
-	}
-	v.Playback.SetOnReported(func() {
-		if v.Activity == nil {
-			return
-		}
-		v.Activity.MarkHistoryDirty()
-		if v.State.Page == app.Library {
-			query := libraryQuery(v)
-			if query.Section == provider.AccountHistory {
-				v.Activity.RefreshHistoryIfDirty(query)
+	// The series hero is a summary. Choose a valid episode before the first
+	// playback request so the provider cannot start its default episode first.
+	if s.origin.Page == app.Series && item.Ref.Kind == provider.Series && item.VideoDetails == nil &&
+		!s.keepQueue && len(s.items) == 1 && part == "" && !v.Playback.Active() {
+		owner := v.Auth.Accounts().CurrentID
+		s.metadata = v.Catalog.ReadVideoDetail(item.Ref, func(detail provider.MediaItem, err error) {
+			s.metadata = nil
+			if v.Auth.Accounts().CurrentID != owner {
+				v.startPlaybackItem(index, start)
+				return
 			}
-		}
-	})
-	v.Playback.Start(provider.PlaybackTarget{Ref: item.Ref, PartID: part}, owner, syncSource, start)
-	if v.Activity != nil {
-		v.Activity.MarkHistoryDirty()
+			if err == nil && detail.Ref == item.Ref {
+				v.selectSeriesEpisode(detail)
+			}
+			v.beginCurrentPlayback(start)
+			v.NotifyPlayback()
+		})
+		return
 	}
-	if v.LiveChat != nil {
-		if item.Ref.Kind == provider.Live {
-			s.liveChatAutoFollow = true
-			s.liveChatScroll = ui.NewScrollState()
-			s.liveChatLastRev = 0
-			v.LiveChat.Connect(item.Ref, "")
-		} else {
-			v.LiveChat.Leave()
-		}
-	}
-
+	v.beginCurrentPlayback(start)
 	if item.VideoDetails != nil && item.Ref.Kind != provider.Live {
 		return
 	}
@@ -520,6 +505,68 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 		}
 		v.NotifyPlayback()
 	})
+}
+
+func (v *View) selectSeriesEpisode(detail provider.MediaItem) {
+	s := &v.player
+	s.items[s.index].item = detail
+	episodes := videoEpisodes(detail.VideoDetails)
+	if len(episodes) == 0 {
+		return
+	}
+	if detail.VideoDetails.SegmentKind == provider.VideoCollection {
+		// Collections retain the current title even when a different entry has history.
+		queue, selected := playbackEpisodes(detail, episodes, detail.Ref, "", -1, 0)
+		if len(queue) > 1 && queue[selected].item.Ref == detail.Ref {
+			s.items, s.index, s.keepQueue = queue, selected, true
+		}
+		return
+	}
+	idx, _ := v.resolveDefaultEpisode(detail.Ref.Kind, detail, episodes)
+	if !episodes[idx].Unavailable {
+		s.items, s.index = playbackEpisodes(detail, episodes, detail.Ref, episodes[idx].PartID, idx, 0)
+	}
+}
+
+func (v *View) beginCurrentPlayback(start *float64) {
+	s := &v.player
+	current := s.current()
+	item, part := current.item, current.partID
+	s.discussion.seed, s.discussion.item = item, item
+	owner := v.Auth.Accounts().CurrentID
+	syncSource := false
+	if setting, ok := v.Preferences.(app.HistorySyncStore); ok && owner != "" {
+		syncSource = setting.HistorySync(item.Ref.EntryID, owner)
+	}
+	if v.PlaybackSettings != nil {
+		v.Playback.SetPreferences(v.PlaybackSettings)
+	}
+	v.Playback.SetOnReported(func() {
+		if v.Activity == nil {
+			return
+		}
+		v.Activity.MarkHistoryDirty()
+		if v.State.Page == app.Library {
+			query := libraryQuery(v)
+			if query.Section == provider.AccountHistory {
+				v.Activity.RefreshHistoryIfDirty(query)
+			}
+		}
+	})
+	v.Playback.Start(provider.PlaybackTarget{Ref: item.Ref, PartID: part}, owner, syncSource, start)
+	if v.Activity != nil {
+		v.Activity.MarkHistoryDirty()
+	}
+	if v.LiveChat != nil {
+		if item.Ref.Kind == provider.Live {
+			s.liveChatAutoFollow = true
+			s.liveChatScroll = ui.NewScrollState()
+			s.liveChatLastRev = 0
+			v.LiveChat.Connect(item.Ref, "")
+		} else {
+			v.LiveChat.Leave()
+		}
+	}
 }
 
 func segmentCoverFor(detail *provider.VideoDetails, ref provider.MediaRef, partID string) string {
@@ -1185,6 +1232,9 @@ func (playbackPage) Render(p *PageContext) {
 
 		wasBlocking := s.feedback != playbackFeedbackNone || s.accessVisible || s.branchVisible
 		var feedbackAfter time.Duration
+		if s.metadata != nil && !v.Playback.Active() {
+			state.Loading = true
+		}
 		s.feedback, feedbackAfter = s.feedbackFor(now, state)
 		minAfter(feedbackAfter)
 

@@ -40,7 +40,9 @@ type SeriesEntry struct {
 }
 
 type SeriesScheduleEntry struct {
-	Time         string      `json:"time,omitempty"`
+	Time string `json:"time,omitempty"`
+	// EpisodeID only targets the detail page. Tracking uses the series in Entry.
+	EpisodeID    string      `json:"episodeID,omitempty"`
 	EpisodeLabel string      `json:"episodeLabel,omitempty"`
 	Entry        SeriesEntry `json:"entry"`
 }

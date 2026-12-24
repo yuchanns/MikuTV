@@ -106,6 +106,9 @@ func (v *View) startCatalogHold(key ui.Key, group string) bool {
 	if !ok {
 		return false
 	}
+	if key == ui.KeyDown && v.atLastDrawerEpisode() {
+		return true
+	}
 	if v.home.hold.key != key {
 		v.stopCatalogHold()
 		v.home.hold = catalogHold{key: key}
@@ -152,6 +155,11 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 	next := max(0, min(curY+distance, maxY))
 	boundary := next == 0 || next == maxY
 	movedFocus := v.followCatalogHold(direction, next-curY, height, boundary, target)
+	// Upcoming rows extend the scroll range beyond the last focusable episode.
+	if direction == app.Down && v.atLastDrawerEpisode() {
+		v.finishCatalogHold()
+		return false
+	}
 	if v.Trace && next != curY {
 		log.Printf("catalog hold: page=%s y=%.2f delta=%.2f frame=%s", v.State.Page, next, next-curY, now.Format("15:04:05.000000"))
 	}
@@ -162,6 +170,17 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 	// No more frames will run at the edge, so reveal the final row now.
 	v.finishCatalogHold()
 	return false
+}
+
+func (v *View) atLastDrawerEpisode() bool {
+	if v.State.Page != app.Player || len(v.player.items) == 0 {
+		return false
+	}
+	last := len(v.player.items) - 1
+	if v.player.episodeReverse {
+		last = 0
+	}
+	return v.State.Focus == playerEpisodeID(last)
 }
 
 func (v *View) finishCatalogHold() {
