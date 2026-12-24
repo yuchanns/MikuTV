@@ -172,6 +172,11 @@ func (v *View) leavePlayback() {
 	v.closePlayback()
 }
 
+// A series can own the player while it is still choosing the first episode.
+func (v *View) hasPlaybackSession() bool {
+	return v.Playback != nil && (v.Playback.Active() || v.player.metadata != nil)
+}
+
 func (v *View) closePlayback() {
 	if !v.player.background && (v.State == nil || v.State.Page == app.Player) {
 		v.clearCommentLightbox()
@@ -338,7 +343,7 @@ func (p *PageContext) openPlayback(items []playbackItem, index int, keepQueue bo
 		return
 	}
 	v := p.host
-	if v.Playback != nil && v.Playback.Active() {
+	if v.hasPlaybackSession() {
 		v.closePlayback()
 	}
 	v.player = playbackView{origin: origin, items: items, keepQueue: keepQueue}

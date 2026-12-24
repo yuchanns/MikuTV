@@ -277,6 +277,10 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	if raw == v.lastOpenedURL && time.Since(v.lastOpenedAt) < 1500*time.Millisecond {
 		return true
 	}
+	// Even a deferred link or a missing source supersedes a pending start.
+	if v.hasPlaybackSession() && !v.Playback.Active() {
+		v.closePlayback()
+	}
 	var targetEntry app.Entry
 	foundEntry := false
 	for _, e := range v.State.Entries() {

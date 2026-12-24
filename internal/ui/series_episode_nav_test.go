@@ -11,6 +11,7 @@ import (
 	"github.com/yuchanns/MikuTV/internal/player"
 	"github.com/yuchanns/MikuTV/internal/provider"
 	"github.com/yuchanns/MikuTV/internal/theme"
+	"github.com/yuchanns/MikuTV/internal/topshelf"
 )
 
 type epNavPrefsStore struct {
@@ -102,6 +103,11 @@ func makeSeriesSegments(count int) []provider.VideoSegment {
 
 func setupEpisodeNavEnv(t *testing.T, sess *relatedTestSession, prefs *epNavPrefsStore, owner string) (*View, *app.State, func()) {
 	t.Helper()
+	return setupEpisodeNavEnvWithQueue(t, sess, prefs, owner, make(chan func(), 64))
+}
+
+func setupEpisodeNavEnvWithQueue(t *testing.T, sess *relatedTestSession, prefs *epNavPrefsStore, owner string, queue chan func()) (*View, *app.State, func()) {
+	t.Helper()
 	assets, err := LoadAssets()
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +131,6 @@ func setupEpisodeNavEnv(t *testing.T, sess *relatedTestSession, prefs *epNavPref
 	if err != nil {
 		t.Fatal(err)
 	}
-	queue := make(chan func(), 64)
 	drain := func() {
 		for {
 			select {
@@ -343,6 +348,61 @@ func TestSeriesHeroResolvesEpisodeBeforePlayback(t *testing.T) {
 				view.player.current().partID != tc.want || len(view.player.items) != 2 || prefs.lastPartReads != tc.reads {
 				t.Fatalf("target=%+v queue=%d current=%q reads=%d, want part=%q reads=%d",
 					got, len(view.player.items), view.player.current().partID, prefs.lastPartReads, tc.want, tc.reads)
+			}
+		})
+	}
+}
+
+func TestTopShelfSupersedesPendingSeriesPlayback(t *testing.T) {
+	series := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}
+	video := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "new"}
+	for _, action := range []topshelf.ActionKind{topshelf.ActionDetail, topshelf.ActionPlay} {
+		t.Run(string(action), func(t *testing.T) {
+			sess := &relatedTestSession{details: map[string]provider.MediaItem{
+				series.ID: {Ref: series, Title: "Series", VideoDetails: &provider.VideoDetails{
+					SegmentKind: provider.VideoParts, Segments: makeSeriesSegments(2),
+				}},
+				video.ID: {Ref: video, Title: "New video"},
+			}}
+			queue := make(chan func(), 64)
+			view, state, drain := setupEpisodeNavEnvWithQueue(t, sess, &epNavPrefsStore{}, "", queue)
+			view.SyncEntry()
+			waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
+			if !state.Navigate(app.Route{Page: app.Series}) {
+				t.Fatal("could not open series hub")
+			}
+			page := view.context(state.Location, nil, true, 1920, 1080)
+			page.startDetailPlayback(provider.MediaItem{Ref: series, Title: "Series"}, nil)
+
+			// Deliver the old result only after the new route has taken ownership.
+			var deliver func()
+			select {
+			case deliver = <-queue:
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing series detail callback")
+			}
+			view.Playback.Suspend()
+			if !view.OpenTopShelfURL(topshelf.BuildURL(topshelf.Link{
+				Action: action, EntryID: video.EntryID, Kind: string(video.Kind), ID: video.ID,
+			})) {
+				t.Fatal("top shelf link rejected")
+			}
+			waitDrain(t, drain, func() bool {
+				if action == topshelf.ActionDetail {
+					return view.videoDetail.item.Ref == video && !view.videoDetail.loading
+				}
+				return view.Playback.State().Target.Ref == video && !view.Playback.State().Loading && view.player.metadata == nil
+			})
+			deliver()
+			waitDrain(t, drain, func() bool {
+				return !view.videoDetail.loading && view.player.metadata == nil && !view.Playback.State().Loading
+			})
+			if action == topshelf.ActionDetail {
+				if state.Page != app.VideoDetail || view.videoDetail.item.Ref != video || view.Playback.Active() {
+					t.Fatalf("stale playback on detail: page=%s target=%+v", state.Page, view.Playback.State().Target)
+				}
+			} else if state.Page != app.Player || view.Playback.State().Target.Ref != video || view.player.current().item.Ref != video {
+				t.Fatalf("replaced top shelf playback: page=%s target=%+v", state.Page, view.Playback.State().Target)
 			}
 		})
 	}
