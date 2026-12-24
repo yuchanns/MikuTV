@@ -177,12 +177,12 @@ type Media struct {
 	audioTracks      []provider.PlaybackTrack
 	audioOptionNames map[string]string
 	audioCodecs      map[string]string
-	defaultAudioID        string
-	activeAudioID         string
-	activeAudioName       string
-	activeAudioTrack      *dashTrack
-	activeAudioInitFailed bool
-	bandwidthBps          float64
+	defaultAudioID       string
+	activeAudioID        string
+	activeAudioName      string
+	activeAudioTrack     *dashTrack
+	activeAudioInitTries uint8
+	bandwidthBps         float64
 	primaryURLs      []string
 	lastURL          atomic.Pointer[string]
 	failure          atomic.Pointer[provider.ErrorCode]
@@ -484,7 +484,7 @@ func directMediaEndpoint(contentType string, urls []string, hintAudio bool) (nam
 
 func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStream, selectedAudioID string) (string, bool, error) {
 	m.activeAudioTrack = nil
-	m.activeAudioInitFailed = false
+	m.activeAudioInitTries = 0
 	primary := stream.Video
 	audioOnly := false
 	if len(primary.Resource.URLs) == 0 && stream.Audio != nil {
@@ -656,7 +656,12 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 				m.activeAudioID = track.ID
 				m.activeAudioName = mediaName
 				m.activeAudioTrack = audioTrack
-				m.activeAudioInitFailed = audioInits[i].initFailed
+				switch {
+				case audioInits[i].initFailed:
+					m.activeAudioInitTries = 1
+				case len(audioInits[i].initData) == 0:
+					m.activeAudioInitTries = 2
+				}
 			}
 			if len(audioInits[i].initData) > 0 && audioInits[i].initCR != "" {
 				m.cache.seedInit(audioTrack, *track.Init, audioInits[i].initData, audioInits[i].initCR)
@@ -680,20 +685,26 @@ type audioReadResult struct {
 	err        error
 }
 
-// VerifyActiveAudioInit retries the active DASH audio track's initialization
-// segment once if its initial probe failed during preparation, seeding the
-// cache on success. Callers holding a usable fallback media can reject a
-// replacement whose required EXT-X-MAP bytes remain unreadable.
+// VerifyActiveAudioInit checks a replacement's active DASH audio initialization
+// segment and seeds the cache on success, counting any preparation channel probe
+// toward the two total attempts. Callers holding a usable fallback media can
+// reject a replacement whose required EXT-X-MAP bytes remain unreadable.
 func (m *Media) VerifyActiveAudioInit(ctx context.Context) error {
-	if m == nil || !m.activeAudioInitFailed || m.activeAudioTrack == nil || m.cache == nil {
+	if m == nil || m.activeAudioTrack == nil || m.cache == nil {
 		return nil
 	}
-	initData, initCR, err := m.readRange(ctx, m.activeAudioTrack.resource, m.activeAudioTrack.init)
-	if err != nil {
-		return err
+	for left := m.activeAudioInitTries; left > 0; left-- {
+		initData, initCR, err := m.readRange(ctx, m.activeAudioTrack.resource, m.activeAudioTrack.init)
+		if err != nil {
+			if left == 1 || ctx.Err() != nil {
+				return err
+			}
+			continue
+		}
+		m.cache.seedInit(m.activeAudioTrack, m.activeAudioTrack.init, initData, initCR)
+		m.activeAudioInitTries = 0
+		return nil
 	}
-	m.cache.seedInit(m.activeAudioTrack, m.activeAudioTrack.init, initData, initCR)
-	m.activeAudioInitFailed = false
 	return nil
 }
 
