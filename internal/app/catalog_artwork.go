@@ -90,7 +90,7 @@ func downscaleThumbnail(src image.Image, maxSide int) image.Image {
 		dstH, dstW = maxSide, max(1, (w*maxSide+h/2)/h)
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
-	xdraw.BiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Over, nil)
+	xdraw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, xdraw.Src, nil)
 	return dst
 }
 

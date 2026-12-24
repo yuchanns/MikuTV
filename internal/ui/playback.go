@@ -423,8 +423,8 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
 				partID := s.items[0].partID
 				if partID == "" {
-					if plan := v.Playback.State().Resolution.Plan; plan.ItemID == metadata.Ref.ID {
-						partID = plan.PartID
+					if target := v.Playback.State().Target; target.Ref == metadata.Ref {
+						partID = target.PartID
 					}
 				}
 				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
@@ -1820,8 +1820,14 @@ func (s *playbackView) updatePlan(v *View, state app.PlaybackState) {
 	current := s.current()
 	if len(plan.Episodes) > 0 {
 		s.items, s.index = playbackEpisodes(current.item, plan.Episodes, current.item.Ref, state.Target.PartID, -1, s.index)
-	} else if len(s.items) > 0 {
-		s.items[s.index].partID = state.Target.PartID
+	} else if len(s.items) > 0 && s.index >= 0 && s.index < len(s.items) && current.partID != state.Target.PartID {
+		if idx := slices.IndexFunc(s.items, func(it playbackItem) bool {
+			return it.item.Ref == state.Target.Ref && it.partID == state.Target.PartID
+		}); idx >= 0 {
+			s.index = idx
+		} else if current.partID == "" {
+			s.items[s.index].partID = state.Target.PartID
+		}
 	}
 }
 

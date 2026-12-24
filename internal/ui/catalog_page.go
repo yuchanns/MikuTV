@@ -1089,13 +1089,13 @@ func (p *PageContext) prepareCatalogArtwork(rows []catalogWindow, shelves []cata
 	p.pruneCatalogBitmaps()
 }
 
-func (p *PageContext) pruneCatalogBitmaps() {
-	home := &p.host.home
+func (v *View) pruneCatalogBitmaps() {
+	home := &v.home
 	if home.images == nil {
 		return
 	}
 	maps.DeleteFunc(home.images, func(key catalogImageKey, cached catalogImage) bool {
-		return p.catalogArtwork(key) != cached.art
+		return v.catalogArtwork(key) != cached.art
 	})
 	for len(home.images) > maxCatalogBitmaps {
 		var oldestKey catalogImageKey
@@ -1110,18 +1110,26 @@ func (p *PageContext) pruneCatalogBitmaps() {
 	}
 }
 
+func (p *PageContext) pruneCatalogBitmaps() {
+	p.host.pruneCatalogBitmaps()
+}
+
 func (p *PageContext) catalogCover(location string) *ui.Bitmap {
 	return p.catalogBitmap(catalogImageKey{location: location})
 }
 
-func (p *PageContext) catalogArtwork(key catalogImageKey) *app.CatalogArtwork {
-	if p.host.Catalog == nil || key.location == "" {
+func (v *View) catalogArtwork(key catalogImageKey) *app.CatalogArtwork {
+	if v.Catalog == nil || key.location == "" {
 		return nil
 	}
 	if key.backdrop {
-		return p.host.Catalog.BackdropArtwork(key.location)
+		return v.Catalog.BackdropArtwork(key.location)
 	}
-	return p.host.Catalog.Artwork(key.location)
+	return v.Catalog.Artwork(key.location)
+}
+
+func (p *PageContext) catalogArtwork(key catalogImageKey) *app.CatalogArtwork {
+	return p.host.catalogArtwork(key)
 }
 
 func (p *PageContext) catalogBitmap(key catalogImageKey) *ui.Bitmap {
@@ -1146,7 +1154,7 @@ func (p *PageContext) catalogBitmap(key catalogImageKey) *ui.Bitmap {
 		size := art.Image.Bounds().Size()
 		log.Printf("catalog backdrop: %dx%d", size.X, size.Y)
 	}
-	if len(home.images) > maxCatalogBitmaps {
+	if key.backdrop || len(home.images) > maxCatalogBitmaps {
 		p.pruneCatalogBitmaps()
 	}
 	return cached.source

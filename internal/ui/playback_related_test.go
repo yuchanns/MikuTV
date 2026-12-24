@@ -830,10 +830,15 @@ func TestCommentImagesAndFullscreenLightboxDetailAndPlayer(t *testing.T) {
 
 func solidTestRect(w, h int, col color.NRGBA) image.Image {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			img.SetNRGBA(x, y, col)
-		}
+	if w <= 0 || h <= 0 {
+		return img
+	}
+	for x := 0; x < w; x++ {
+		img.SetNRGBA(x, 0, col)
+	}
+	row := img.Pix[:img.Stride]
+	for y := 1; y < h; y++ {
+		copy(img.Pix[y*img.Stride:(y+1)*img.Stride], row)
 	}
 	return img
 }
@@ -991,8 +996,8 @@ func TestPlayerOpenEpisodeShelfUsesActualViewportWidth(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 5th episode label 'Part 5' in rendered tree")
 	}
-	if rect.X < 0 || rect.X+rect.W > 1280 {
-		t.Fatalf("5th episode card scrolled outside 1280px viewport: rect=%+v", rect)
+	if rect.X < 0 || rect.X+rect.W > 1280 || rect.Y < 0 || rect.Y+rect.H > 720 {
+		t.Fatalf("5th episode card scrolled outside 1280x720 viewport: rect=%+v", rect)
 	}
 }
 

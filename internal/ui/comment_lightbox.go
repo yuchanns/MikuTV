@@ -50,6 +50,7 @@ func (v *View) closeCommentLightbox() bool {
 	}
 	ret := v.commentLightbox.returnFocus
 	v.commentLightbox = nil
+	v.pruneCatalogBitmaps()
 	if v.State != nil && ret != "" {
 		v.State.Focus = ret
 		v.State.Area = app.ContentArea
@@ -65,6 +66,7 @@ func (v *View) clearCommentLightbox() {
 		return
 	}
 	v.commentLightbox = nil
+	v.pruneCatalogBitmaps()
 	bumpSignal(v.lightboxSig)
 }
 

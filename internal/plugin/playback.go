@@ -8,7 +8,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,16 +18,6 @@ import (
 	"github.com/yuchanns/MikuTV/internal/provider"
 	"golang.org/x/net/http/httpguts"
 )
-
-var audioChannelsPattern = regexp.MustCompile(`^[1-9][0-9]?(?:/[A-Za-z0-9_-]{1,16})?$`)
-
-func sanitizeAudioChannels(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if !audioChannelsPattern.MatchString(raw) {
-		return ""
-	}
-	return raw
-}
 
 func validPreferredQuality(pref string) bool {
 	switch pref {
@@ -188,7 +177,7 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 			track.Label = strings.TrimSpace(track.Label)
 			track.Language = strings.TrimSpace(track.Language)
 			track.Codec = strings.TrimSpace(track.Codec)
-			track.Channels = sanitizeAudioChannels(track.Channels)
+			track.Channels = provider.SanitizeAudioChannels(track.Channels)
 			if track.ID == "" || len(track.ID) > 128 || track.Label == "" || len(track.Label) > 128 || track.Bandwidth < 0 {
 				return false
 			}
@@ -259,7 +248,7 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 				if !validDASHTrack(*stream.Audio, false) || !s.ownPlaybackResource(&stream.Audio.Resource, allow) {
 					return false
 				}
-				stream.Audio.Channels = sanitizeAudioChannels(stream.Audio.Channels)
+				stream.Audio.Channels = provider.SanitizeAudioChannels(stream.Audio.Channels)
 			}
 			seenAudio := make(map[string]bool, len(stream.AudioTracks))
 			audioTracks := stream.AudioTracks[:0]
@@ -287,7 +276,7 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 				if len(track.Language) > 64 {
 					track.Language = track.Language[:64]
 				}
-				track.Channels = sanitizeAudioChannels(track.Channels)
+				track.Channels = provider.SanitizeAudioChannels(track.Channels)
 				audioTracks = append(audioTracks, track)
 			}
 			stream.AudioTracks = audioTracks

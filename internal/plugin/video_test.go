@@ -3,8 +3,6 @@ package plugin
 import (
 	"bytes"
 	"image"
-	"image/color"
-	"image/gif"
 	"testing"
 
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -98,18 +96,21 @@ func TestOwnVideoCommentImagesSanitizationAndPureImage(t *testing.T) {
 }
 
 func TestGIFDecoderRegisteredInPluginPackage(t *testing.T) {
-	pal := color.Palette{color.Black, color.White}
-	img := image.NewPaletted(image.Rect(0, 0, 2, 2), pal)
-	img.SetColorIndex(0, 0, 1)
-	var buf bytes.Buffer
-	if err := gif.Encode(&buf, img, nil); err != nil {
-		t.Fatalf("gif.Encode: %v", err)
+	// Minimal 1x1 GIF89a bytes decoded without importing image/gif in tests so
+	// the test verifies the production package registers the GIF decoder.
+	raw := []byte{
+		'G', 'I', 'F', '8', '9', 'a',
+		1, 0, 1, 0, 0x80, 0, 0,
+		0, 0, 0, 0xff, 0xff, 0xff,
+		',', 0, 0, 0, 0, 1, 0, 1, 0, 0,
+		2, 2, 0x44, 0x01, 0,
+		';',
 	}
-	decoded, format, err := image.Decode(bytes.NewReader(buf.Bytes()))
+	decoded, format, err := image.Decode(bytes.NewReader(raw))
 	if err != nil {
 		t.Fatalf("image.Decode(gif): %v", err)
 	}
-	if format != "gif" || decoded.Bounds().Dx() != 2 || decoded.Bounds().Dy() != 2 {
+	if format != "gif" || decoded.Bounds().Dx() != 1 || decoded.Bounds().Dy() != 1 {
 		t.Fatalf("decoded gif format=%q bounds=%v", format, decoded.Bounds())
 	}
 }

@@ -177,10 +177,12 @@ type Media struct {
 	audioTracks      []provider.PlaybackTrack
 	audioOptionNames map[string]string
 	audioCodecs      map[string]string
-	defaultAudioID   string
-	activeAudioID    string
-	activeAudioName  string
-	bandwidthBps     float64
+	defaultAudioID        string
+	activeAudioID         string
+	activeAudioName       string
+	activeAudioTrack      *dashTrack
+	activeAudioInitFailed bool
+	bandwidthBps          float64
 	primaryURLs      []string
 	lastURL          atomic.Pointer[string]
 	failure          atomic.Pointer[provider.ErrorCode]
@@ -481,6 +483,8 @@ func directMediaEndpoint(contentType string, urls []string, hintAudio bool) (nam
 }
 
 func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStream, selectedAudioID string) (string, bool, error) {
+	m.activeAudioTrack = nil
+	m.activeAudioInitFailed = false
 	primary := stream.Video
 	audioOnly := false
 	if len(primary.Resource.URLs) == 0 && stream.Audio != nil {
@@ -570,17 +574,9 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 		if len(candidates) > 0 {
 			desiredFamily = audioCodecFamily(candidates[desiredIdx].Codec)
 		}
-		type audioReadResult struct {
-			fragments []fragment
-			initData  []byte
-			initCR    string
-			channels  string
-			err       error
-		}
 		results := make([]audioReadResult, len(candidates))
 		if len(candidates) == 1 {
-			frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, candidates[0], true)
-			results[0] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
+			results[0] = m.readAudioTrack(ctx, candidates[0], true)
 		} else if len(candidates) > 1 {
 			var wg sync.WaitGroup
 			for i, track := range candidates {
@@ -588,8 +584,7 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 				wg.Add(1)
 				go func(idx int, tr provider.PlaybackTrack, probe bool) {
 					defer wg.Done()
-					frags, initBytes, initRange, ch, rerr := m.readAudioTrack(ctx, tr, probe)
-					results[idx] = audioReadResult{fragments: frags, initData: initBytes, initCR: initRange, channels: ch, err: rerr}
+					results[idx] = m.readAudioTrack(ctx, tr, probe)
 				}(i, track, probeInit)
 			}
 			wg.Wait()
@@ -655,12 +650,14 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 				continue
 			}
 			playlistName, mediaName := audioNames(i)
+			m.registerPlaylist(playlistName, mediaPlaylist(mediaName, *track.Init, audioFragments[i], stream.Live))
+			audioTrack := newDashTrack(m.ctx, mediaName, track.Resource, "audio/mp4", track.Bandwidth, false, *track.Init, audioFragments[i])
 			if i == activeIdx {
 				m.activeAudioID = track.ID
 				m.activeAudioName = mediaName
+				m.activeAudioTrack = audioTrack
+				m.activeAudioInitFailed = audioInits[i].initFailed
 			}
-			m.registerPlaylist(playlistName, mediaPlaylist(mediaName, *track.Init, audioFragments[i], stream.Live))
-			audioTrack := newDashTrack(m.ctx, mediaName, track.Resource, "audio/mp4", track.Bandwidth, false, *track.Init, audioFragments[i])
 			if len(audioInits[i].initData) > 0 && audioInits[i].initCR != "" {
 				m.cache.seedInit(audioTrack, *track.Init, audioInits[i].initData, audioInits[i].initCR)
 			}
@@ -674,19 +671,50 @@ func (m *Media) prepareStream(ctx context.Context, stream provider.PlaybackStrea
 	return "", false, &provider.Error{Code: provider.Unsupported}
 }
 
-func (m *Media) readAudioTrack(ctx context.Context, track provider.PlaybackTrack, probeInit bool) ([]fragment, []byte, string, string, error) {
+type audioReadResult struct {
+	fragments  []fragment
+	initData   []byte
+	initCR     string
+	channels   string
+	initFailed bool
+	err        error
+}
+
+// VerifyActiveAudioInit retries the active DASH audio track's initialization
+// segment once if its initial probe failed during preparation, seeding the
+// cache on success. Callers holding a usable fallback media can reject a
+// replacement whose required EXT-X-MAP bytes remain unreadable.
+func (m *Media) VerifyActiveAudioInit(ctx context.Context) error {
+	if m == nil || !m.activeAudioInitFailed || m.activeAudioTrack == nil || m.cache == nil {
+		return nil
+	}
+	initData, initCR, err := m.readRange(ctx, m.activeAudioTrack.resource, m.activeAudioTrack.init)
+	if err != nil {
+		return err
+	}
+	m.cache.seedInit(m.activeAudioTrack, m.activeAudioTrack.init, initData, initCR)
+	m.activeAudioInitFailed = false
+	return nil
+}
+
+func (m *Media) readAudioTrack(ctx context.Context, track provider.PlaybackTrack, probeInit bool) audioReadResult {
 	frags, _, _, _, err := m.readTrack(ctx, track, false)
 	if err != nil {
-		return nil, nil, "", "", err
+		return audioReadResult{err: err}
 	}
 	if !probeInit || track.Channels != "" || track.Init == nil {
-		return frags, nil, "", track.Channels, nil
+		return audioReadResult{fragments: frags, channels: track.Channels}
 	}
 	initData, initCR, initErr := m.readRange(ctx, track.Resource, *track.Init)
 	if initErr != nil {
-		return frags, nil, "", "", nil
+		return audioReadResult{fragments: frags, initFailed: true}
 	}
-	return frags, initData, initCR, audioChannels(initData, track.Codec), nil
+	return audioReadResult{
+		fragments: frags,
+		initData:  initData,
+		initCR:    initCR,
+		channels:  audioChannels(initData, track.Codec),
+	}
 }
 
 func (m *Media) readTrack(ctx context.Context, track provider.PlaybackTrack, video bool) ([]fragment, []byte, string, string, error) {
@@ -767,10 +795,7 @@ func mediaPlaylist(name string, init provider.PlaybackRange, fragments []fragmen
 	return text.String()
 }
 
-var (
-	codecName         = regexp.MustCompile("^[A-Za-z0-9.-]+$")
-	channelLayoutName = regexp.MustCompile(`^[1-9][0-9]?(?:/[A-Za-z0-9_-]{1,16})?$`)
-)
+var codecName = regexp.MustCompile("^[A-Za-z0-9.-]+$")
 
 func masterPlaylist(stream provider.PlaybackStream, audioTracks []provider.PlaybackTrack, dynamicRange string) string {
 	body, _ := buildMasterPlaylist(stream, audioTracks, 0, dynamicRange)
@@ -830,7 +855,7 @@ func buildMasterPlaylist(stream provider.PlaybackStream, audioTracks []provider.
 			maxAudioBandwidth = sound.Bandwidth
 		}
 		var channelsAttr string
-		if ch := strings.TrimSpace(sound.Channels); ch != "" && channelLayoutName.MatchString(ch) {
+		if ch := provider.SanitizeAudioChannels(sound.Channels); ch != "" {
 			channelsAttr = fmt.Sprintf(",CHANNELS=%q", ch)
 		}
 		fmt.Fprintf(&text, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=%q,DEFAULT=%s,AUTOSELECT=%s%s,URI=%q\n",

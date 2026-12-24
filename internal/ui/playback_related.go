@@ -270,7 +270,7 @@ func (s *playbackView) appendRelatedArtwork(images []string) []string {
 	if s.hasEpisodeShelf() {
 		start := max(0, s.index)
 		if s.relatedOpen {
-			start = max(0, s.relatedEpisodeIndex-2)
+			start = max(0, min(s.relatedEpisodeIndex-2, len(s.items)-8))
 		}
 		end := min(len(s.items), start+8)
 		for i := start; i < end; i++ {
@@ -623,11 +623,12 @@ func (p *PageContext) playbackRelatedOverlay(state app.PlaybackState) {
 		}},
 	})
 
+	maxAnchorTop := max(float32(120), p.Height-relatedEpisodeRowHeight-64)
 	clipTop := float32(0)
 	if state.AudioOnly {
-		clipTop = relatedAudioClipTop
+		clipTop = min(relatedAudioClipTop, max(float32(0), maxAnchorTop-24))
 	}
-	anchorTop := relatedAnchorTop - clipTop
+	anchorTop := min(relatedAnchorTop, maxAnchorTop) - clipTop
 	viewH := max(float32(360), p.Height-clipTop)
 
 	gridHeight := float32(0)

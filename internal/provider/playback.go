@@ -3,7 +3,21 @@ package provider
 import (
 	"context"
 	"net/http"
+	"regexp"
+	"strings"
 )
+
+var audioChannelsPattern = regexp.MustCompile(`^[1-9][0-9]?(?:/[A-Za-z0-9_-]{1,16})?$`)
+
+// SanitizeAudioChannels validates and trims an HLS RFC 8216 CHANNELS value
+// (e.g. "2", "6", "16/JOC"), returning "" when empty or malformed.
+func SanitizeAudioChannels(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if !audioChannelsPattern.MatchString(raw) {
+		return ""
+	}
+	return raw
+}
 
 const (
 	ResolvePlayback    Capability = "playback.resolve"
