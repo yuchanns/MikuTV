@@ -59,10 +59,11 @@ const (
 	avPlayerItemStatusReadyToPlay  = 1
 	avPlayerItemStatusFailed       = 2
 	avPlayerTimeControlWaiting     = 1
-	avAudioSessionDeactivateNotify = 1
-	avAudioSessionInterruptEnded   = 0
-	avAudioSessionInterruptBegan   = 1
-	avAudioSessionOptShouldResume  = 1
+	avAudioSessionDeactivateNotify    = 1
+	avAudioSessionPolicyLongFormAudio = 1
+	avAudioSessionInterruptEnded      = 0
+	avAudioSessionInterruptBegan      = 1
+	avAudioSessionOptShouldResume     = 1
 	avErrorNoCompatibleAlternates  = -11868
 	nsKeyValueObservingOptionNew   = 1
 
@@ -103,9 +104,10 @@ var (
 		seekToTime         func(objc.ID, objc.SEL, cmTime, cmTime, cmTime, objc.Block)
 		initDisplayCrit    func(objc.ID, objc.SEL, float32, uintptr) objc.ID
 		statusForKey       func(objc.ID, objc.SEL, objc.ID, *objc.ID) int64
-		setAudioCategory   func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, *objc.ID) bool
-		setAudioActive     func(objc.ID, objc.SEL, bool, *objc.ID) bool
-		setAudioActiveOpts func(objc.ID, objc.SEL, bool, uintptr, *objc.ID) bool
+		setAudioCategory       func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, *objc.ID) bool
+		setAudioCategoryPolicy func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, uintptr, *objc.ID) bool
+		setAudioActive         func(objc.ID, objc.SEL, bool, *objc.ID) bool
+		setAudioActiveOpts     func(objc.ID, objc.SEL, bool, uintptr, *objc.ID) bool
 		getBool            func(objc.ID, objc.SEL) bool
 		getBoolObj         func(objc.ID, objc.SEL, objc.ID) bool
 		setBool            func(objc.ID, objc.SEL, bool)
@@ -231,7 +233,8 @@ var (
 		selImageByClampingToExtent, selImageByApplyingGaussianBlur  objc.SEL
 		selContextWithOptions, selCreateCGImageFromRect             objc.SEL
 		selImageWithCGImage                                         objc.SEL
-		selSharedInstance, selSetCategoryMode, selSetActive         objc.SEL
+		selSharedInstance, selSetCategoryMode, selSetCategoryPolicy objc.SEL
+		selRouteSharingPolicy, selSetActive                         objc.SEL
 		selSetActiveWithOptions, selEligibleForHDRPlayback          objc.SEL
 		selAddKVO, selRemoveKVO                                     objc.SEL
 		selHandleResignActive, selHandleBecomeActive                objc.SEL
@@ -313,7 +316,7 @@ func loadTVOSPlayer() error {
 			&n.blurSigma, &n.applyTransform, &n.createCGImage,
 			&n.getCMTime, &n.getCMTimeRange, &n.itemTimeForHost, &n.hasNewPixelBuffer,
 			&n.copyPixelBuffer, &n.seekToTime, &n.initDisplayCrit, &n.statusForKey,
-			&n.setAudioCategory, &n.setAudioActive, &n.setAudioActiveOpts,
+			&n.setAudioCategory, &n.setAudioCategoryPolicy, &n.setAudioActive, &n.setAudioActiveOpts,
 			&n.getBool, &n.getBoolObj, &n.setBool, &n.getInt64, &n.getUintptr, &n.setUintptr,
 			&n.insertSubview, &n.addKVO, &n.removeKVO, &n.loadValues, &n.addOpBlock,
 			&n.addObserverSel, &n.setObj, &n.setObj2, &n.getObj, &n.getObjIdx, &n.getObjKey,
@@ -547,6 +550,8 @@ func loadTVOSPlayer() error {
 		n.selImageWithCGImage = sel("imageWithCGImage:")
 		n.selSharedInstance = sel("sharedInstance")
 		n.selSetCategoryMode = sel("setCategory:mode:options:error:")
+		n.selSetCategoryPolicy = sel("setCategory:mode:routeSharingPolicy:options:error:")
+		n.selRouteSharingPolicy = sel("routeSharingPolicy")
 		n.selSetActive = sel("setActive:error:")
 		n.selSetActiveWithOptions = sel("setActive:withOptions:error:")
 		n.selEligibleForHDRPlayback = sel("eligibleForHDRPlayback")
@@ -985,6 +990,7 @@ func (p *tvosPlayer) destroy() {
 	p.setNowPlaying(NowPlayingInfo{Active: false})
 	p.clearNowPlayingArtwork()
 	p.stop()
+	p.clearDisplayCriteria()
 	if p.observer != 0 {
 		center := n.getObj(objc.ID(objc.GetClass("NSNotificationCenter")), n.selDefaultCenter)
 		n.setObj(center, n.selRemoveObserver, p.observer)
@@ -1073,6 +1079,21 @@ func nsErrorSummary(errObj objc.ID) string {
 	return fmt.Sprintf("domain=%q code=%d desc=%q", domain, code, desc)
 }
 
+func setAudioSessionCategory(audio, mode objc.ID) (uintptr, error) {
+	n := &tvosNative
+	var errObj objc.ID
+	if n.setAudioCategoryPolicy(audio, n.selSetCategoryPolicy, n.avAudioSessionCategoryPlayback, mode, avAudioSessionPolicyLongFormAudio, 0, &errObj) {
+		return n.getUintptr(audio, n.selRouteSharingPolicy), nil
+	}
+	policyErr := nsErrorSummary(errObj)
+	errObj = 0
+	if n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, mode, 0, &errObj) {
+		log.Printf("player-audio-session: longFormAudio policy failed, fell back to default (%s)", policyErr)
+		return n.getUintptr(audio, n.selRouteSharingPolicy), nil
+	}
+	return 0, fmt.Errorf("%s (fallback: %s)", policyErr, nsErrorSummary(errObj))
+}
+
 func (p *tvosPlayer) applyAudioSessionOp(op audioSessionOp, musicMode bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -1087,14 +1108,13 @@ func (p *tvosPlayer) applyAudioSessionOp(op audioSessionOp, musicMode bool) erro
 	}
 	switch op {
 	case audioSessionOpPrepare:
-		var errObj objc.ID
-		if !n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, n.avAudioSessionModeMoviePlayback, 0, &errObj) {
-			msg := nsErrorSummary(errObj)
-			log.Printf("player-audio-session: prepare setCategory failed (%s)", msg)
-			return fmt.Errorf("prepare setCategory: %s", msg)
+		policy, err := setAudioSessionCategory(audio, n.avAudioSessionModeMoviePlayback)
+		if err != nil {
+			log.Printf("player-audio-session: prepare setCategory failed (%v)", err)
+			return fmt.Errorf("prepare setCategory: %w", err)
 		}
 		if p.trace {
-			log.Printf("player-audio-session: prepared category=Playback elapsed=%s", time.Since(started).Round(time.Microsecond))
+			log.Printf("player-audio-session: prepared category=Playback policy=%d elapsed=%s", policy, time.Since(started).Round(time.Microsecond))
 		}
 		return nil
 	case audioSessionOpActivate:
@@ -1102,11 +1122,10 @@ func (p *tvosPlayer) applyAudioSessionOp(op audioSessionOp, musicMode bool) erro
 		if musicMode && n.avAudioSessionModeDefault != 0 {
 			mode = n.avAudioSessionModeDefault
 		}
-		var catErr objc.ID
-		if !n.setAudioCategory(audio, n.selSetCategoryMode, n.avAudioSessionCategoryPlayback, mode, 0, &catErr) {
-			msg := nsErrorSummary(catErr)
-			log.Printf("player-audio-session: setCategory failed musicMode=%t (%s)", musicMode, msg)
-			return fmt.Errorf("setCategory: %s", msg)
+		policy, err := setAudioSessionCategory(audio, mode)
+		if err != nil {
+			log.Printf("player-audio-session: setCategory failed musicMode=%t (%v)", musicMode, err)
+			return fmt.Errorf("setCategory: %w", err)
 		}
 		var actErr objc.ID
 		if !n.setAudioActive(audio, n.selSetActive, true, &actErr) {
@@ -1115,7 +1134,7 @@ func (p *tvosPlayer) applyAudioSessionOp(op audioSessionOp, musicMode bool) erro
 			return fmt.Errorf("setActive(true): %s", msg)
 		}
 		if p.trace {
-			log.Printf("player-audio-session: active=true musicMode=%t elapsed=%s", musicMode, time.Since(started).Round(time.Microsecond))
+			log.Printf("player-audio-session: active=true musicMode=%t policy=%d elapsed=%s", musicMode, policy, time.Since(started).Round(time.Microsecond))
 		}
 		return nil
 	case audioSessionOpDeactivate:
@@ -1395,8 +1414,10 @@ func (p *tvosPlayer) observeItem(item objc.ID) {
 
 func (p *tvosPlayer) clearDisplayCriteria() {
 	n := &tvosNative
+	wasApplied := p.displayCriteriaApplied
 	p.displayCriteriaApplied = false
-	if p.window == 0 {
+	setRetained(&p.displayCriteria, 0)
+	if !wasApplied || p.window == 0 {
 		return
 	}
 	if mgr := n.getObj(p.window, n.selAVDisplayManager); mgr != 0 {
@@ -1479,10 +1500,13 @@ func (p *tvosPlayer) resolveDisplayCriteria() (objc.ID, bool) {
 func (p *tvosPlayer) applyDisplayCriteria() {
 	n := &tvosNative
 	item := n.getObj(p.player, n.selCurrentItem)
-	if p.audioOnly || !p.foreground || !p.fullscreen || (p.asset == 0 && item == 0) {
+	if p.audioOnly || !p.foreground || !p.fullscreen {
 		if p.displayCriteriaApplied {
 			p.clearDisplayCriteria()
 		}
+		return
+	}
+	if p.asset == 0 && item == 0 {
 		return
 	}
 	criteria, owned := p.resolveDisplayCriteria()
@@ -1735,7 +1759,6 @@ func (p *tvosPlayer) clearItem() {
 	p.lastTimeControlStatus = -1
 	p.lastWaitingReason = ""
 	p.nextBufferSample = 0
-	setRetained(&p.displayCriteria, 0)
 	n.setBool(p.view, n.selSetHidden, true)
 	n.getObj(p.player, n.selPause)
 	if p.pendingAsset != 0 {
@@ -1937,7 +1960,6 @@ func (p *tvosPlayer) open(address string, position float64) bool {
 				p.appliedForwardBuffer = 0
 				p.lastTimeControlStatus = -1
 				p.lastWaitingReason = ""
-				setRetained(&p.displayCriteria, 0)
 				setRetained(&p.backdropFrame, 0)
 				p.blurBackdrop(0)
 			}
@@ -2152,7 +2174,13 @@ func (p *tvosPlayer) snapshot() Status {
 
 func (p *tvosPlayer) stop() {
 	p.clearItem()
-	p.clearDisplayCriteria()
+	// Keep the active display mode across in-session item/episode switches
+	// so tvOS does not flash back to 60Hz and wake TV eARC between items.
+	// Leaving fullscreen, entering audio-only, resigning active, load failure,
+	// or destroy clears preferredDisplayCriteria cleanly.
+	if !p.fullscreen || !p.foreground || p.audioOnly {
+		p.clearDisplayCriteria()
+	}
 }
 
 func (p *tvosPlayer) setFullscreen(active bool) {
