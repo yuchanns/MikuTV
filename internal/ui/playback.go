@@ -257,11 +257,18 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 			row.item = provider.MediaItem{Ref: *segment.Ref, Title: segment.Title, DurationSeconds: segment.DurationSeconds}
 		}
 		matched := false
-		if targetIndex >= 0 {
+		switch {
+		case targetIndex >= 0:
 			matched = i == targetIndex
-		} else if selected < 0 || row.item.Ref == targetRef && (items[selected].item.Ref != targetRef || (partID != "" && row.partID == partID && items[selected].partID == "")) {
-			matched = (partID != "" && row.partID == partID && (segment.Ref == nil || row.item.Ref == targetRef || targetRef == item.Ref)) ||
-				(row.item.Ref == targetRef && (row.partID == partID || (partID == "" || row.partID == "") && segment.Ref != nil))
+		case row.item.Ref == targetRef:
+			sameRef := selected >= 0 && items[selected].item.Ref == targetRef
+			if row.partID == partID {
+				matched = !sameRef || items[selected].partID != partID
+			} else if partID == "" || row.partID == "" {
+				matched = !sameRef
+			}
+		case selected < 0 && partID != "" && row.partID == partID:
+			matched = segment.Ref == nil || targetRef == item.Ref
 		}
 		if matched {
 			selected = len(items)

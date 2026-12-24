@@ -1223,64 +1223,108 @@ func TestPlayerChaptersPreviewSuppressesRelatedPeekOverlap(t *testing.T) {
 }
 
 func TestPlaybackEpisodesExactPartBeatsEmptyPartInBothOrders(t *testing.T) {
-	for _, kind := range []provider.VideoSegmentKind{provider.VideoParts, provider.VideoCollection} {
-		for _, first := range []string{"detail", "plan"} {
-			t.Run(fmt.Sprintf("%s-%s", kind, first), func(t *testing.T) {
-				items := makeRelatedItems("demo", 3)
-				summary := items[1]
-				items[0].Ref = summary.Ref
-				segs := []provider.VideoSegment{
+	cases := []struct {
+		name           string
+		build          func(items []provider.MediaItem) []provider.VideoSegment
+		wantPart       string
+		wantFirstEmpty bool
+	}{
+		{
+			name: "whole-before-part",
+			build: func(items []provider.MediaItem) []provider.VideoSegment {
+				items[0].Ref = items[1].Ref
+				return []provider.VideoSegment{
 					{Ref: &items[0].Ref, Title: items[0].Title},
 					{Ref: &items[1].Ref, Title: items[1].Title, PartID: "b"},
 					{Ref: &items[2].Ref, Title: items[2].Title, PartID: "c"},
 				}
-				detail := summary
-				detail.VideoDetails = &provider.VideoDetails{SegmentKind: kind, Segments: segs}
-				gate := make(chan struct{})
-				sess := &relatedTestSession{
-					details:     map[string]provider.MediaItem{summary.Ref.ID: detail},
-					defaultPart: "b",
+			},
+			wantPart:       "b",
+			wantFirstEmpty: true,
+		},
+		{
+			name: "part-before-whole",
+			build: func(items []provider.MediaItem) []provider.VideoSegment {
+				items[0].Ref = items[1].Ref
+				return []provider.VideoSegment{
+					{Ref: &items[0].Ref, Title: items[0].Title, PartID: "a"},
+					{Ref: &items[1].Ref, Title: items[1].Title},
+					{Ref: &items[2].Ref, Title: items[2].Title, PartID: "c"},
 				}
-				if first == "detail" {
-					sess.resolveGate = gate
-				} else {
-					sess.detailGate = gate
+			},
+		},
+		{
+			name: "implicit-owner-ref",
+			build: func(items []provider.MediaItem) []provider.VideoSegment {
+				return []provider.VideoSegment{
+					{Ref: &items[0].Ref, Title: items[0].Title, PartID: "a"},
+					{Title: items[1].Title, PartID: "b"},
+					{Ref: &items[2].Ref, Title: items[2].Title, PartID: "c"},
 				}
-				view, state, _, drain := setupRelatedTestEnv(t, sess)
-				view.SyncEntry()
-				waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
-				state.Push(app.Route{Page: app.Player})
-				view.selectRelatedPlaybackItem(summary)
-				tester := ui.NewTester(view.Render, 1920, 1080)
-				tester.Frame()
-				waitDrain(t, drain, func() bool {
-					if first == "detail" {
-						return view.player.metadata == nil
+			},
+			wantPart: "b",
+		},
+	}
+	for _, tc := range cases {
+		for _, kind := range []provider.VideoSegmentKind{provider.VideoParts, provider.VideoCollection} {
+			for _, first := range []string{"detail", "plan"} {
+				t.Run(fmt.Sprintf("%s-%s-%s", tc.name, kind, first), func(t *testing.T) {
+					items := makeRelatedItems("demo", 3)
+					summary := items[1]
+					segs := tc.build(items)
+					detail := summary
+					detail.VideoDetails = &provider.VideoDetails{SegmentKind: kind, Segments: segs}
+					gate := make(chan struct{})
+					sess := &relatedTestSession{
+						details:     map[string]provider.MediaItem{summary.Ref.ID: detail},
+						defaultPart: "b",
 					}
-					return !view.Playback.State().Loading
+					if first == "detail" {
+						sess.resolveGate = gate
+					} else {
+						sess.detailGate = gate
+					}
+					view, state, _, drain := setupRelatedTestEnv(t, sess)
+					view.SyncEntry()
+					waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
+					state.Push(app.Route{Page: app.Player})
+					view.selectRelatedPlaybackItem(summary)
+					tester := ui.NewTester(view.Render, 1920, 1080)
+					tester.Frame()
+					waitDrain(t, drain, func() bool {
+						if first == "detail" {
+							return view.player.metadata == nil
+						}
+						return !view.Playback.State().Loading
+					})
+					tester.Frame()
+					close(gate)
+					waitDrain(t, drain, func() bool {
+						return !view.Playback.State().Loading && view.player.metadata == nil
+					})
+					tester.Frame()
+					cur := view.player.current()
+					target := view.Playback.State().Target
+					if cur.item.Ref != target.Ref || view.player.index != 1 || len(view.player.items) != 3 {
+						t.Fatalf("current=%+v index=%d len=%d target=%+v", cur, view.player.index, len(view.player.items), target)
+					}
+					if tc.wantPart != "" && cur.partID != tc.wantPart {
+						t.Fatalf("current partID = %q, want %q", cur.partID, tc.wantPart)
+					} else if tc.wantPart == "" && cur.partID != "" && cur.partID != target.PartID {
+						t.Fatalf("current partID = %q, want empty or %q", cur.partID, target.PartID)
+					}
+					if tc.wantFirstEmpty && view.player.items[0].partID != "" {
+						t.Fatalf("unselected whole-video entry mutated: partID=%q", view.player.items[0].partID)
+					}
+					if !view.stepPlayback(1, false) {
+						t.Fatal("expected next episode")
+					}
+					waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+					if got := view.Playback.State().Target; got.Ref != items[2].Ref || got.PartID != "c" {
+						t.Fatalf("next target = %+v, want %v/c", got, items[2].Ref)
+					}
 				})
-				tester.Frame()
-				close(gate)
-				waitDrain(t, drain, func() bool {
-					return !view.Playback.State().Loading && view.player.metadata == nil
-				})
-				tester.Frame()
-				cur := view.player.current()
-				target := view.Playback.State().Target
-				if cur.item.Ref != target.Ref || cur.partID != "b" || view.player.index != 1 || len(view.player.items) != 3 {
-					t.Fatalf("current=%+v index=%d len=%d target=%+v", cur, view.player.index, len(view.player.items), target)
-				}
-				if view.player.items[0].partID != "" {
-					t.Fatalf("unselected whole-video entry mutated: partID=%q", view.player.items[0].partID)
-				}
-				if !view.stepPlayback(1, false) {
-					t.Fatal("expected next episode")
-				}
-				waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
-				if got := view.Playback.State().Target; got.Ref != items[2].Ref || got.PartID != "c" {
-					t.Fatalf("next target = %+v, want %v/c", got, items[2].Ref)
-				}
-			})
+			}
 		}
 	}
 }
