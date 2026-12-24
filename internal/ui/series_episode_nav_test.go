@@ -103,10 +103,10 @@ func makeSeriesSegments(count int) []provider.VideoSegment {
 
 func setupEpisodeNavEnv(t *testing.T, sess *relatedTestSession, prefs *epNavPrefsStore, owner string) (*View, *app.State, func()) {
 	t.Helper()
-	return setupEpisodeNavEnvWithQueue(t, sess, prefs, owner, make(chan func(), 64))
+	return setupEpisodeNavEnvWithQueue(t, &epNavTestSession{sess}, prefs, owner, make(chan func(), 64))
 }
 
-func setupEpisodeNavEnvWithQueue(t *testing.T, sess *relatedTestSession, prefs *epNavPrefsStore, owner string, queue chan func()) (*View, *app.State, func()) {
+func setupEpisodeNavEnvWithQueue(t *testing.T, sess provider.Session, prefs *epNavPrefsStore, owner string, queue chan func()) (*View, *app.State, func()) {
 	t.Helper()
 	assets, err := LoadAssets()
 	if err != nil {
@@ -148,7 +148,7 @@ func setupEpisodeNavEnvWithQueue(t *testing.T, sess *relatedTestSession, prefs *
 			view.Notify()
 		}
 	}
-	catalog := app.NewCatalog(func(string) provider.Session { return &epNavTestSession{relatedTestSession: sess} }, post, notify)
+	catalog := app.NewCatalog(func(string) provider.Session { return sess }, post, notify)
 	catalog.Open(entries[0])
 
 	clock := &player.Status{HasFrame: true, Position: 15, Duration: 1440}
@@ -308,6 +308,79 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 	}
 }
 
+func TestVideoDetailPlayDuringEpisodeLoad(t *testing.T) {
+	series := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}
+	episode := provider.MediaRef{EntryID: "demo", Kind: provider.Episode, ID: "ep3"}
+	for _, tc := range []struct {
+		name       string
+		seed       provider.MediaRef
+		want       string
+		back, fail bool
+	}{
+		{name: "resume after repeated presses", seed: series, want: "cid-2"},
+		{name: "explicit episode", seed: episode, want: "cid-3"},
+		{name: "back", seed: series, back: true},
+		{name: "load failed", seed: series, fail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			detail := provider.MediaItem{Ref: series, Title: "Series", VideoDetails: &provider.VideoDetails{
+				SegmentKind: provider.VideoParts, Segments: makeSeriesSegments(3), DefaultPartID: "cid-3",
+			}}
+			sess := &uiSeriesSession{plans: map[string]provider.PlaybackPlan{
+				series.ID: {
+					ItemID: "video", PartID: tc.want, Duration: 1440, Access: provider.VideoAccessGranted,
+					Streams: []provider.PlaybackStream{{Format: provider.PlaybackDirect, Video: provider.PlaybackTrack{
+						ContentType: "video/mp4", Resource: provider.PlaybackResource{URLs: []string{"https://example.test/episode.mp4"}},
+					}}},
+				},
+			}}
+			if !tc.fail {
+				sess.detail = map[string]provider.MediaItem{tc.seed.ID: detail}
+			}
+			prefs := &epNavPrefsStore{lastParts: map[string]string{":demo:series:ss123": "cid-2"}}
+			queue := make(chan func(), 64)
+			view, state, drain := setupEpisodeNavEnvWithQueue(t, sess, prefs, "", queue)
+			view.SyncEntry()
+			waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
+			page := view.context(state.Location, nil, true, 1920, 1080)
+			page.openVideoDetail(provider.MediaItem{Ref: tc.seed, Title: "Summary"})
+			tester := ui.NewTester(view.Render, 1920, 1080)
+			tester.Frame()
+			if !view.videoDetail.loading || state.Focus != videoDetailPlay {
+				t.Fatal("expected focus on Play while loading")
+			}
+			tester.Key(0, ui.KeyEnter)
+			if state.Page != app.VideoDetail || view.Playback.Active() {
+				t.Fatal("started playback before resolving the episode")
+			}
+			tester.Key(0, ui.KeyEnter)
+			if tc.back {
+				tester.Key(0, ui.KeyEscape)
+			}
+			select {
+			case deliver := <-queue:
+				deliver()
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing detail callback")
+			}
+			waitDrain(t, drain, func() bool { return !view.videoDetail.loading && !view.Playback.State().Loading })
+			sess.mu.Lock()
+			defer sess.mu.Unlock()
+			if tc.back || tc.fail {
+				if view.Playback.Active() || len(sess.playCalls) != 0 || view.videoDetail.afterLoad != nil ||
+					(tc.back && state.Page != app.Home) || (tc.fail && view.videoDetail.failure != provider.Expired) {
+					t.Fatalf("pending play survived cancellation: page=%s calls=%v", state.Page, sess.playCalls)
+				}
+				return
+			}
+			if len(sess.playCalls) != 1 || sess.playCalls[0].Ref != series || sess.playCalls[0].PartID != tc.want ||
+				state.Page != app.Player || view.player.current().partID != tc.want {
+				t.Fatalf("expected one request for %q, got %+v", tc.want, sess.playCalls)
+			}
+		})
+	}
+}
+
 func TestSeriesHeroResolvesEpisodeBeforePlayback(t *testing.T) {
 	ref := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}
 	for _, tc := range []struct {
@@ -365,7 +438,7 @@ func TestTopShelfSupersedesPendingSeriesPlayback(t *testing.T) {
 				video.ID: {Ref: video, Title: "New video"},
 			}}
 			queue := make(chan func(), 64)
-			view, state, drain := setupEpisodeNavEnvWithQueue(t, sess, &epNavPrefsStore{}, "", queue)
+			view, state, drain := setupEpisodeNavEnvWithQueue(t, &epNavTestSession{sess}, &epNavPrefsStore{}, "", queue)
 			view.SyncEntry()
 			waitDrain(t, drain, func() bool { return view.Catalog.Snapshot().Phase == app.CatalogReady })
 			if !state.Navigate(app.Route{Page: app.Series}) {

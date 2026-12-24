@@ -845,6 +845,21 @@ func (p *PageContext) videoDetailCreators(detail *videoDetailState, creators []p
 	})
 }
 
+func (p *PageContext) playVideoDetail() {
+	detail := &p.host.videoDetail
+	if detail.loading && (detail.seed.Ref.Kind == provider.Series || detail.seed.Ref.Kind == provider.Episode) {
+		// The summary has no resolved episode. Keep a single action and respect
+		// any existing action waiting for an account refresh.
+		if detail.afterLoad == nil {
+			detail.afterLoad = p.playVideoDetail
+		}
+		return
+	}
+	if p.canPlay(detail.item.Ref) {
+		p.startDetailPlayback(detail.item, nil)
+	}
+}
+
 func (p *PageContext) videoDetailActions(detailState *videoDetailState) {
 	item := detailState.item
 	text := p.Assets.Text
@@ -874,11 +889,8 @@ func (p *PageContext) videoDetailActions(detailState *videoDetailState) {
 				}
 				return false
 			}
-			p.styledButton(play, icon, videoDetailPlay, videoDetailControls, func() {
-				if p.canPlay(item.Ref) {
-					p.startDetailPlayback(item, nil)
-				}
-			}, style).Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
+			p.styledButton(play, icon, videoDetailPlay, videoDetailControls, p.playVideoDetail, style).
+				Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
 		if entry.Capabilities.Has(provider.EditVideo) {
 			if p.canEditWatchLater(entry) {
