@@ -139,6 +139,16 @@ func (v *View) leavePlayback() {
 			return
 		}
 	}
+	// Back restores the old grid cell, which would select its chunk again on render.
+	detail := &v.videoDetail
+	if v.State.Page == app.VideoDetail && detail.tab == videoDetailEpisodes &&
+		strings.HasPrefix(string(v.State.Focus), "video-detail/segment/") &&
+		!v.player.keepQueue && detail.partSet && detail.item.Ref == v.player.current().item.Ref &&
+		detail.item.VideoDetails != nil && detail.item.VideoDetails.SegmentKind == provider.VideoParts {
+		if index := detail.episodeIndex(); index >= 0 {
+			v.State.Focus, v.reveal = videoSegmentFocus(index), true
+		}
+	}
 	if v.canContinueAudioInBackground() {
 		s := &v.player
 		s.background = true
@@ -1712,7 +1722,7 @@ func (playbackPage) Render(p *PageContext) {
 				ui.DynamicOn(func() playbackPanelKey {
 					sh := shellSig.Get()
 					v.pbMediaSig.Get()
-					v.pbHudSig.Get()
+					hud := v.pbHudSig.Get()
 					st := v.Playback.State()
 					item := s.current()
 					var liveChatRev, discussionRev uint64
@@ -1753,7 +1763,7 @@ func (playbackPage) Render(p *PageContext) {
 						creatorFollowing: following,
 						itemIndex:        sh.itemIndex,
 						itemCount:        sh.itemCount,
-						episodeReverse:   s.episodeReverse,
+						episodeReverse:   hud.EpisodeReverse,
 						active:           sh.active,
 						theme:            p.pageTheme(),
 						localeRev:        v.localeSig.Get().rev,

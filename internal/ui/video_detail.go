@@ -80,6 +80,7 @@ type videoDetailState struct {
 	creatorScroll    *ui.ScrollState
 	relatedScroll    *ui.ScrollState
 	segmentScroll    *ui.ScrollState
+	segmentViewport  ui.Element
 	episodeBarScroll *ui.ScrollState
 	draft            videoCommentDraft
 	feedback         videoDetailFeedback
@@ -295,9 +296,7 @@ func (v *View) lastPlaybackPart(owner string, ref provider.MediaRef) (string, fl
 		return "", 0, false
 	}
 	if v.Playback != nil {
-		if partID, sec, ok := v.Playback.LastPlaybackPart(owner, ref); ok {
-			return partID, sec, true
-		}
+		return v.Playback.LastPlaybackPart(owner, ref)
 	}
 	if store, ok := v.Preferences.(app.PlaybackLastPartStore); ok {
 		return store.LastPlaybackPart(owner, ref)
@@ -325,31 +324,21 @@ func (v *View) resolveDefaultEpisode(detail *videoDetailState, item provider.Med
 	if item.VideoDetails != nil {
 		pluginPart = strings.TrimSpace(item.VideoDetails.DefaultPartID)
 	}
-	// Explicit episode entry (e.g. Calendar or History episode click) always targets the clicked episode first.
-	if detail.seed.Ref.Kind == provider.Episode && pluginPart != "" {
-		if idx := matchPlayablePart(episodes, pluginPart); idx >= 0 {
-			return idx, true
-		}
-	}
 	owner := ""
 	if v.Auth != nil {
 		owner = v.Auth.Accounts().CurrentID
 	}
-	localPart, _, _ := v.lastPlaybackPart(owner, item.Ref)
-	if v.historySyncEnabled(item.Ref.EntryID, owner) {
-		if idx := matchPlayablePart(episodes, pluginPart); idx >= 0 {
+	pluginIndex := matchPlayablePart(episodes, pluginPart)
+	if pluginIndex >= 0 && (detail.seed.Ref.Kind == provider.Episode || v.historySyncEnabled(item.Ref.EntryID, owner)) {
+		return pluginIndex, true
+	}
+	if part, _, ok := v.lastPlaybackPart(owner, item.Ref); ok {
+		if idx := matchPlayablePart(episodes, part); idx >= 0 {
 			return idx, true
 		}
-		if idx := matchPlayablePart(episodes, localPart); idx >= 0 {
-			return idx, true
-		}
-	} else {
-		if idx := matchPlayablePart(episodes, localPart); idx >= 0 {
-			return idx, true
-		}
-		if idx := matchPlayablePart(episodes, pluginPart); idx >= 0 {
-			return idx, true
-		}
+	}
+	if pluginIndex >= 0 {
+		return pluginIndex, true
 	}
 	return firstPlayableEpisode(episodes), false
 }

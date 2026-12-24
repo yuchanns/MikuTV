@@ -14,9 +14,10 @@ import (
 )
 
 type epNavPrefsStore struct {
-	historySync map[string]bool
-	lastParts   map[string]string
-	positions   map[string]float64
+	lastPartReads int
+	historySync   map[string]bool
+	lastParts     map[string]string
+	positions     map[string]float64
 }
 
 func (s *epNavPrefsStore) Save(app.Preferences) error { return nil }
@@ -62,6 +63,7 @@ func (s *epNavPrefsStore) SavePlaybackPosition(owner string, target provider.Pla
 }
 
 func (s *epNavPrefsStore) LastPlaybackPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	s.lastPartReads++
 	if s.lastParts == nil {
 		return "", 0, false
 	}
@@ -220,6 +222,9 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 		if view.videoDetail.part != 179 || !view.videoDetail.resumed {
 			t.Fatalf("explicit episode click: part=%d resumed=%v, want 179 / true", view.videoDetail.part, view.videoDetail.resumed)
 		}
+		if prefs.lastPartReads != 0 {
+			t.Fatalf("local history reads = %d, want 0", prefs.lastPartReads)
+		}
 		if view.videoDetail.item.Ref != canonicalRef {
 			t.Fatalf("expected canonical series ref %+v, got %+v", canonicalRef, view.videoDetail.item.Ref)
 		}
@@ -250,6 +255,9 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 			t.Fatalf("HistorySync ON cloud preference: part=%d resumed=%v, want 149 / true", view.videoDetail.part, view.videoDetail.resumed)
 		}
 
+		if prefs.lastPartReads != 0 {
+			t.Fatalf("local history reads = %d, want 0", prefs.lastPartReads)
+		}
 		// When cloud DefaultPartID is empty, fallback to local LastPlaybackPart (cid-90 -> index 89).
 		sess.details["ss28747"] = buildItem("")
 		view.videoDetail.part, view.videoDetail.partSet, view.videoDetail.resumed = 0, false, false
@@ -259,6 +267,9 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 			t.Fatalf("HistorySync ON local fallback: part=%d resumed=%v, want 89 / true", view.videoDetail.part, view.videoDetail.resumed)
 		}
 
+		if prefs.lastPartReads != 1 {
+			t.Fatalf("local history reads = %d, want 1", prefs.lastPartReads)
+		}
 		// When neither cloud nor local matches a playable episode, fallback to firstPlayableEpisode (index 2, skipping Unavailable[0] and Locked[1]).
 		delete(prefs.lastParts, "u1:demo:series:ss28747")
 		sess.details["ss28747"] = buildItem("cid-1") // Unavailable!
@@ -267,6 +278,9 @@ func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
 		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
 		if view.videoDetail.part != 2 || view.videoDetail.resumed {
 			t.Fatalf("fallback to firstPlayable: part=%d resumed=%v, want 2 / false", view.videoDetail.part, view.videoDetail.resumed)
+		}
+		if prefs.lastPartReads != 2 {
+			t.Fatalf("local history reads = %d, want 2", prefs.lastPartReads)
 		}
 	}
 
@@ -355,37 +369,30 @@ func TestVideoDetailLongEpisodeNavigationAndFastScroll(t *testing.T) {
 		t.Fatalf("Down from chunk 0 = %q, want %q", state.Focus, videoSegmentFocus(0))
 	}
 
-	// Test hold-to-fast-scroll Down in Detail episode grid (chunk 0 has 50 items = 13 rows > viewport).
-	if view.videoDetail.segmentScroll == nil || view.videoDetail.segmentScroll.MaxY() <= 0 {
-		t.Fatalf("expected scrollable 50-item chunk, scroll=%v", view.videoDetail.segmentScroll)
-	}
+	// The last row has only two cells. Stay in the first column and reveal it on release.
 	tester.KeyPress(0, ui.KeyDown)
-	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyDown, Repeat: true}, view.focus.item(state.Focus).group)
-	tester.Frame()
-	for range 12 {
+	tester.Advance(300 * time.Millisecond)
+	tester.KeyRepeat(0, ui.KeyDown)
+	for range 90 {
 		tester.Frame()
 	}
-	if view.videoDetail.segmentScroll.Y() <= 0 {
-		t.Fatalf("hold-to-fast-scroll did not scroll VideoDetail segmentScroll: Y=%v", view.videoDetail.segmentScroll.Y())
-	}
-	tester.KeyUp(0, ui.KeyDown)
-	tester.Advance(100 * time.Millisecond)
-	if view.home.hold.key != ui.KeyUnknown {
-		t.Fatalf("VideoDetail hold did not stop on key release: key=%v", view.home.hold.key)
+	tester.KeyRelease(0, ui.KeyDown)
+	tester.Advance(time.Second)
+	row := view.focus.item(state.Focus)
+	if state.Focus != videoSegmentFocus(48) || row == nil || row.target.Y < 0 || row.target.Y+row.target.H > 1080 ||
+		view.videoDetail.segmentScroll.Y() <= 0 || view.home.hold.key != ui.KeyUnknown {
+		t.Fatalf("hold at bottom: focus=%q row=%+v scroll=%v hold=%v", state.Focus, row, view.videoDetail.segmentScroll.Y(), view.home.hold.key)
 	}
 
 	// Toggle reverse order -> latest episode (index 219) becomes first item of chunk 0 (220–171)!
 	if got := episodeChunkLabel(220, true, 0); got != "220\u2013171" {
 		t.Fatalf("reverse chunk 0 label = %q, want 220–171", got)
 	}
-	view.videoDetail.episodeReverse = true
-	view.videoDetail.episodeChunk = 0
-	view.videoDetail.segmentScroll.ScrollTo(0, 0)
-	state.Focus = videoDetailEpisodeOrderFocus
-	view.NotifyVideoDetail()
+	view.moveFocus(videoDetailEpisodeOrderFocus, app.Up, true)
 	tester.Frame()
-	view.dispatchMove(app.Down)
-	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Advance(500 * time.Millisecond)
+	tester.Key(0, ui.KeyDown)
 	if state.Focus != videoSegmentFocus(219) {
 		t.Fatalf("Down after reverse toggle = %q, want latest %q", state.Focus, videoSegmentFocus(219))
 	}
@@ -398,71 +405,115 @@ func TestPlayerDrawerLongEpisodesOrderJumpAndFastScroll(t *testing.T) {
 		Ref:   canonicalRef,
 		Title: "凡人修仙传",
 		VideoDetails: &provider.VideoDetails{
-			SegmentKind: provider.VideoParts,
-			Segments:    segs,
+			DefaultPartID: "cid-50",
+			SegmentKind:   provider.VideoParts,
+			Segments:      segs,
 		},
 	}
 	sess := &relatedTestSession{details: map[string]provider.MediaItem{"ss28747": item}}
 	prefs := &epNavPrefsStore{}
 	view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
 
-	state.Push(app.Route{Page: app.Player})
-	items, selected := playbackEpisodes(item, nil, canonicalRef, "cid-126", 125, 125)
-	view.player = playbackView{items: items, visible: true}
-	view.startPlaybackItem(selected, nil)
-	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
-	view.player.openPanel(view, playerInfo)
-
+	page := view.context(state.Location, nil, true, 1920, 1080)
+	page.openVideoDetail(provider.MediaItem{Ref: canonicalRef, Title: item.Title})
+	waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
 	tester := ui.NewTester(view.Render, 1920, 1080)
-	tester.Frame()
-
-	// Compact controls for > 30 episodes must all be mounted.
-	if view.focus.item(playerPanelExit) == nil || view.focus.item(playerPanelOrder) == nil || view.focus.item(playerPanelLatest) == nil {
-		t.Fatalf("expected Current/Order/Latest controls in player drawer for 220 episodes: exit=%v order=%v latest=%v",
-			view.focus.item(playerPanelExit) != nil, view.focus.item(playerPanelOrder) != nil, view.focus.item(playerPanelLatest) != nil)
+	settle := func() {
+		tester.Frame()
+		drain()
+		tester.Advance(500 * time.Millisecond)
+		tester.Frame()
+	}
+	key := func(k ui.Key) {
+		tester.Key(0, k)
+		settle()
+	}
+	ready := func() bool { return !view.Playback.State().Loading && view.player.metadata == nil }
+	settle()
+	page.selectVideoDetailTab(videoDetailEpisodes, app.Right)
+	settle()
+	key(ui.KeyDown)
+	if state.Focus != videoSegmentFocus(49) {
+		t.Fatalf("initial episode focus = %q", state.Focus)
+	}
+	key(ui.KeyEnter)
+	waitDrain(t, drain, ready)
+	settle()
+	view.player.openPanel(view, playerInfo)
+	settle()
+	if state.Focus != playerPanelExit || view.focus.item(playerPanelLatest) == nil {
+		t.Fatalf("missing episode controls, focus=%q", state.Focus)
+	}
+	key(ui.KeyRight)
+	key(ui.KeyEnter)
+	latest, first := view.focus.item(playerEpisodeID(219)), view.focus.item(playerEpisodeID(0))
+	if !tester.HasText(view.Assets.Text.Detail.EpisodeOrderDesc) || latest == nil || first == nil ||
+		latest.target.Y < 0 || latest.target.Y+latest.target.H > 1080 || latest.target.Y >= first.target.Y {
+		t.Fatalf("reversed drawer: latest=%+v first=%+v", latest, first)
+	}
+	key(ui.KeyDown)
+	if state.Focus != playerEpisodeID(219) {
+		t.Fatalf("first row in reversed drawer = %q", state.Focus)
+	}
+	key(ui.KeyEnter)
+	waitDrain(t, drain, ready)
+	settle()
+	if got := view.Playback.State().Target.PartID; got != "cid-220" {
+		t.Fatalf("selected part = %q, want cid-220", got)
 	}
 
-	// Verify reverse toggle puts episode 219 at slot 0.
-	if got := playbackEpisodeSlotToItem(0, 220, true); got != 219 {
-		t.Fatalf("reverse slot 0 = %d, want 219", got)
+	for range 3 {
+		if state.Page != app.Player {
+			break
+		}
+		view.goBack()
+		settle()
 	}
-	view.player.episodeReverse = true
-	view.NotifyPlayback()
-	tester.Frame()
-	if view.focus.item(playerEpisodeID(219)) == nil {
-		t.Fatal("expected latest episode 219 mounted at top after reverse toggle in player drawer")
+	active := view.focus.item(videoSegmentFocus(219))
+	if state.Page != app.VideoDetail || state.Focus != videoSegmentFocus(219) || view.videoDetail.episodeChunk != 4 ||
+		view.videoDetail.part != 219 || !view.videoDetail.partSet || !view.videoDetail.resumed ||
+		active == nil || active.target.Y < 0 || active.target.Y+active.target.H > 1080 {
+		t.Fatalf("return from player: page=%s focus=%q chunk=%d active=%+v", state.Page, state.Focus, view.videoDetail.episodeChunk, active)
+	}
+	for range 8 {
+		if state.Focus == videoDetailEpisodes.focusID() {
+			break
+		}
+		key(ui.KeyUp)
+	}
+	if state.Focus != videoDetailEpisodes.focusID() {
+		t.Fatalf("could not reach episodes tab from %q", state.Focus)
+	}
+	key(ui.KeyDown)
+	if state.Focus != videoSegmentFocus(219) {
+		t.Fatalf("re-entered episode grid at %q", state.Focus)
 	}
 
-	// Focus episode 219 and verify hold-to-fast-scroll Down advances player panelScroll smoothly.
-	state.Focus = playerEpisodeID(219)
-	view.syncFocusSignals(false)
-	tester.Frame()
-	if view.player.panelScroll == nil || view.player.panelScroll.MaxY() <= 0 {
-		t.Fatalf("expected scrollable player episode drawer, scroll=%v", view.player.panelScroll)
-	}
+	key(ui.KeyEnter)
+	waitDrain(t, drain, ready)
+	settle()
+	view.player.openPanel(view, playerInfo)
+	settle()
+	key(ui.KeyDown)
 	tester.KeyPress(0, ui.KeyDown)
-	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyDown, Repeat: true}, view.focus.item(state.Focus).group)
-	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.KeyRepeat(0, ui.KeyDown)
 	for range 12 {
 		tester.Frame()
 	}
-	if view.player.panelScroll.Y() <= 0 {
-		t.Fatalf("hold-to-fast-scroll did not scroll Player drawer: Y=%v", view.player.panelScroll.Y())
+	tester.KeyRelease(0, ui.KeyDown)
+	settle()
+	if view.player.panelScroll.Y() <= 0 || view.home.hold.key != ui.KeyUnknown {
+		t.Fatalf("drawer hold: scroll=%v key=%v", view.player.panelScroll.Y(), view.home.hold.key)
 	}
-	tester.KeyUp(0, ui.KeyDown)
-	tester.Advance(100 * time.Millisecond)
-	if view.home.hold.key != ui.KeyUnknown {
-		t.Fatalf("Player drawer hold did not stop on key release: key=%v", view.home.hold.key)
-	}
+}
 
-	// Ensure switching episodes inside Player syncs back to VideoDetail state cleanly.
-	view.videoDetail = videoDetailState{item: item, part: 0}
-	view.startPlaybackItem(199, nil)
-	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
-	if view.videoDetail.part != 199 || !view.videoDetail.partSet || !view.videoDetail.resumed || view.videoDetail.episodeChunk != 3 {
-		t.Fatalf("startPlaybackItem did not sync videoDetail: part=%d partSet=%v resumed=%v chunk=%d",
-			view.videoDetail.part, view.videoDetail.partSet, view.videoDetail.resumed, view.videoDetail.episodeChunk)
-	}
+func TestRetainedQueueEpisodeHydration(t *testing.T) {
+	canonicalRef := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss28747"}
+	segs := makeSeriesSegments(220)
+	sess := &relatedTestSession{details: make(map[string]provider.MediaItem)}
+	view, state, drain := setupEpisodeNavEnv(t, sess, &epNavPrefsStore{}, "u1")
+	state.Push(app.Route{Page: app.Player})
 
 	// Retained queue (keepQueue=true, e.g. Watch Later) hydrating Episode -> canonical Series must
 	// preserve the resolved/default partID, or keep the Episode ref when no partID is known.
@@ -509,6 +560,3 @@ func TestPlayerDrawerLongEpisodesOrderJumpAndFastScroll(t *testing.T) {
 			view.player.items[1].item.Ref, view.player.items[1].partID)
 	}
 }
-
-// Keep unused context import from being dropped if extended.
-var _ context.Context

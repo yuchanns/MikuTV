@@ -79,6 +79,7 @@ type playbackHudState struct {
 	RelatedOpen      bool
 	RelatedCount     int
 	EpisodeShelf     bool
+	EpisodeReverse   bool
 	Panel            app.FocusID
 	Scrubbing        bool
 	ScrubPosition    float64
@@ -369,6 +370,7 @@ func (v *View) syncPlaybackSnapshot(tickOverlay bool) {
 		RelatedOpen:      v.player.relatedOpen,
 		RelatedCount:     len(v.player.relatedItems()),
 		EpisodeShelf:     v.player.hasEpisodeShelf(),
+		EpisodeReverse:   v.player.episodeReverse,
 		Panel:            v.player.panel,
 		Scrubbing:        v.player.scrubbing,
 		ScrubPosition:    v.player.scrubPosition,

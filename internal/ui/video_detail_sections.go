@@ -625,6 +625,9 @@ func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 		return pinned
 	}).Style(s.Width(s.Fill), s.MaxHeight(p.Height*0.55), s.Padding(0, 0, focusBottomMargin, 0))
 	list.Key(fmt.Sprintf("video-detail-segments/%t/%d", detail.episodeReverse, detail.episodeChunk)).TrackScroll(detail.segmentScroll)
+	if p.active {
+		detail.segmentViewport = list.Element
+	}
 
 	ui.Watch(func() app.FocusID {
 		return p.host.focusSig.Get()

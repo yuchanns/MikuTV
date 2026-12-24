@@ -21,11 +21,10 @@ type catalogHold struct {
 }
 
 type holdScrollTarget struct {
-	scroll      *ui.ScrollState
-	prefix      string
-	topFraction float32
-	botFraction float32
-	isHome      bool
+	scroll   *ui.ScrollState
+	prefix   string
+	viewport ui.Element
+	isHome   bool
 }
 
 func (v *View) holdTarget(group string) (holdScrollTarget, bool) {
@@ -49,7 +48,7 @@ func (v *View) holdTarget(group string) (holdScrollTarget, bool) {
 		if !entry.Capabilities.Has(provider.BrowseCatalog) {
 			return holdScrollTarget{}, false
 		}
-		return holdScrollTarget{scroll: scroll, topFraction: 0, botFraction: 1, isHome: true}, true
+		return holdScrollTarget{scroll: scroll, isHome: true}, true
 	case app.VideoDetail:
 		if v.commentLightbox != nil || v.videoDetail.tab != videoDetailEpisodes {
 			return holdScrollTarget{}, false
@@ -65,10 +64,9 @@ func (v *View) holdTarget(group string) (holdScrollTarget, bool) {
 			return holdScrollTarget{}, false
 		}
 		return holdScrollTarget{
-			scroll:      scroll,
-			prefix:      "video-detail/segment/",
-			topFraction: 0.40,
-			botFraction: 0.98,
+			scroll:   scroll,
+			prefix:   "video-detail/segment/",
+			viewport: v.videoDetail.segmentViewport,
 		}, true
 	case app.Player:
 		if v.commentLightbox != nil || v.player.panel != playerInfo {
@@ -84,12 +82,7 @@ func (v *View) holdTarget(group string) (holdScrollTarget, bool) {
 		if scroll == nil || scroll.MaxY() == 0 {
 			return holdScrollTarget{}, false
 		}
-		return holdScrollTarget{
-			scroll:      scroll,
-			prefix:      "player/episode/",
-			topFraction: 0,
-			botFraction: 1,
-		}, true
+		return holdScrollTarget{scroll: scroll, prefix: "player/episode/"}, true
 	default:
 		return holdScrollTarget{}, false
 	}
@@ -135,12 +128,12 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 		return false
 	}
 	target, active := v.holdTarget("")
-	if !active || !c.KeyDown(hold.key) {
+	if !active {
 		v.stopCatalogHold()
-		if active && target.scroll != nil {
-			v.reveal = true
-			v.syncFocusSignals(true)
-		}
+		return false
+	}
+	if !c.KeyDown(hold.key) {
+		v.finishCatalogHold()
 		return false
 	}
 	if hold.frame.IsZero() {
@@ -166,8 +159,15 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 	if !boundary || movedFocus {
 		return true
 	}
-	hold.frame = time.Time{}
+	// No more frames will run at the edge, so reveal the final row now.
+	v.finishCatalogHold()
 	return false
+}
+
+func (v *View) finishCatalogHold() {
+	v.stopCatalogHold()
+	v.reveal = true
+	v.syncFocusSignals(true)
 }
 
 func (v *View) followCatalogHold(direction app.Direction, delta, height float32, boundary bool, target holdScrollTarget) bool {
@@ -175,8 +175,10 @@ func (v *View) followCatalogHold(direction app.Direction, delta, height float32,
 	if current == nil {
 		return false
 	}
-	viewTop := height * target.topFraction
-	viewBot := height * target.botFraction
+	viewTop, viewBot := float32(0), height
+	if bounds := target.viewport.Bounds(); bounds.H > 0 {
+		viewTop, viewBot = bounds.Y, bounds.Y+bounds.H
+	}
 	viewH := max(float32(1), viewBot-viewTop)
 	center := current.target.Y + current.target.H/2 - delta
 	const margin = 0.32

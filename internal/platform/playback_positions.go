@@ -59,7 +59,7 @@ func (s *playbackPositionStore) lastPart(owner string, ref provider.MediaRef) (s
 	if ref.ID == "" {
 		return "", 0, false
 	}
-	prefix := ref.EntryID + "\x00" + owner + "\x00" + string(ref.Kind) + "\x00" + ref.ID + "\x00"
+	prefix := playbackPositionItemKey(owner, provider.PlaybackTarget{Ref: ref})
 	var bestPart string
 	var bestSeconds float64
 	var bestOrder int64
