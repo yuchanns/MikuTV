@@ -130,15 +130,16 @@ type SourcePresentation struct {
 }
 
 type VideoDetails struct {
-	PublishedAt int64            `json:"publishedAt,omitempty"`
-	Comments    *int64           `json:"comments,omitempty"`
-	Access      VideoAccess      `json:"access,omitempty"`
-	Segments    []VideoSegment   `json:"segments,omitempty"`
-	SegmentKind VideoSegmentKind `json:"segmentKind,omitempty"`
-	Discussion  []VideoComment   `json:"discussion,omitempty"`
-	Related     []MediaItem      `json:"related,omitempty"`
-	Engagement  VideoEngagement  `json:"engagement,omitempty"`
-	Actions     []ActionSpec     `json:"actions,omitempty"`
+	PublishedAt   int64            `json:"publishedAt,omitempty"`
+	Comments      *int64           `json:"comments,omitempty"`
+	Access        VideoAccess      `json:"access,omitempty"`
+	DefaultPartID string           `json:"defaultPartID,omitempty"`
+	Segments      []VideoSegment   `json:"segments,omitempty"`
+	SegmentKind   VideoSegmentKind `json:"segmentKind,omitempty"`
+	Discussion    []VideoComment   `json:"discussion,omitempty"`
+	Related       []MediaItem      `json:"related,omitempty"`
+	Engagement    VideoEngagement  `json:"engagement,omitempty"`
+	Actions       []ActionSpec     `json:"actions,omitempty"`
 }
 
 type VideoSegmentKind string

@@ -1,0 +1,514 @@
+package tvui
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/yuchanns/MikuTV/internal/app"
+	"github.com/yuchanns/MikuTV/internal/player"
+	"github.com/yuchanns/MikuTV/internal/provider"
+	"github.com/yuchanns/MikuTV/internal/theme"
+)
+
+type epNavPrefsStore struct {
+	historySync map[string]bool
+	lastParts   map[string]string
+	positions   map[string]float64
+}
+
+func (s *epNavPrefsStore) Save(app.Preferences) error { return nil }
+
+func (s *epNavPrefsStore) HistorySync(entry, owner string) bool {
+	if s.historySync == nil {
+		return true
+	}
+	if v, ok := s.historySync[entry+":"+owner]; ok {
+		return v
+	}
+	return true
+}
+
+func (s *epNavPrefsStore) SaveHistorySync(entry, owner string, enabled bool) error {
+	if s.historySync == nil {
+		s.historySync = make(map[string]bool)
+	}
+	s.historySync[entry+":"+owner] = enabled
+	return nil
+}
+
+func (s *epNavPrefsStore) PlaybackPosition(owner string, target provider.PlaybackTarget) (float64, bool) {
+	if s.positions == nil {
+		return 0, false
+	}
+	sec, ok := s.positions[owner+":"+target.Ref.ID+":"+target.PartID]
+	return sec, ok
+}
+
+func (s *epNavPrefsStore) SavePlaybackPosition(owner string, target provider.PlaybackTarget, seconds float64) error {
+	if s.positions == nil {
+		s.positions = make(map[string]float64)
+	}
+	if s.lastParts == nil {
+		s.lastParts = make(map[string]string)
+	}
+	s.positions[owner+":"+target.Ref.ID+":"+target.PartID] = seconds
+	if target.PartID != "" {
+		s.lastParts[owner+":"+target.Ref.EntryID+":"+string(target.Ref.Kind)+":"+target.Ref.ID] = target.PartID
+	}
+	return nil
+}
+
+func (s *epNavPrefsStore) LastPlaybackPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	if s.lastParts == nil {
+		return "", 0, false
+	}
+	part, ok := s.lastParts[owner+":"+ref.EntryID+":"+string(ref.Kind)+":"+ref.ID]
+	if !ok || part == "" {
+		return "", 0, false
+	}
+	return part, 120, true
+}
+
+type epNavTestSession struct {
+	*relatedTestSession
+}
+
+func (*epNavTestSession) BeginSignIn(context.Context) (provider.QRAttempt, error) {
+	return nil, nil
+}
+func (*epNavTestSession) RestoreAccount(_ context.Context, cred provider.Credential) (provider.Credential, error) {
+	return cred, nil
+}
+func (*epNavTestSession) SetAccount(*provider.Credential) error              { return nil }
+func (*epNavTestSession) SignOut(context.Context, provider.Credential) error { return nil }
+
+func makeSeriesSegments(count int) []provider.VideoSegment {
+	segs := make([]provider.VideoSegment, count)
+	for i := range count {
+		dur := int64(1440)
+		segs[i] = provider.VideoSegment{
+			Title:           fmt.Sprintf("第%d话 篇章%d", i+1, i+1),
+			PartID:          fmt.Sprintf("cid-%d", i+1),
+			DurationSeconds: &dur,
+		}
+	}
+	return segs
+}
+
+func setupEpisodeNavEnv(t *testing.T, sess *relatedTestSession, prefs *epNavPrefsStore, owner string) (*View, *app.State, func()) {
+	t.Helper()
+	assets, err := LoadAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := NewPages(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []app.Entry{{
+		ID: "demo", SourceID: "demo", Name: "Demo",
+		Capabilities: provider.Capabilities{
+			provider.BrowseCatalog,
+			provider.GetCatalogItem,
+			provider.ResolvePlayback,
+			provider.BrowseSeries,
+			provider.TrackSeries,
+			provider.SignIn,
+		},
+	}}
+	state, err := app.NewState(entries, "demo", pages.Routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := make(chan func(), 64)
+	drain := func() {
+		for {
+			select {
+			case fn := <-queue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+	var view *View
+	post := func(fn func()) { queue <- fn }
+	notify := func() {
+		if view != nil {
+			view.Notify()
+		}
+	}
+	catalog := app.NewCatalog(func(string) provider.Session { return &epNavTestSession{relatedTestSession: sess} }, post, notify)
+	catalog.Open(entries[0])
+
+	clock := &player.Status{HasFrame: true, Position: 15, Duration: 1440}
+	pb := app.NewPlayback(catalog, player.Engine{
+		Open:     func(string, float64) bool { return true },
+		SetRate:  func(float64) {},
+		Stop:     func() {},
+		Snapshot: func() player.Status { return *clock },
+	}, prefs, post, func() {
+		if view != nil {
+			view.NotifyPlayback()
+		}
+	})
+
+	var keychain uiTestKeychain
+	if owner != "" {
+		keychain = uiTestKeychain{data: []byte(fmt.Sprintf(`{"selected":%q,"accounts":[{"account":{"id":%q,"name":"Tester"},"data":"e30="}]}`, owner, owner))}
+	}
+	auth := app.NewAuth(keychain, post, notify, notify, notify)
+	view = newTestView(t, Options{
+		State:       state,
+		Catalog:     catalog,
+		Auth:        auth,
+		Preferences: prefs,
+		Pages:       pages,
+		Assets:      assets,
+		Theme:       theme.Default(),
+	})
+	view.Playback = pb
+	t.Cleanup(func() {
+		auth.Close()
+		pb.Close()
+		catalog.Close()
+	})
+	view.SyncEntry()
+	waitDrain(t, drain, func() bool {
+		acc := auth.Accounts()
+		return acc.Ready && !acc.Busy && acc.CurrentID == owner
+	})
+	return view, state, drain
+}
+
+func TestVideoDetailDefaultEpisodeResolutionPrecedence(t *testing.T) {
+	canonicalRef := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss28747"}
+	epRef := provider.MediaRef{EntryID: "demo", Kind: provider.Episode, ID: "ep180"}
+	segs := makeSeriesSegments(200)
+	segs[0].Unavailable = true
+	segs[1].Locked = true
+
+	buildItem := func(defaultPart string) provider.MediaItem {
+		return provider.MediaItem{
+			Ref:      canonicalRef,
+			Title:    "凡人修仙传",
+			Category: "国创",
+			VideoDetails: &provider.VideoDetails{
+				DefaultPartID: defaultPart,
+				SegmentKind:   provider.VideoParts,
+				Segments:      segs,
+			},
+		}
+	}
+
+	// 1. Explicit Episode click ALWAYS wins over local LastPlaybackPart even when HistorySync is OFF.
+	{
+		prefs := &epNavPrefsStore{
+			historySync: map[string]bool{"demo:u1": false},
+			lastParts:   map[string]string{"u1:demo:series:ss28747": "cid-90"},
+		}
+		sess := &relatedTestSession{
+			details: map[string]provider.MediaItem{"ep180": buildItem("cid-180")},
+		}
+		view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
+		page := view.context(state.Location, nil, true, 1920, 1080)
+		page.openVideoDetail(provider.MediaItem{Ref: epRef, Title: "凡人修仙传"})
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+		if view.videoDetail.part != 179 || !view.videoDetail.resumed {
+			t.Fatalf("explicit episode click: part=%d resumed=%v, want 179 / true", view.videoDetail.part, view.videoDetail.resumed)
+		}
+		if view.videoDetail.item.Ref != canonicalRef {
+			t.Fatalf("expected canonical series ref %+v, got %+v", canonicalRef, view.videoDetail.item.Ref)
+		}
+		tester := ui.NewTester(view.Render, 1920, 1080)
+		tester.Frame()
+		if !tester.HasText(view.Assets.Text.Detail.ContinuePlay) {
+			t.Fatalf("expected ContinuePlay label %q on hero play button", view.Assets.Text.Detail.ContinuePlay)
+		}
+		if !tester.HasText("第180话 篇章180") {
+			t.Fatal("expected current episode title on VideoDetail hero indicator")
+		}
+	}
+
+	// 2. General series entry with HistorySync ON: cloud DefaultPartID > local LastPlaybackPart > firstPlayable.
+	{
+		prefs := &epNavPrefsStore{
+			historySync: map[string]bool{"demo:u1": true},
+			lastParts:   map[string]string{"u1:demo:series:ss28747": "cid-90"},
+		}
+		sess := &relatedTestSession{
+			details: map[string]provider.MediaItem{"ss28747": buildItem("cid-150")},
+		}
+		view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
+		page := view.context(state.Location, nil, true, 1920, 1080)
+		page.openVideoDetail(provider.MediaItem{Ref: canonicalRef, Title: "凡人修仙传"})
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+		if view.videoDetail.part != 149 || !view.videoDetail.resumed {
+			t.Fatalf("HistorySync ON cloud preference: part=%d resumed=%v, want 149 / true", view.videoDetail.part, view.videoDetail.resumed)
+		}
+
+		// When cloud DefaultPartID is empty, fallback to local LastPlaybackPart (cid-90 -> index 89).
+		sess.details["ss28747"] = buildItem("")
+		view.videoDetail.part, view.videoDetail.partSet, view.videoDetail.resumed = 0, false, false
+		view.loadVideoDetail()
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+		if view.videoDetail.part != 89 || !view.videoDetail.resumed {
+			t.Fatalf("HistorySync ON local fallback: part=%d resumed=%v, want 89 / true", view.videoDetail.part, view.videoDetail.resumed)
+		}
+
+		// When neither cloud nor local matches a playable episode, fallback to firstPlayableEpisode (index 2, skipping Unavailable[0] and Locked[1]).
+		delete(prefs.lastParts, "u1:demo:series:ss28747")
+		sess.details["ss28747"] = buildItem("cid-1") // Unavailable!
+		view.videoDetail.part, view.videoDetail.partSet, view.videoDetail.resumed = 0, false, false
+		view.loadVideoDetail()
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+		if view.videoDetail.part != 2 || view.videoDetail.resumed {
+			t.Fatalf("fallback to firstPlayable: part=%d resumed=%v, want 2 / false", view.videoDetail.part, view.videoDetail.resumed)
+		}
+	}
+
+	// 3. General series entry with HistorySync OFF: local LastPlaybackPart > cloud DefaultPartID.
+	{
+		prefs := &epNavPrefsStore{
+			historySync: map[string]bool{"demo:u1": false},
+			lastParts:   map[string]string{"u1:demo:series:ss28747": "cid-90"},
+		}
+		sess := &relatedTestSession{
+			details: map[string]provider.MediaItem{"ss28747": buildItem("cid-150")},
+		}
+		view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
+		page := view.context(state.Location, nil, true, 1920, 1080)
+		page.openVideoDetail(provider.MediaItem{Ref: canonicalRef, Title: "凡人修仙传"})
+		waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+		if view.videoDetail.part != 89 || !view.videoDetail.resumed {
+			t.Fatalf("HistorySync OFF local preference: part=%d resumed=%v, want 89 / true", view.videoDetail.part, view.videoDetail.resumed)
+		}
+	}
+}
+
+func TestVideoDetailLongEpisodeNavigationAndFastScroll(t *testing.T) {
+	canonicalRef := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss28747"}
+	segs := makeSeriesSegments(220)
+	item := provider.MediaItem{
+		Ref:      canonicalRef,
+		Title:    "凡人修仙传",
+		Category: "国创",
+		VideoDetails: &provider.VideoDetails{
+			DefaultPartID: "cid-126",
+			SegmentKind:   provider.VideoParts,
+			Segments:      segs,
+		},
+	}
+	sess := &relatedTestSession{details: map[string]provider.MediaItem{"ss28747": item}}
+	prefs := &epNavPrefsStore{}
+	view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
+
+	page := view.context(state.Location, nil, true, 1920, 1080)
+	page.openVideoDetail(provider.MediaItem{Ref: canonicalRef, Title: "凡人修仙传"})
+	waitDrain(t, drain, func() bool { return !view.videoDetail.loading })
+	if view.videoDetail.part != 125 || view.videoDetail.episodeChunk != 2 {
+		t.Fatalf("initial episode/chunk = (%d, %d), want (125, 2)", view.videoDetail.part, view.videoDetail.episodeChunk)
+	}
+
+	// Switch to Episodes tab.
+	view.videoDetail.tab = videoDetailEpisodes
+	state.Focus = videoDetailEpisodes.focusID()
+	view.NotifyVideoDetail()
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+
+	// Down from videoDetailEpisodes lands directly on the active episode (index 125), NOT index 0!
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != videoSegmentFocus(125) {
+		t.Fatalf("Down from videoDetailEpisodes = %q, want %q", state.Focus, videoSegmentFocus(125))
+	}
+
+	// Up from row 0 of active chunk (index 100) lands on active chunk pill (chunk 2);
+	// Up again returns to videoDetailEpisodes tab.
+	state.Focus = videoSegmentFocus(100)
+	view.syncFocusSignals(false)
+	tester.Frame()
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != videoDetailEpisodeChunkFocus(2) {
+		t.Fatalf("Up from chunk top row = %q, want %q", state.Focus, videoDetailEpisodeChunkFocus(2))
+	}
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	if state.Focus != videoDetailEpisodes.focusID() {
+		t.Fatalf("Up from range bar = %q, want %q", state.Focus, videoDetailEpisodes.focusID())
+	}
+
+	// Switch to chunk 0 (1–50) via bar click and verify Down enters index 0.
+	view.videoDetail.episodeChunk = 0
+	view.videoDetail.segmentScroll.ScrollTo(0, 0)
+	state.Focus = videoDetailEpisodeChunkFocus(0)
+	view.NotifyVideoDetail()
+	tester.Frame()
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != videoSegmentFocus(0) {
+		t.Fatalf("Down from chunk 0 = %q, want %q", state.Focus, videoSegmentFocus(0))
+	}
+
+	// Test hold-to-fast-scroll Down in Detail episode grid (chunk 0 has 50 items = 13 rows > viewport).
+	if view.videoDetail.segmentScroll == nil || view.videoDetail.segmentScroll.MaxY() <= 0 {
+		t.Fatalf("expected scrollable 50-item chunk, scroll=%v", view.videoDetail.segmentScroll)
+	}
+	tester.KeyPress(0, ui.KeyDown)
+	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyDown, Repeat: true}, view.focus.item(state.Focus).group)
+	tester.Frame()
+	for range 12 {
+		tester.Frame()
+	}
+	if view.videoDetail.segmentScroll.Y() <= 0 {
+		t.Fatalf("hold-to-fast-scroll did not scroll VideoDetail segmentScroll: Y=%v", view.videoDetail.segmentScroll.Y())
+	}
+	tester.KeyUp(0, ui.KeyDown)
+	tester.Advance(100 * time.Millisecond)
+	if view.home.hold.key != ui.KeyUnknown {
+		t.Fatalf("VideoDetail hold did not stop on key release: key=%v", view.home.hold.key)
+	}
+
+	// Toggle reverse order -> latest episode (index 219) becomes first item of chunk 0 (220–171)!
+	if got := episodeChunkLabel(220, true, 0); got != "220\u2013171" {
+		t.Fatalf("reverse chunk 0 label = %q, want 220–171", got)
+	}
+	view.videoDetail.episodeReverse = true
+	view.videoDetail.episodeChunk = 0
+	view.videoDetail.segmentScroll.ScrollTo(0, 0)
+	state.Focus = videoDetailEpisodeOrderFocus
+	view.NotifyVideoDetail()
+	tester.Frame()
+	view.dispatchMove(app.Down)
+	tester.Frame()
+	if state.Focus != videoSegmentFocus(219) {
+		t.Fatalf("Down after reverse toggle = %q, want latest %q", state.Focus, videoSegmentFocus(219))
+	}
+}
+
+func TestPlayerDrawerLongEpisodesOrderJumpAndFastScroll(t *testing.T) {
+	canonicalRef := provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss28747"}
+	segs := makeSeriesSegments(220)
+	item := provider.MediaItem{
+		Ref:   canonicalRef,
+		Title: "凡人修仙传",
+		VideoDetails: &provider.VideoDetails{
+			SegmentKind: provider.VideoParts,
+			Segments:    segs,
+		},
+	}
+	sess := &relatedTestSession{details: map[string]provider.MediaItem{"ss28747": item}}
+	prefs := &epNavPrefsStore{}
+	view, state, drain := setupEpisodeNavEnv(t, sess, prefs, "u1")
+
+	state.Push(app.Route{Page: app.Player})
+	items, selected := playbackEpisodes(item, nil, canonicalRef, "cid-126", 125, 125)
+	view.player = playbackView{items: items, visible: true}
+	view.startPlaybackItem(selected, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	view.player.openPanel(view, playerInfo)
+
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+
+	// Compact controls for > 30 episodes must all be mounted.
+	if view.focus.item(playerPanelExit) == nil || view.focus.item(playerPanelOrder) == nil || view.focus.item(playerPanelLatest) == nil {
+		t.Fatalf("expected Current/Order/Latest controls in player drawer for 220 episodes: exit=%v order=%v latest=%v",
+			view.focus.item(playerPanelExit) != nil, view.focus.item(playerPanelOrder) != nil, view.focus.item(playerPanelLatest) != nil)
+	}
+
+	// Verify reverse toggle puts episode 219 at slot 0.
+	if got := playbackEpisodeSlotToItem(0, 220, true); got != 219 {
+		t.Fatalf("reverse slot 0 = %d, want 219", got)
+	}
+	view.player.episodeReverse = true
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.focus.item(playerEpisodeID(219)) == nil {
+		t.Fatal("expected latest episode 219 mounted at top after reverse toggle in player drawer")
+	}
+
+	// Focus episode 219 and verify hold-to-fast-scroll Down advances player panelScroll smoothly.
+	state.Focus = playerEpisodeID(219)
+	view.syncFocusSignals(false)
+	tester.Frame()
+	if view.player.panelScroll == nil || view.player.panelScroll.MaxY() <= 0 {
+		t.Fatalf("expected scrollable player episode drawer, scroll=%v", view.player.panelScroll)
+	}
+	tester.KeyPress(0, ui.KeyDown)
+	view.handleFocusedKey(ui.KeyEvent{Key: ui.KeyDown, Repeat: true}, view.focus.item(state.Focus).group)
+	tester.Frame()
+	for range 12 {
+		tester.Frame()
+	}
+	if view.player.panelScroll.Y() <= 0 {
+		t.Fatalf("hold-to-fast-scroll did not scroll Player drawer: Y=%v", view.player.panelScroll.Y())
+	}
+	tester.KeyUp(0, ui.KeyDown)
+	tester.Advance(100 * time.Millisecond)
+	if view.home.hold.key != ui.KeyUnknown {
+		t.Fatalf("Player drawer hold did not stop on key release: key=%v", view.home.hold.key)
+	}
+
+	// Ensure switching episodes inside Player syncs back to VideoDetail state cleanly.
+	view.videoDetail = videoDetailState{item: item, part: 0}
+	view.startPlaybackItem(199, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+	if view.videoDetail.part != 199 || !view.videoDetail.partSet || !view.videoDetail.resumed || view.videoDetail.episodeChunk != 3 {
+		t.Fatalf("startPlaybackItem did not sync videoDetail: part=%d partSet=%v resumed=%v chunk=%d",
+			view.videoDetail.part, view.videoDetail.partSet, view.videoDetail.resumed, view.videoDetail.episodeChunk)
+	}
+
+	// Retained queue (keepQueue=true, e.g. Watch Later) hydrating Episode -> canonical Series must
+	// preserve the resolved/default partID, or keep the Episode ref when no partID is known.
+	epRefA := provider.MediaRef{EntryID: "demo", Kind: provider.Episode, ID: "ep3854830"}
+	epRefB := provider.MediaRef{EntryID: "demo", Kind: provider.Episode, ID: "ep9999999"}
+	otherRef := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "BV1other"}
+	sess.details["ep3854830"] = provider.MediaItem{
+		Ref:   canonicalRef,
+		Title: "凡人修仙传",
+		VideoDetails: &provider.VideoDetails{
+			SegmentKind:   provider.VideoParts,
+			DefaultPartID: "cid-206",
+			Segments:      segs,
+		},
+	}
+	sess.details["ep9999999"] = provider.MediaItem{
+		Ref:   canonicalRef,
+		Title: "凡人修仙传",
+		VideoDetails: &provider.VideoDetails{
+			SegmentKind: provider.VideoParts,
+			Segments:    segs,
+		},
+	}
+	sess.details["BV1other"] = provider.MediaItem{Ref: otherRef, Title: "其他视频"}
+
+	view.player = playbackView{
+		keepQueue: true,
+		items: []playbackItem{
+			{item: provider.MediaItem{Ref: epRefA, Title: "第206话"}},
+			{item: provider.MediaItem{Ref: epRefB, Title: "无Part集"}},
+			{item: provider.MediaItem{Ref: otherRef, Title: "其他视频"}},
+		},
+	}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading && view.player.metadata == nil })
+	if view.player.items[0].item.Ref != canonicalRef || view.player.items[0].partID != "cid-206" {
+		t.Fatalf("retained queue episode hydration lost partID: ref=%+v partID=%q",
+			view.player.items[0].item.Ref, view.player.items[0].partID)
+	}
+	view.startPlaybackItem(1, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading && view.player.metadata == nil })
+	if view.player.items[1].item.Ref != epRefB || view.player.items[1].partID != "" {
+		t.Fatalf("retained queue episode without partID must keep Episode ref: ref=%+v partID=%q",
+			view.player.items[1].item.Ref, view.player.items[1].partID)
+	}
+}
+
+// Keep unused context import from being dropped if extended.
+var _ context.Context

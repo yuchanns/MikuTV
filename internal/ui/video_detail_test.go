@@ -776,7 +776,7 @@ func TestVideoDetailSelectsCurrentCollectionUpload(t *testing.T) {
 		t.Fatalf("current upload = %d, want 1", state.episodeIndex())
 	}
 	state.item.VideoDetails.SegmentKind = provider.VideoChapters
-	if state.episodeIndex() != -1 || videoDetailSectionFocus(videoDetailEpisodes, state.item.VideoDetails) != "" {
+	if state.episodeIndex() != -1 || videoDetailSectionFocus(&state, videoDetailEpisodes) != "" {
 		t.Fatal("timeline chapters were exposed as selectable episodes in details")
 	}
 }

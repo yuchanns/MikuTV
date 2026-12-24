@@ -154,3 +154,22 @@ func TestOwnVideoSegmentCoverURLSanitization(t *testing.T) {
 		t.Fatalf("plan.Episodes covers = %q, %q", plan.Episodes[0].CoverURL, plan.Episodes[1].CoverURL)
 	}
 }
+
+func TestOwnVideoSectionsDefaultPartIDSanitization(t *testing.T) {
+	sess := &Session{entryID: "entry-1", source: &Source{}}
+	detail := &provider.VideoDetails{
+		DefaultPartID: "  cid-206  ",
+		SegmentKind:   provider.VideoParts,
+		Segments:      []provider.VideoSegment{{Title: "Ep 206", PartID: "cid-206"}},
+	}
+	if err := sess.ownVideoSections(detail); err != nil {
+		t.Fatalf("ownVideoSections: %v", err)
+	}
+	if detail.DefaultPartID != "cid-206" {
+		t.Fatalf("DefaultPartID = %q, want cid-206", detail.DefaultPartID)
+	}
+	tooLong := &provider.VideoDetails{DefaultPartID: string(bytes.Repeat([]byte("a"), 513))}
+	if err := sess.ownVideoSections(tooLong); err == nil {
+		t.Fatal("expected overlong DefaultPartID to fail validation")
+	}
+}

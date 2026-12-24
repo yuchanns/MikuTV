@@ -318,6 +318,7 @@ type detailLabels struct {
 	MinutesAgo, HoursAgo, DaysAgo, JustNow, Kicker, SeriesKicker                           string
 	CourseKicker, SeriesUnit, CourseUnit, EpisodeUpcoming, EpisodeUpcomingNotice           string
 	EpisodeLocked                                                                          string
+	ContinuePlay, EpisodeOrderAsc, EpisodeOrderDesc, CurrentEpisode, LatestEpisode         string
 }
 
 type homeLabels struct {

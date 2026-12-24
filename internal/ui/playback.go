@@ -74,6 +74,7 @@ type playbackView struct {
 	returnFocus        app.FocusID
 	controlFocus       app.FocusID
 	panelScroll        *ui.ScrollState
+	episodeReverse     bool
 	liveChatScroll     *ui.ScrollState
 	liveChatAutoFollow bool
 	liveChatLastRev    uint64
@@ -131,6 +132,7 @@ func (s *playbackView) liveChatScrollState() *ui.ScrollState {
 }
 
 func (v *View) leavePlayback() {
+	v.stopCatalogHold()
 	// Sign-in, text entry, and the folder editor are shown over this route.
 	for _, location := range v.State.Layers() {
 		if location.Page == app.Player {
@@ -371,22 +373,30 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 	item, part := s.items[index].item, s.items[index].partID
 	if !s.keepQueue && v.videoDetail.item.VideoDetails != nil && v.videoDetail.item.VideoDetails.SegmentKind == provider.VideoParts {
 		episodes := videoEpisodes(v.videoDetail.item.VideoDetails)
+		updatedPart := -1
 		if v.videoDetail.item.Ref == item.Ref {
 			if part != "" {
 				if idx := slices.IndexFunc(episodes, func(seg provider.VideoSegment) bool {
 					return !seg.Unavailable && seg.PartID == part
 				}); idx >= 0 {
-					v.videoDetail.part = idx
+					updatedPart = idx
 				}
 			} else if index < len(episodes) && !episodes[index].Unavailable {
-				v.videoDetail.part = index
+				updatedPart = index
 			}
 		} else if s.origin.Page == app.VideoDetail {
 			if idx := slices.IndexFunc(episodes, func(seg provider.VideoSegment) bool {
 				return !seg.Unavailable && seg.Ref != nil && *seg.Ref == item.Ref && (part == "" || seg.PartID == part)
 			}); idx >= 0 {
-				v.videoDetail.part = idx
+				updatedPart = idx
 			}
+		}
+		if updatedPart >= 0 {
+			v.videoDetail.part = updatedPart
+			v.videoDetail.partSet = true
+			v.videoDetail.resumed = true
+			v.videoDetail.syncEpisodeChunk(len(episodes))
+			v.NotifyVideoDetail()
 		}
 	}
 	s.discussion.seed, s.discussion.item = item, item
@@ -438,9 +448,12 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
 				partID := s.items[0].partID
 				if partID == "" {
-					if target := v.Playback.State().Target; target.Ref == metadata.Ref {
+					if target := v.Playback.State().Target; target.Ref == metadata.Ref || (item.Ref.Kind == provider.Episode && metadata.Ref.Kind == provider.Series && metadata.Ref.ID != "" && target.Ref == item.Ref) {
 						partID = target.PartID
 					}
+				}
+				if partID == "" && metadata.VideoDetails.DefaultPartID != "" {
+					partID = metadata.VideoDetails.DefaultPartID
 				}
 				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
 					s.items = built
@@ -448,9 +461,28 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 					s.keepQueue = metadata.VideoDetails.SegmentKind == provider.VideoCollection
 				}
 			}
+			canonicalEpisode := item.Ref.Kind == provider.Episode && metadata.Ref.Kind == provider.Series && metadata.Ref.ID != ""
+			var resolvedEpPart string
+			if canonicalEpisode {
+				if target := v.Playback.State().Target; target.Ref == item.Ref || target.Ref == metadata.Ref {
+					resolvedEpPart = target.PartID
+				}
+				if resolvedEpPart == "" && metadata.VideoDetails != nil {
+					resolvedEpPart = metadata.VideoDetails.DefaultPartID
+				}
+			}
 			for i := range s.items {
-				if s.items[i].item.Ref == metadata.Ref {
+				isCanonicalEp := canonicalEpisode && s.items[i].item.Ref == item.Ref
+				if (metadata.Ref.ID != "" && s.items[i].item.Ref == metadata.Ref) || isCanonicalEp {
 					updated := metadata
+					if isCanonicalEp {
+						if s.items[i].partID == "" && resolvedEpPart != "" {
+							s.items[i].partID = resolvedEpPart
+						}
+						if s.items[i].partID == "" {
+							updated.Ref = s.items[i].item.Ref
+						}
+					}
 					if updated.Ref.Kind == provider.Live {
 						if updated.Views == nil {
 							updated.Views = s.items[i].item.Views
@@ -942,6 +974,7 @@ type playbackPanelKey struct {
 	creatorFollowing bool
 	itemIndex        int
 	itemCount        int
+	episodeReverse   bool
 	active           bool
 	theme            pageThemeKey
 	localeRev        uint64
@@ -1720,6 +1753,7 @@ func (playbackPage) Render(p *PageContext) {
 						creatorFollowing: following,
 						itemIndex:        sh.itemIndex,
 						itemCount:        sh.itemCount,
+						episodeReverse:   s.episodeReverse,
 						active:           sh.active,
 						theme:            p.pageTheme(),
 						localeRev:        v.localeSig.Get().rev,

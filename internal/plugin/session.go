@@ -186,7 +186,8 @@ func (s *Session) item(ctx context.Context, ref provider.MediaRef, includeSectio
 	if err := s.invoke(ctx, auth.scope, auth.client, provider.GetCatalogItem, "getItem", input, &item); err != nil {
 		return item, err
 	}
-	if item.Ref.Kind != ref.Kind || item.Ref.ID != ref.ID {
+	canonicalSeries := ref.Kind == provider.Episode && item.Ref.Kind == provider.Series && item.Ref.ID != ""
+	if !canonicalSeries && (item.Ref.Kind != ref.Kind || item.Ref.ID != ref.ID) {
 		return provider.MediaItem{}, &provider.Error{Code: provider.PluginFailed}
 	}
 	if err := s.ownItem(&item); err != nil {
@@ -262,6 +263,10 @@ func (s *Session) ownItem(item *provider.MediaItem) error {
 }
 
 func (s *Session) ownVideoSections(detail *provider.VideoDetails) error {
+	detail.DefaultPartID = strings.TrimSpace(detail.DefaultPartID)
+	if len(detail.DefaultPartID) > 512 {
+		return &provider.Error{Code: provider.PluginFailed}
+	}
 	switch detail.SegmentKind {
 	case "", provider.VideoChapters, provider.VideoParts, provider.VideoCollection:
 	default:

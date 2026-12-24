@@ -36,7 +36,7 @@ func (p *PageContext) setSeriesTrackFeedback(message string) {
 
 func (p *PageContext) toggleSeriesTrack(entry provider.SeriesEntry) {
 	v := p.host
-	if entry.Item.Ref.Kind != provider.Series || entry.Item.Ref.ID == "" {
+	if (entry.Item.Ref.Kind != provider.Series && entry.Item.Ref.Kind != provider.Episode) || entry.Item.Ref.ID == "" {
 		return
 	}
 	currentEntry, _ := p.State.Current()

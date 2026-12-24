@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/yuchanns/MikuTV/internal/app"
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -52,6 +53,33 @@ func (s *playbackPositionStore) get(owner string, target provider.PlaybackTarget
 		}
 	}
 	return 0, false
+}
+
+func (s *playbackPositionStore) lastPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	if ref.ID == "" {
+		return "", 0, false
+	}
+	prefix := ref.EntryID + "\x00" + owner + "\x00" + string(ref.Kind) + "\x00" + ref.ID + "\x00"
+	var bestPart string
+	var bestSeconds float64
+	var bestOrder int64
+	found := false
+	for _, item := range s.Items {
+		if item.Seconds < 0 {
+			continue
+		}
+		part, ok := strings.CutPrefix(item.Key, prefix)
+		if !ok || part == "" {
+			continue
+		}
+		if !found || item.Order > bestOrder {
+			bestPart = part
+			bestSeconds = item.Seconds
+			bestOrder = item.Order
+			found = true
+		}
+	}
+	return bestPart, bestSeconds, found
 }
 
 func (s *playbackPositionStore) put(owner string, target provider.PlaybackTarget, seconds float64) {

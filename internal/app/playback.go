@@ -33,6 +33,12 @@ type PlaybackTrackStore interface {
 	SavePlaybackTrackSelection(owner string, target provider.PlaybackTarget, sel PlaybackTrackSelection) error
 }
 
+// PlaybackLastPartStore is optionally implemented by a PlaybackStore to recall
+// the most recently watched partID for a multi-part / series item.
+type PlaybackLastPartStore interface {
+	LastPlaybackPart(owner string, ref provider.MediaRef) (partID string, seconds float64, ok bool)
+}
+
 const (
 	playbackStallTimeout      = 25 * time.Second
 	autoDowngradeCooldown     = 8 * time.Second
@@ -1884,6 +1890,17 @@ func (p *Playback) drainPositionSaves() {
 			}
 		}
 	}
+}
+
+func (p *Playback) LastPlaybackPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	if p == nil || p.store == nil || ref.ID == "" {
+		return "", 0, false
+	}
+	store, ok := p.store.(PlaybackLastPartStore)
+	if !ok {
+		return "", 0, false
+	}
+	return store.LastPlaybackPart(owner, ref)
 }
 
 func (p *Playback) SavedTrackSelection() (PlaybackTrackSelection, bool) {

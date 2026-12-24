@@ -75,7 +75,7 @@ func (s *Session) ReadSeries(ctx context.Context, request provider.SeriesRequest
 }
 
 func (s *Session) TrackSeries(ctx context.Context, request provider.SeriesTrackRequest) (provider.SeriesTrackResult, error) {
-	if !s.ownsVideo(request.Ref) || request.Ref.Kind != provider.Series {
+	if !s.ownsVideo(request.Ref) || (request.Ref.Kind != provider.Series && request.Ref.Kind != provider.Episode) {
 		return provider.SeriesTrackResult{}, &provider.Error{Code: provider.Denied}
 	}
 	auth, err := s.requireSignedIn()

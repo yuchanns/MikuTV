@@ -189,7 +189,10 @@ func NewPages(assets *Assets, additional ...Registration) (*Pages, error) {
 			Initial: focus(videoDetailPlay), RequiresEntry: true, Capability: provider.GetCatalogItem, Transient: true},
 			Component: videoDetailPage{}, FullScreen: true, PreserveFocusUnderlay: true,
 			Transition: &videoDetailTransition, ScreenInsets: &[4]float32{},
-			Sync: syncVideoDetail, Back: (*View).backFromVideoDetail, Leave: (*View).leaveVideoDetail},
+			Sync: syncVideoDetail, Back: (*View).backFromVideoDetail, Leave: (*View).leaveVideoDetail,
+			HandleKey: func(v *View, event ui.KeyEvent, group string) bool {
+				return event.Repeat && v.startCatalogHold(event.Key, group)
+			}},
 		{Policy: app.RouteSpec{Route: app.Route{Page: app.Creator},
 			Initial: focus(creatorFollowFocus), RequiresEntry: true, Capability: provider.ReadCreator, Transient: true},
 			Component: creatorPage{}, FullScreen: true, PreserveFocusUnderlay: true,
@@ -199,8 +202,11 @@ func NewPages(assets *Assets, additional ...Registration) (*Pages, error) {
 			Initial: focus(playerToggle), RequiresEntry: true, Capability: provider.ResolvePlayback, Transient: true},
 			Component: playbackPage{}, FullScreen: true, RawScreen: true, TransparentCanvas: true,
 			Sync: syncPlayback, Back: (*View).backFromPlayback, Leave: (*View).leavePlayback,
-			HandleKey: func(v *View, event ui.KeyEvent, _ string) bool {
+			HandleKey: func(v *View, event ui.KeyEvent, group string) bool {
 				if v.handlePlaybackTrickKey(event) {
+					return true
+				}
+				if event.Repeat && v.startCatalogHold(event.Key, group) {
 					return true
 				}
 				if event.Key == ui.KeySpace {

@@ -2,6 +2,7 @@ package tvui
 
 import (
 	"log"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -19,6 +20,81 @@ type catalogHold struct {
 	loop  *ui.FrameLoop
 }
 
+type holdScrollTarget struct {
+	scroll      *ui.ScrollState
+	prefix      string
+	topFraction float32
+	botFraction float32
+	isHome      bool
+}
+
+func (v *View) holdTarget(group string) (holdScrollTarget, bool) {
+	if v == nil || v.State == nil {
+		return holdScrollTarget{}, false
+	}
+	layers := v.State.Layers()
+	switch v.State.Page {
+	case app.Home:
+		if len(layers) != 1 || layers[0].Page != app.Home {
+			return holdScrollTarget{}, false
+		}
+		if group != "" && v.focus.groups()[group].navigation {
+			return holdScrollTarget{}, false
+		}
+		scroll := v.activeScroll
+		if scroll == nil || scroll.MaxY() == 0 {
+			return holdScrollTarget{}, false
+		}
+		entry, _ := v.State.Current()
+		if !entry.Capabilities.Has(provider.BrowseCatalog) {
+			return holdScrollTarget{}, false
+		}
+		return holdScrollTarget{scroll: scroll, topFraction: 0, botFraction: 1, isHome: true}, true
+	case app.VideoDetail:
+		if v.commentLightbox != nil || v.videoDetail.tab != videoDetailEpisodes {
+			return holdScrollTarget{}, false
+		}
+		if group != "" && group != videoDetailSegmentsRegion {
+			return holdScrollTarget{}, false
+		}
+		if !strings.HasPrefix(string(v.State.Focus), "video-detail/segment/") {
+			return holdScrollTarget{}, false
+		}
+		scroll := v.videoDetail.segmentScroll
+		if scroll == nil || scroll.MaxY() == 0 {
+			return holdScrollTarget{}, false
+		}
+		return holdScrollTarget{
+			scroll:      scroll,
+			prefix:      "video-detail/segment/",
+			topFraction: 0.40,
+			botFraction: 0.98,
+		}, true
+	case app.Player:
+		if v.commentLightbox != nil || v.player.panel != playerInfo {
+			return holdScrollTarget{}, false
+		}
+		if group != "" && group != playerPanelGroup {
+			return holdScrollTarget{}, false
+		}
+		if !strings.HasPrefix(string(v.State.Focus), "player/episode/") {
+			return holdScrollTarget{}, false
+		}
+		scroll := v.player.panelScroll
+		if scroll == nil || scroll.MaxY() == 0 {
+			return holdScrollTarget{}, false
+		}
+		return holdScrollTarget{
+			scroll:      scroll,
+			prefix:      "player/episode/",
+			topFraction: 0,
+			botFraction: 1,
+		}, true
+	default:
+		return holdScrollTarget{}, false
+	}
+}
+
 func (v *View) stopCatalogHold() {
 	if v.home.hold.loop != nil {
 		v.home.hold.loop.Stop()
@@ -30,22 +106,22 @@ func (v *View) stopCatalogHold() {
 }
 
 func (v *View) startCatalogHold(key ui.Key, group string) bool {
-	scroll := v.activeScroll
-	if (key != ui.KeyUp && key != ui.KeyDown) || v.State.Page != app.Home ||
-		v.focus.groups()[group].navigation || scroll == nil || scroll.MaxY() == 0 {
+	if key != ui.KeyUp && key != ui.KeyDown {
 		return false
 	}
-	entry, _ := v.State.Current()
-	if !entry.Capabilities.Has(provider.BrowseCatalog) {
+	target, ok := v.holdTarget(group)
+	if !ok {
 		return false
 	}
 	if v.home.hold.key != key {
 		v.stopCatalogHold()
 		v.home.hold = catalogHold{key: key}
-		if scroll.Scrolling() {
-			scroll.ScrollTo(scroll.X(), scroll.Y(), ui.Animation{Duration: time.Nanosecond})
+		if target.scroll.Scrolling() {
+			target.scroll.ScrollTo(target.scroll.X(), target.scroll.Y(), ui.Animation{Duration: time.Nanosecond})
 		}
-		v.home.rotateAt = time.Time{}
+		if target.isHome {
+			v.home.rotateAt = time.Time{}
+		}
 		v.ensureSignals()
 		v.holdKeySig.Set(key)
 	}
@@ -54,15 +130,14 @@ func (v *View) startCatalogHold(key ui.Key, group string) bool {
 
 func (v *View) advanceCatalogHold(now time.Time) bool {
 	c := ui.Current()
-	layers := v.State.Layers()
-	active := len(layers) == 1 && layers[0].Page == app.Home
-	hold, scroll := &v.home.hold, v.activeScroll
+	hold := &v.home.hold
 	if hold.key == ui.KeyUnknown {
 		return false
 	}
-	if !active || scroll == nil || !c.KeyDown(hold.key) {
+	target, active := v.holdTarget("")
+	if !active || !c.KeyDown(hold.key) {
 		v.stopCatalogHold()
-		if active && scroll != nil {
+		if active && target.scroll != nil {
 			v.reveal = true
 			v.syncFocusSignals(true)
 		}
@@ -79,12 +154,13 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 	if hold.key == ui.KeyUp {
 		direction, distance = app.Up, -distance
 	}
+	scroll := target.scroll
 	curY, maxY := scroll.Y(), scroll.MaxY()
 	next := max(0, min(curY+distance, maxY))
 	boundary := next == 0 || next == maxY
-	movedFocus := v.followCatalogHold(direction, next-curY, height, boundary)
+	movedFocus := v.followCatalogHold(direction, next-curY, height, boundary, target)
 	if v.Trace && next != curY {
-		log.Printf("catalog hold: y=%.2f delta=%.2f frame=%s", next, next-curY, now.Format("15:04:05.000000"))
+		log.Printf("catalog hold: page=%s y=%.2f delta=%.2f frame=%s", v.State.Page, next, next-curY, now.Format("15:04:05.000000"))
 	}
 	scroll.ScrollTo(scroll.X(), next)
 	if !boundary || movedFocus {
@@ -94,19 +170,25 @@ func (v *View) advanceCatalogHold(now time.Time) bool {
 	return false
 }
 
-func (v *View) followCatalogHold(direction app.Direction, delta, height float32, boundary bool) bool {
+func (v *View) followCatalogHold(direction app.Direction, delta, height float32, boundary bool, target holdScrollTarget) bool {
 	current := v.focus.item(v.State.Focus)
 	if current == nil {
 		return false
 	}
+	viewTop := height * target.topFraction
+	viewBot := height * target.botFraction
+	viewH := max(float32(1), viewBot-viewTop)
 	center := current.target.Y + current.target.H/2 - delta
 	const margin = 0.32
-	if !boundary && ((direction == app.Down && center > height*margin) ||
-		(direction == app.Up && center < height*(1-margin))) {
+	if !boundary && ((direction == app.Down && center > viewTop+viewH*margin) ||
+		(direction == app.Up && center < viewBot-viewH*margin)) {
 		return false
 	}
 	next := v.focus.neighbor(current, direction)
 	if next == v.State.Focus {
+		return false
+	}
+	if target.prefix != "" && !strings.HasPrefix(string(next), target.prefix) {
 		return false
 	}
 	item := v.focus.item(next)
@@ -114,7 +196,7 @@ func (v *View) followCatalogHold(direction app.Direction, delta, height float32,
 		return false
 	}
 	y := item.target.Y + item.target.H/2 - delta
-	if y <= 0 || y >= height {
+	if y <= viewTop || y >= viewBot {
 		return false
 	}
 	v.moveFocus(next, direction, false)
