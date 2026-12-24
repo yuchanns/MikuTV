@@ -404,6 +404,44 @@ func TestTopShelfSupersedesPendingSeriesPlayback(t *testing.T) {
 			} else if state.Page != app.Player || view.Playback.State().Target.Ref != video || view.player.current().item.Ref != video {
 				t.Fatalf("replaced top shelf playback: page=%s target=%+v", state.Page, view.Playback.State().Target)
 			}
+			if !state.Back() || state.Page != app.Home || state.RouteCount(app.Player) != 0 {
+				t.Fatalf("unexpected return route after top shelf navigation: %s", state.Page)
+			}
+		})
+	}
+}
+
+func TestTopShelfMissingEntryReturnsToSeriesAfterPendingStart(t *testing.T) {
+	link := topshelf.BuildURL(topshelf.Link{
+		Action: topshelf.ActionDetail, EntryID: "removed", Kind: string(provider.Video), ID: "gone",
+	})
+	for _, selectCurrent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("selectCurrent=%t", selectCurrent), func(t *testing.T) {
+			view, state, drain := setupEpisodeNavEnv(t, &relatedTestSession{}, &epNavPrefsStore{}, "")
+			if !state.Navigate(app.Route{Page: app.Series}) {
+				t.Fatal("could not open series hub")
+			}
+			state.Focus = seriesHeroPlayFocus
+			page := view.context(state.Location, nil, true, 1920, 1080)
+			page.startDetailPlayback(provider.MediaItem{
+				Ref: provider.MediaRef{EntryID: "demo", Kind: provider.Series, ID: "ss123"}, Title: "Series",
+			}, nil)
+			if state.Page != app.Player || view.player.metadata == nil || view.Playback.Active() {
+				t.Fatal("expected pending episode selection")
+			}
+			if !view.OpenTopShelfURL(link) || state.Page != app.Entries {
+				t.Fatal("missing entry did not open the source picker")
+			}
+			drain()
+			if selectCurrent {
+				state.SelectEntry(state.CurrentEntry)
+			} else {
+				state.Back()
+			}
+			if state.Page != app.Series || state.Focus != seriesHeroPlayFocus ||
+				state.RouteCount(app.Player) != 0 || view.player.metadata != nil || view.Playback.Active() {
+				t.Fatalf("unexpected return to page=%s focus=%s active=%v", state.Page, state.Focus, view.Playback.Active())
+			}
 		})
 	}
 }

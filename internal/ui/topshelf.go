@@ -280,6 +280,10 @@ func (v *View) OpenTopShelfURL(raw string) bool {
 	// Even a deferred link or a missing source supersedes a pending start.
 	if v.hasPlaybackSession() && !v.Playback.Active() {
 		v.closePlayback()
+		// The source picker saves the current route as its return destination.
+		if v.State.Page == app.Player {
+			v.State.Back()
+		}
 	}
 	var targetEntry app.Entry
 	foundEntry := false
