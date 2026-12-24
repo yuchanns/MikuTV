@@ -71,8 +71,13 @@ func (s *playbackView) hasEpisodeShelf() bool {
 	return len(s.items) > 1
 }
 
-func (s *playbackView) canShowRelatedTray(state app.PlaybackState, liveMode bool) bool {
-	if liveMode || playbackBlocking(state) || s.panel != "" || s.content.overlay() || s.selectingChapter || s.scrubbing {
+func (s *playbackView) showingChapters(v *View, state app.PlaybackState, liveMode bool) bool {
+	return !liveMode && len(state.Resolution.Plan.Chapters) > 0 &&
+		(s.selectingChapter || (v != nil && v.State != nil && v.State.Focus == playerTimeline))
+}
+
+func (s *playbackView) canShowRelatedTray(v *View, state app.PlaybackState, liveMode bool) bool {
+	if liveMode || playbackBlocking(state) || s.panel != "" || s.content.overlay() || s.showingChapters(v, state, liveMode) || s.scrubbing {
 		return false
 	}
 	return len(s.relatedItems()) > 0 || s.hasEpisodeShelf()
@@ -155,7 +160,7 @@ func (p *PageContext) handlePlayerControlDown(id app.FocusID, direction app.Dire
 		return false
 	}
 	state := v.Playback.State()
-	if !s.canShowRelatedTray(state, isLivePlayback(state, s.current())) {
+	if !s.canShowRelatedTray(v, state, isLivePlayback(state, s.current())) {
 		return false
 	}
 	s.openRelatedTray(v, id, p.Width)
@@ -231,12 +236,13 @@ func (v *View) selectRelatedPlaybackItem(chosen provider.MediaItem) {
 		chosen.Ref.EntryID = v.State.CurrentEntry
 	}
 	s.closeRelatedTrayState()
-	s.items = []playbackItem{{item: chosen}}
-	s.keepQueue = false
+	items, selected := playbackEpisodes(chosen, nil, chosen.Ref, "", -1, 0)
+	s.items = items
+	s.keepQueue = len(items) > 1 && chosen.VideoDetails != nil && chosen.VideoDetails.SegmentKind == provider.VideoCollection
 	v.State.Focus = playerToggle
 	v.State.Area = app.ContentArea
 	v.reveal = true
-	v.startPlaybackItem(0, nil)
+	v.startPlaybackItem(selected, nil)
 	v.NotifyPlayback()
 }
 
@@ -448,7 +454,7 @@ func (p *PageContext) renderRelatedCardStatic(item provider.MediaItem, cardW, th
 // bottom HUD control bar while controls are visible and the tray is not yet open.
 func (p *PageContext) playbackRelatedPeek(state app.PlaybackState) {
 	s := &p.host.player
-	if !s.canShowRelatedTray(state, isLivePlayback(state, s.current())) || s.relatedOpen {
+	if !s.canShowRelatedTray(p.host, state, isLivePlayback(state, s.current())) || s.relatedOpen {
 		return
 	}
 	hasEpisodes := s.hasEpisodeShelf()
@@ -583,7 +589,7 @@ var playbackRelatedTransition = pageTransition{
 // standalone videos / songs).
 func (p *PageContext) playbackRelatedOverlay(state app.PlaybackState) {
 	v, s := p.host, &p.host.player
-	if !s.relatedOpen || !s.canShowRelatedTray(state, isLivePlayback(state, s.current())) {
+	if !s.relatedOpen || !s.canShowRelatedTray(v, state, isLivePlayback(state, s.current())) {
 		return
 	}
 	hasEpisodes := s.hasEpisodeShelf()
@@ -744,7 +750,7 @@ func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, rela
 		status = p.Assets.Text.Detail.EpisodeLocked
 	}
 
-	btn := ui.Button("").Key(string(id)).Label(num + " " + title).Style(
+	btn := ui.Button("").Key(string(id)).Label(num+" "+title).Style(
 		style.Width(relatedEpisodeCardW), style.Height(relatedEpisodeCardH),
 		style.Padding(0), style.Radius(14),
 		style.BorderWidth(0), style.BorderColor(style.Transparent),
@@ -866,7 +872,7 @@ func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, rela
 			})
 		})
 		// Outer theme focus ring (pure white in MikuTV Dark, zero layout shift on sibling cards).
-		ui.Box().Key(string(id) + "/ring").Style(
+		ui.Box().Key(string(id)+"/ring").Style(
 			style.Position(style.Absolute),
 			style.Left(-6), style.Top(-6),
 			style.Width(relatedEpisodeCardW+12), style.Height(relatedEpisodeCardH+12),
@@ -1001,7 +1007,7 @@ func (p *PageContext) renderRelatedGridCard(
 		ui.Column().Style(style.Width(cardW)).Children(func() {
 			// Thumbnail wrapper with zero-shift pure-white outer focus ring.
 			ui.Box().Style(style.Width(cardW), style.Height(thumbH)).Children(func() {
-				ui.Box().Key(string(id) + "/clip").Style(
+				ui.Box().Key(string(id)+"/clip").Style(
 					style.Width(cardW), style.Height(thumbH), style.Radius(14), style.Overflow(style.Clip),
 					style.Background(paint(colors.Surface.Panel)),
 				).Children(func() {
@@ -1034,7 +1040,7 @@ func (p *PageContext) renderRelatedGridCard(
 						)
 					}
 				})
-				ui.Box().Key(string(id) + "/ring").Style(
+				ui.Box().Key(string(id)+"/ring").Style(
 					style.Position(style.Absolute),
 					style.Left(-7), style.Top(-7),
 					style.Width(cardW+14), style.Height(thumbH+14),
@@ -1098,7 +1104,7 @@ func (p *PageContext) renderRelatedCardMeta(item provider.MediaItem, width float
 			if hasCreator {
 				ui.Text("\u00b7").Style(style.FontSize(17), style.TextColor(ink))
 			}
-			ui.Text(catalogViews(*item.Views, text) + text.Plays).Style(style.FontSize(17), style.SingleLine(true), style.TextColor(ink))
+			ui.Text(catalogViews(*item.Views, text)+text.Plays).Style(style.FontSize(17), style.SingleLine(true), style.TextColor(ink))
 		} else if hasCategory {
 			if hasCreator {
 				ui.Text("\u00b7").Style(style.FontSize(17), style.TextColor(ink))

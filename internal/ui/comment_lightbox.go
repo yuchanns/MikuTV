@@ -83,6 +83,13 @@ func (v *View) stepCommentLightbox(delta int) bool {
 	return true
 }
 
+func commentImageBackdropLocation(img provider.CommentImage) string {
+	if img.FullURL != "" {
+		return img.FullURL
+	}
+	return img.URL
+}
+
 func (v *View) lightboxBackdropURLs() []string {
 	lb := v.commentLightbox
 	if lb == nil || len(lb.images) == 0 {
@@ -93,7 +100,7 @@ func (v *View) lightboxBackdropURLs() []string {
 		if idx < 0 || idx >= len(lb.images) {
 			return
 		}
-		if full := lb.images[idx].FullURL; full != "" {
+		if full := commentImageBackdropLocation(lb.images[idx]); full != "" {
 			urls = append(urls, full)
 		}
 	}
@@ -113,8 +120,8 @@ func (v *View) prepareLightboxArtwork() {
 	}
 	thumbs := make([]string, 0, len(lb.images))
 	for _, img := range lb.images {
-		if img.URL != "" {
-			thumbs = append(thumbs, img.URL)
+		if loc, backdrop := commentImageThumbSource(img); loc != "" && !backdrop {
+			thumbs = append(thumbs, loc)
 		}
 	}
 	if len(thumbs) > 0 {
@@ -151,8 +158,8 @@ func (p *PageContext) lightboxActiveImageSize(lb *commentLightboxState) (int, in
 		return 0, 0
 	}
 	cur := lb.images[lb.index]
-	if cur.FullURL != "" {
-		if art := p.catalogArtwork(catalogImageKey{location: cur.FullURL, backdrop: true}); art != nil && art.Image != nil {
+	if full := commentImageBackdropLocation(cur); full != "" {
+		if art := p.catalogArtwork(catalogImageKey{location: full, backdrop: true}); art != nil && art.Image != nil {
 			b := art.Image.Bounds()
 			if b.Dx() > 0 && b.Dy() > 0 {
 				return b.Dx(), b.Dy()
@@ -244,8 +251,8 @@ func (v *View) renderCommentLightbox() {
 					return nil
 				}
 				cur := lb.images[lb.index]
-				if cur.FullURL != "" {
-					if bmp := page.catalogBitmap(catalogImageKey{location: cur.FullURL, backdrop: true}); bmp != nil {
+				if full := commentImageBackdropLocation(cur); full != "" {
+					if bmp := page.catalogBitmap(catalogImageKey{location: full, backdrop: true}); bmp != nil {
 						return bmp
 					}
 				}

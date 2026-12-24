@@ -144,18 +144,18 @@ func TestVideoRangeDetectsNCLCAndHVCCAndDolbyVision(t *testing.T) {
 		addBits(0, 32) // PTL 96 bits
 		addBits(0, 32)
 		addBits(0, 32)
-		addUE(0)       // sps_id
-		addUE(1)       // chroma_format_idc = 4:2:0
-		addUE(3840)    // width
-		addUE(2160)    // height
-		addBits(0, 1)  // conformance_window_flag
-		addUE(2)       // bit_depth_luma_minus8 = 10-bit
-		addUE(2)       // bit_depth_chroma_minus8 = 10-bit
-		addUE(4)       // log2_max_pic_order_cnt_lsb_minus4
-		addBits(0, 1)  // sub_layer_ordering_info_present_flag
-		addUE(1)       // max_dec_pic_buffering
-		addUE(0)       // max_num_reorder_pics
-		addUE(0)       // max_latency_increase
+		addUE(0)      // sps_id
+		addUE(1)      // chroma_format_idc = 4:2:0
+		addUE(3840)   // width
+		addUE(2160)   // height
+		addBits(0, 1) // conformance_window_flag
+		addUE(2)      // bit_depth_luma_minus8 = 10-bit
+		addUE(2)      // bit_depth_chroma_minus8 = 10-bit
+		addUE(4)      // log2_max_pic_order_cnt_lsb_minus4
+		addBits(0, 1) // sub_layer_ordering_info_present_flag
+		addUE(1)      // max_dec_pic_buffering
+		addUE(0)      // max_num_reorder_pics
+		addUE(0)      // max_latency_increase
 		for range 6 {
 			addUE(0)
 		}
@@ -334,7 +334,7 @@ func TestDASHPrefetchCachesForwardSegmentsAndWarmupPromotes(t *testing.T) {
 	movie, initR, idxR, ranges := buildMultiFragmentDASH(frags, 4000)
 	transport := &countingDASHTransport{data: movie}
 	video := provider.PlaybackTrack{
-		Resource: provider.PlaybackResource{URLs: []string{"https://cdn1.example.com/v.m4s"}},
+		Resource:  provider.PlaybackResource{URLs: []string{"https://cdn1.example.com/v.m4s"}},
 		Bandwidth: 8_000_000, Width: 3840, Height: 2160, Codec: "hvc1.2.4.L150.B0",
 		Init: &initR, Index: &idxR,
 	}
@@ -959,6 +959,15 @@ func TestAudioChannelsExtractionFromMP4Init(t *testing.T) {
 	dec3Atmos := append(append([]byte(nil), dec3Payload...), 0x01, 0x10)
 	if got := audioChannels(makeBox("dec3", dec3Atmos), "ec-3"); got != "16/JOC" {
 		t.Fatalf("dec3 Atmos = %q, want 16/JOC", got)
+	}
+	// Non-JOC E-AC-3 7.1 dec3 box: acmod=7 (5ch) + lfeon=1 + num_dep_sub=1 + chan_loc=0x002 (Lrs/Rrs = +2ch).
+	dec3SevenOne := []byte{
+		0x00, 0x00,
+		0x00, (7 << 1) | 1, (1 << 1), // num_dep_sub=1, chan_loc MSB=0
+		0x02, // chan_loc bits 7..0 = 0x002 (Lrs/Rrs)
+	}
+	if got := audioChannels(makeBox("dec3", dec3SevenOne), "ec-3"); got != "8" {
+		t.Fatalf("dec3 7.1 = %q, want 8", got)
 	}
 
 	// 2. AC-3 dac3 box: acmod=7 (5ch) + lfeon=1 = 6ch.

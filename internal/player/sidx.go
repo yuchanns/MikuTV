@@ -538,6 +538,10 @@ func audioChannels(init []byte, codec string) string {
 
 var ac3AcmodChannels = [8]int{2, 1, 2, 3, 3, 4, 4, 5}
 
+// ETSI TS 102 366 Annex F.4.1 Table F.4.1: 9-bit chan_loc bitmask for E-AC-3 dependent substreams.
+// Bits 0..8: Lc/Rc(2), Lrs/Rrs(2), Cs(1), Ts(1), Lsd/Rsd(2), Lw/Rw(2), Lvh/Rvh(2), Cvh(1), LFE2(1).
+var ec3ChanLocChannels = [9]int{2, 2, 1, 1, 2, 2, 2, 1, 1}
+
 func dec3Channels(init []byte) string {
 	i := bytes.Index(init, []byte("dec3"))
 	if i < 4 {
@@ -570,6 +574,14 @@ func dec3Channels(init []byte) string {
 		if numDepSub > 0 {
 			if cursor+1 > len(body) {
 				break
+			}
+			if sub == 0 {
+				chanLoc := (uint16(b2&0x01) << 8) | uint16(body[cursor])
+				for bit, count := range ec3ChanLocChannels {
+					if chanLoc&(1<<uint(bit)) != 0 {
+						totalChannels += count
+					}
+				}
 			}
 			cursor++
 		}

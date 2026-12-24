@@ -259,7 +259,7 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 			matched = i == targetIndex
 		} else if selected < 0 {
 			matched = (partID != "" && row.partID == partID && (segment.Ref == nil || row.item.Ref == targetRef || targetRef == item.Ref)) ||
-				(row.item.Ref == targetRef && (row.partID == partID || row.partID == "" && segment.Ref != nil))
+				(row.item.Ref == targetRef && (row.partID == partID || (partID == "" || row.partID == "") && segment.Ref != nil))
 		}
 		if matched {
 			selected = len(items)
@@ -419,6 +419,20 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 		}
 		s.metadata = nil
 		if err == nil {
+			if !s.keepQueue && len(s.items) == 1 && metadata.VideoDetails != nil &&
+				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
+				partID := s.items[0].partID
+				if partID == "" {
+					if plan := v.Playback.State().Resolution.Plan; plan.ItemID == metadata.Ref.ID {
+						partID = plan.PartID
+					}
+				}
+				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
+					s.items = built
+					s.index = selected
+					s.keepQueue = metadata.VideoDetails.SegmentKind == provider.VideoCollection
+				}
+			}
 			for i := range s.items {
 				if s.items[i].item.Ref == metadata.Ref {
 					if metadata.Ref.Kind == provider.Live {
@@ -1007,7 +1021,7 @@ func (playbackPage) Render(p *PageContext) {
 			s.openInfoOnReady = false
 			s.openPanel(v, playerInfo)
 		}
-		canShowRelated := s.canShowRelatedTray(state, liveMode)
+		canShowRelated := s.canShowRelatedTray(v, state, liveMode)
 		if s.relatedOpen && !canShowRelated {
 			s.relatedOpen = false
 		}
@@ -1041,6 +1055,9 @@ func (playbackPage) Render(p *PageContext) {
 			}
 			v.Catalog.PrepareArtwork(images)
 			backdrops := v.lightboxBackdropURLs()
+			if s.panel == playerComments {
+				backdrops = s.discussion.videoDiscussion().backdrops(backdrops, item.item.VideoDetails)
+			}
 			if state.AudioOnly && item.item.BackdropURL != "" {
 				backdrops = append(backdrops, item.item.BackdropURL)
 			}
@@ -1174,7 +1191,7 @@ func (playbackPage) Render(p *PageContext) {
 			s.showAccessHelp = false
 		}
 
-		showChapters := !liveMode && len(plan.Chapters) > 0 && (s.selectingChapter || v.State.Focus == playerTimeline)
+		showChapters := s.showingChapters(v, state, liveMode)
 		drawerOpen = (!liveMode && s.panel == playerInfo) || s.panel == playerComments
 		surfaceWidth = winW
 		if drawerOpen && !access && !state.AudioOnly {
@@ -1410,7 +1427,7 @@ func (playbackPage) Render(p *PageContext) {
 						loadingSub:  s.content.subtitleQuery != nil,
 						compact:     sh.surfaceWidth < 1500,
 						relatedOpen: sh.relatedOpen,
-						hudPeek:     sh.visible && !sh.relatedOpen && s.canShowRelatedTray(disp, sh.liveMode),
+						hudPeek:     sh.visible && !sh.relatedOpen && s.canShowRelatedTray(v, disp, sh.liveMode),
 						theme:       p.pageTheme(),
 					}
 				}, func(_ playbackAudioStageKey) {
@@ -1434,7 +1451,7 @@ func (playbackPage) Render(p *PageContext) {
 					surfaceCtx(sh0).playbackShade(func() (bool, bool, bool, bool) {
 						sh := shellSig.Get()
 						disp := displayState(sh)
-						canTray := s.canShowRelatedTray(disp, sh.liveMode)
+						canTray := s.canShowRelatedTray(v, disp, sh.liveMode)
 						return sh.showChapters, disp.AudioOnly, sh.relatedOpen, canTray && !sh.relatedOpen
 					})
 					ui.Show(func() bool {
@@ -1504,7 +1521,7 @@ func (playbackPage) Render(p *PageContext) {
 						return playbackControlsKey{
 							liveMode:         sh.liveMode,
 							audioOnly:        disp.AudioOnly,
-							hasRelatedTray:   s.canShowRelatedTray(disp, sh.liveMode),
+							hasRelatedTray:   s.canShowRelatedTray(v, disp, sh.liveMode),
 							panelOpen:        sh.panel != "",
 							selectingChapter: sh.selectingChapter,
 							blocking:         playbackBlocking(disp),
@@ -1988,7 +2005,7 @@ func (p *PageContext) playbackControls(state app.PlaybackState, item playbackIte
 	controlBottom := float32(68)
 	if liveMode {
 		controlHeight = 65
-	} else if s.canShowRelatedTray(state, liveMode) && !s.relatedOpen {
+	} else if s.canShowRelatedTray(v, state, liveMode) && !s.relatedOpen {
 		controlHeight = 138
 		controlBottom = 226
 	}

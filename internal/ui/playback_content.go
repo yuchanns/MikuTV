@@ -425,7 +425,7 @@ func (p *PageContext) playbackTextLayers(state app.PlaybackState) {
 					hudReserve := float32(0)
 					if s.visible {
 						hudReserve = 196
-						if s.canShowRelatedTray(state, isLivePlayback(state, s.current())) {
+						if s.canShowRelatedTray(p.host, state, isLivePlayback(state, s.current())) {
 							hudReserve = 340
 						}
 					} else if s.trick.hudVisible(c.Now()) {
@@ -453,7 +453,7 @@ func (p *PageContext) playbackTextLayers(state app.PlaybackState) {
 				bottom := float32(73)
 				if s.visible {
 					bottom = 212
-					if s.canShowRelatedTray(state, isLivePlayback(state, s.current())) {
+					if s.canShowRelatedTray(p.host, state, isLivePlayback(state, s.current())) {
 						bottom = 356
 					}
 				} else if s.trick.hudVisible(c.Now()) {

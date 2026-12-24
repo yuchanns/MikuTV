@@ -123,23 +123,42 @@ func (d *videoDiscussionState) morePage() int {
 	return d.nextHot
 }
 
+func commentImageThumbSource(img provider.CommentImage) (location string, backdrop bool) {
+	if img.URL != "" && img.FullURL != "" && img.FullURL != img.URL {
+		return img.URL, false
+	}
+	if loc := commentImageBackdropLocation(img); loc != "" {
+		return loc, true
+	}
+	return "", false
+}
+
 func appendCommentArtwork(covers []string, comment provider.VideoComment) []string {
 	if comment.AvatarURL != "" {
 		covers = append(covers, comment.AvatarURL)
 	}
 	for _, img := range comment.Images {
-		if img.URL != "" {
-			covers = append(covers, img.URL)
+		if loc, backdrop := commentImageThumbSource(img); loc != "" && !backdrop {
+			covers = append(covers, loc)
 		}
 	}
 	return covers
 }
 
-func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDetails) []string {
+func appendCommentBackdrops(backdrops []string, comment provider.VideoComment) []string {
+	for _, img := range comment.Images {
+		if loc, backdrop := commentImageThumbSource(img); loc != "" && backdrop {
+			backdrops = append(backdrops, loc)
+		}
+	}
+	return backdrops
+}
+
+func (d *videoDiscussionState) visibleComments(info *provider.VideoDetails) (root *provider.VideoComment, slice []provider.VideoComment) {
 	items := d.list(info)
 	first, last, prefix := d.listVisFirst, d.listVisLast, 0
 	if d.root != nil {
-		covers = appendCommentArtwork(covers, *d.root)
+		root = d.root
 		items = d.replies
 		first, last, prefix = d.threadVisFirst, d.threadVisLast, 1
 	}
@@ -148,10 +167,29 @@ func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDeta
 	}
 	first = min(len(items), max(0, first-prefix-2))
 	last = min(len(items), max(first, last-prefix+3))
-	for _, item := range items[first:last] {
+	return root, items[first:last]
+}
+
+func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDetails) []string {
+	root, visible := d.visibleComments(info)
+	if root != nil {
+		covers = appendCommentArtwork(covers, *root)
+	}
+	for _, item := range visible {
 		covers = appendCommentArtwork(covers, item)
 	}
 	return covers
+}
+
+func (d *videoDiscussionState) backdrops(backdrops []string, info *provider.VideoDetails) []string {
+	root, visible := d.visibleComments(info)
+	if root != nil {
+		backdrops = appendCommentBackdrops(backdrops, *root)
+	}
+	for _, item := range visible {
+		backdrops = appendCommentBackdrops(backdrops, item)
+	}
+	return backdrops
 }
 
 func (v *View) prepareDiscussionArtwork(d *videoDiscussionState, info *provider.VideoDetails) {
@@ -181,6 +219,9 @@ func (v *View) prepareDiscussionArtwork(d *videoDiscussionState, info *provider.
 	covers = d.artwork(covers, info)
 	if len(covers) > 0 {
 		v.Catalog.PrepareArtwork(covers)
+	}
+	if backdrops := d.backdrops(v.lightboxBackdropURLs(), info); len(backdrops) > 0 {
+		v.Catalog.PrepareBackdrops(backdrops)
 	}
 }
 
@@ -1053,7 +1094,7 @@ func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview,
 	colors := p.Theme.Colors
 	placeholderBg := paint(colors.Surface.Raised)
 	images := comment.Images
-	ui.Column().Key("comment-images-" + comment.ID).Style(
+	ui.Column().Key("comment-images-"+comment.ID).Style(
 		style.Width(style.Fill),
 		style.Margin(topMargin, 0, bottomMargin, 0),
 		style.Gap(gap),
@@ -1064,10 +1105,15 @@ func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview,
 				for idx := rowStart; idx < rowEnd; idx++ {
 					img := images[idx]
 					tileW, tileH := commentImageTileSize(img, len(images), layout.player)
-					url := img.URL
+					url, useBackdrop := commentImageThumbSource(img)
 					imgMemo := ui.NewMemo(func() ui.ImageSource {
 						if p.host != nil && p.host.artworkSig != nil {
 							p.host.artworkSig.Get()
+						}
+						if useBackdrop {
+							if bmp := p.catalogBitmap(catalogImageKey{location: url, backdrop: true}); bmp != nil {
+								return bmp
+							}
 						}
 						if bmp := p.catalogCover(url); bmp != nil {
 							return bmp

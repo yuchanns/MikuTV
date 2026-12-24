@@ -430,6 +430,9 @@ func (p *PageContext) renderVideoDetail() {
 	}
 	catalog.PrepareArtwork(covers)
 	backdrops := p.host.lightboxBackdropURLs()
+	if detail.tab == videoDetailComments {
+		backdrops = detail.videoDiscussion().backdrops(backdrops, item.VideoDetails)
+	}
 	if item.BackdropURL != "" {
 		backdrops = append(backdrops, item.BackdropURL)
 	}

@@ -257,7 +257,7 @@ func (p *PageContext) renderAudioStage(state app.PlaybackState, item playbackIte
 				p.renderAudioStageUpperBand(cover, title, sub, cues, state.Position)
 				return
 			}
-			if s.visible && s.canShowRelatedTray(state, false) {
+			if s.visible && s.canShowRelatedTray(p.host, state, false) {
 				p.renderAudioStagePeekBand(cover, cues, state.Position, compact)
 				return
 			}

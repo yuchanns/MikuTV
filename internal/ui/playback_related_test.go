@@ -28,6 +28,7 @@ type relatedTestSession struct {
 	details      map[string]provider.MediaItem
 	comments     []provider.VideoComment
 	artwork      map[string]image.Image
+	artworkErr   map[string]error
 	backdrops    map[string]image.Image
 	backdropReqs []string
 	artworkReqs  []string
@@ -72,6 +73,9 @@ func (s *relatedTestSession) LoadCatalogArtwork(_ context.Context, location stri
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.artworkReqs = append(s.artworkReqs, location)
+	if err, ok := s.artworkErr[location]; ok {
+		return nil, err
+	}
 	if img, ok := s.artwork[location]; ok {
 		return img, nil
 	}
@@ -985,5 +989,178 @@ func TestPlayerOpenEpisodeShelfUsesActualViewportWidth(t *testing.T) {
 	}
 	if rect.X < 0 || rect.X+rect.W > 1280 {
 		t.Fatalf("5th episode card scrolled outside 1280px viewport: rect=%+v", rect)
+	}
+}
+
+func TestPlayerSelectRelatedCollectionPopulatesEpisodeQueue(t *testing.T) {
+	ep1 := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "col-1"}
+	ep2 := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "col-2"}
+	ep3 := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "col-3"}
+	collectionDetail := provider.MediaItem{
+		Ref:      ep2,
+		Title:    "Collection Ep 2",
+		CoverURL: "https://cdn.example/col-2.jpg",
+		VideoDetails: &provider.VideoDetails{
+			SegmentKind: provider.VideoCollection,
+			Segments: []provider.VideoSegment{
+				{Ref: &ep1, PartID: "cid-1", Title: "Episode 1"},
+				{Ref: &ep2, PartID: "cid-2", Title: "Episode 2"},
+				{Ref: &ep3, PartID: "cid-3", Title: "Episode 3"},
+			},
+		},
+	}
+	sess := &relatedTestSession{
+		details: map[string]provider.MediaItem{
+			"col-2": collectionDetail,
+		},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+	mainItem := provider.MediaItem{
+		Ref:   provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "main"},
+		Title: "Main Video",
+		VideoDetails: &provider.VideoDetails{
+			Related: []provider.MediaItem{{Ref: ep2, Title: "Collection Ep 2"}},
+		},
+	}
+	view.player = playbackView{items: []playbackItem{{item: mainItem}}, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+
+	// Selecting a related recommendation with nil VideoDetails hydrates the full
+	// VideoCollection queue asynchronously and keeps the selected episode active.
+	view.selectRelatedPlaybackItem(provider.MediaItem{Ref: ep2, Title: "Collection Ep 2"})
+	waitDrain(t, drain, func() bool {
+		return !view.Playback.State().Loading && len(view.player.items) == 3
+	})
+	if view.player.index != 1 || !view.player.keepQueue {
+		t.Fatalf("after async collection hydration: index=%d keepQueue=%v, want 1 / true", view.player.index, view.player.keepQueue)
+	}
+	if view.player.current().item.Ref != ep2 {
+		t.Fatalf("active ref = %+v, want %+v", view.player.current().item.Ref, ep2)
+	}
+}
+
+func TestCommentImageURLOnlyLoadsViaBackdropInThumbAndLightbox(t *testing.T) {
+	urlOnly := "https://cdn.example/large-comment-2048.jpg"
+	imgCol := color.NRGBA{30, 190, 120, 255}
+	comments := []provider.VideoComment{{
+		ID:     "cm-url-only",
+		Author: "Poster",
+		Body:   "Large attachment without separate FullURL",
+		Images: []provider.CommentImage{
+			{URL: urlOnly, Width: 2048, Height: 1152},
+		},
+	}}
+	detailItem := provider.MediaItem{
+		Ref:          provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "v-url-only"},
+		Title:        "URL Only Comment Video",
+		VideoDetails: &provider.VideoDetails{Discussion: comments},
+	}
+	sess := &relatedTestSession{
+		details:    map[string]provider.MediaItem{"v-url-only": detailItem},
+		comments:   comments,
+		artworkErr: map[string]error{urlOnly: fmt.Errorf("exceeds 1024px artwork limit")},
+		backdrops:  map[string]image.Image{urlOnly: solidTestRect(2048, 1152, imgCol)},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.VideoDetail})
+	view.videoDetail = videoDetailState{
+		seed: detailItem,
+		item: detailItem,
+		tab:  videoDetailComments,
+	}
+	view.NotifyVideoDetail()
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	waitDrain(t, drain, func() bool {
+		return view.Catalog.BackdropArtwork(urlOnly) != nil
+	})
+	tester.Frame()
+
+	// Must have fetched via LoadCatalogBackdrop rather than LoadCatalogArtwork.
+	sess.mu.Lock()
+	for _, req := range sess.artworkReqs {
+		if req == urlOnly {
+			sess.mu.Unlock()
+			t.Fatalf("URL-only comment image %q unexpectedly requested via LoadCatalogArtwork", urlOnly)
+		}
+	}
+	sess.mu.Unlock()
+
+	// Open fullscreen lightbox and verify the 2048px image renders via backdrop loader.
+	view.openCommentLightbox(comments[0].Images, 0, videoCommentImageFocus("cm-url-only", 0))
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	img := tester.Image()
+	if got := img.RGBAAt(960, 540); got.G < 160 || got.R > 80 {
+		t.Fatalf("expected URL-only lightbox image at center (960, 540), got %+v", got)
+	}
+}
+
+func TestPlayerChaptersPreviewSuppressesRelatedPeekOverlap(t *testing.T) {
+	related := makeRelatedItems("demo", 4)
+	sess := &relatedTestSession{
+		chapters: []provider.PlaybackChapter{
+			{Title: "Opening Scene", Start: 0},
+			{Title: "Main Arc", Start: 120},
+		},
+	}
+	view, state, _, drain := setupRelatedTestEnv(t, sess)
+	state.Push(app.Route{Page: app.Player})
+	mainItem := provider.MediaItem{
+		Ref:          provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "chap-video"},
+		Title:        "Chaptered Video",
+		VideoDetails: &provider.VideoDetails{Related: related},
+	}
+	view.player = playbackView{items: []playbackItem{{item: mainItem}}, visible: true}
+	view.startPlaybackItem(0, nil)
+	waitDrain(t, drain, func() bool { return !view.Playback.State().Loading })
+
+	// Focused on transport controls: related peek is shown and controls are raised (bottom=226).
+	state.Focus = playerToggle
+	view.NotifyPlayback()
+	tester := ui.NewTester(view.Render, 1920, 1080)
+	tester.Frame()
+	if !view.player.canShowRelatedTray(view, view.Playback.State(), false) {
+		t.Fatal("expected related tray eligible when focused on playerToggle")
+	}
+	raisedSpeedRect, ok := tester.Find("1.0x")
+	if !ok {
+		t.Fatal("expected playback speed label '1.0x' in raised controls")
+	}
+	if raisedSpeedRect.Y > 860 {
+		t.Fatalf("expected raised controls above y=860 when related peek is active, got speed rect=%+v", raisedSpeedRect)
+	}
+
+	// Moving Up to timeline shows chapter previews: related tray & peek must be
+	// suppressed so controls drop to bottom=68 and never overlap chapters at bottom=237.
+	view.dispatchMove(app.Up)
+	tester.Frame()
+	tester.Advance(500 * time.Millisecond)
+	tester.Frame()
+	if state.Focus != playerTimeline {
+		t.Fatalf("focus = %q, want %q", state.Focus, playerTimeline)
+	}
+	if !view.player.showingChapters(view, view.Playback.State(), false) {
+		t.Fatal("expected showingChapters=true when focused on playerTimeline")
+	}
+	if view.player.canShowRelatedTray(view, view.Playback.State(), false) {
+		t.Fatal("expected canShowRelatedTray=false while timeline chapter previews are visible")
+	}
+	loweredSpeedRect, ok := tester.Find("1.0x")
+	if !ok {
+		t.Fatal("expected playback speed label '1.0x' in lowered controls")
+	}
+	if loweredSpeedRect.Y <= raisedSpeedRect.Y+100 {
+		t.Fatalf("expected controls to drop when chapter previews appear: raised=%+v lowered=%+v", raisedSpeedRect, loweredSpeedRect)
+	}
+	chapRect, ok := tester.Find("Opening Scene")
+	if !ok {
+		t.Fatal("expected chapter preview title 'Opening Scene' visible")
+	}
+	if chapRect.Y+chapRect.H > loweredSpeedRect.Y {
+		t.Fatalf("chapter preview %+v overlaps lowered HUD controls %+v", chapRect, loweredSpeedRect)
 	}
 }
