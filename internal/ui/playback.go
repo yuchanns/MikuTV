@@ -254,7 +254,9 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 		}
 		row := playbackItem{item: item, partID: segment.PartID, label: segment.Title, status: segment.Status, locked: segment.Locked}
 		if segment.Ref != nil && *segment.Ref != item.Ref {
-			row.item = provider.MediaItem{Ref: *segment.Ref, Title: segment.Title, DurationSeconds: segment.DurationSeconds}
+			row.item = provider.MediaItem{Ref: *segment.Ref, Title: segment.Title, CoverURL: segment.CoverURL, DurationSeconds: segment.DurationSeconds}
+		} else if segment.CoverURL != "" {
+			row.item.CoverURL = segment.CoverURL
 		}
 		matched := false
 		switch {
@@ -448,27 +450,49 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 			}
 			for i := range s.items {
 				if s.items[i].item.Ref == metadata.Ref {
-					if metadata.Ref.Kind == provider.Live {
-						if metadata.Views == nil {
-							metadata.Views = s.items[i].item.Views
+					updated := metadata
+					if updated.Ref.Kind == provider.Live {
+						if updated.Views == nil {
+							updated.Views = s.items[i].item.Views
 						}
-						if metadata.CoverURL == "" {
-							metadata.CoverURL = s.items[i].item.CoverURL
+						if updated.CoverURL == "" {
+							updated.CoverURL = s.items[i].item.CoverURL
 						}
-						if metadata.BackdropURL == "" {
-							metadata.BackdropURL = s.items[i].item.BackdropURL
+						if updated.BackdropURL == "" {
+							updated.BackdropURL = s.items[i].item.BackdropURL
 						}
-						if metadata.Creator == nil {
-							metadata.Creator = s.items[i].item.Creator
+						if updated.Creator == nil {
+							updated.Creator = s.items[i].item.Creator
+						}
+					} else if s.items[i].partID != "" {
+						if segCover := segmentCoverFor(metadata.VideoDetails, updated.Ref, s.items[i].partID); segCover != "" {
+							updated.CoverURL = segCover
+						} else if prev := s.items[i].item.CoverURL; prev != "" && (len(s.items) > 1 || updated.CoverURL == "") {
+							updated.CoverURL = prev
 						}
 					}
-					s.items[i].item = metadata
+					s.items[i].item = updated
 				}
 			}
 			s.discussion.item = metadata
 		}
 		v.NotifyPlayback()
 	})
+}
+
+func segmentCoverFor(detail *provider.VideoDetails, ref provider.MediaRef, partID string) string {
+	if detail == nil || partID == "" {
+		return ""
+	}
+	for _, seg := range detail.Segments {
+		if seg.CoverURL == "" || seg.PartID != partID {
+			continue
+		}
+		if seg.Ref == nil || *seg.Ref == ref {
+			return seg.CoverURL
+		}
+	}
+	return ""
 }
 
 func playbackCanSwitchMediaKind(state app.PlaybackState, liveMode bool) bool {

@@ -151,6 +151,7 @@ const (
 
 type VideoSegment struct {
 	Title           string    `json:"title"`
+	CoverURL        string    `json:"coverURL,omitempty"`
 	DurationSeconds *int64    `json:"durationSeconds,omitempty"`
 	Ref             *MediaRef `json:"ref,omitempty"`
 	PartID          string    `json:"partID,omitempty"`

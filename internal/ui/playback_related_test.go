@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -1326,5 +1327,47 @@ func TestPlaybackEpisodesExactPartBeatsEmptyPartInBothOrders(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestPlaybackEpisodesCoverURLAndShelfPreload(t *testing.T) {
+	baseRef := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "bv1"}
+	ep2Ref := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "bv2"}
+	item := provider.MediaItem{Ref: baseRef, Title: "Main", CoverURL: "https://img.example/main.jpg"}
+
+	// Collection propagates each episode's CoverURL onto other refs.
+	colSegs := []provider.VideoSegment{
+		{Title: "EP 1", CoverURL: "https://img.example/ep1.jpg", Ref: &baseRef},
+		{Title: "EP 2", CoverURL: "https://img.example/ep2.jpg", Ref: &ep2Ref},
+	}
+	colItems, sel := playbackEpisodes(item, colSegs, baseRef, "", -1, 0)
+	if sel != 0 || len(colItems) != 2 || colItems[0].item.CoverURL != "https://img.example/ep1.jpg" || colItems[1].item.CoverURL != "https://img.example/ep2.jpg" {
+		t.Fatalf("collection playbackEpisodes covers = %+v (sel=%d)", colItems, sel)
+	}
+
+	// Parts use per-part CoverURL when present and fall back to item.CoverURL when absent.
+	partSegs := []provider.VideoSegment{
+		{Title: "P1", CoverURL: "https://img.example/p1.jpg", PartID: "1"},
+		{Title: "P2", PartID: "2"},
+	}
+	partItems, _ := playbackEpisodes(item, partSegs, baseRef, "1", -1, 0)
+	if len(partItems) != 2 || partItems[0].item.CoverURL != "https://img.example/p1.jpg" || partItems[1].item.CoverURL != "https://img.example/main.jpg" {
+		t.Fatalf("parts playbackEpisodes covers = %+v", partItems)
+	}
+
+	// appendRelatedArtwork tracks horizontal episode focus beyond the initial window.
+	var many []playbackItem
+	for i := range 20 {
+		ref := provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: fmt.Sprintf("bv%d", i+1)}
+		many = append(many, playbackItem{item: provider.MediaItem{
+			Ref:      ref,
+			Title:    fmt.Sprintf("EP %d", i+1),
+			CoverURL: fmt.Sprintf("https://img.example/ep%d.jpg", i+1),
+		}})
+	}
+	pv := playbackView{items: many, index: 0, relatedOpen: true, relatedEpisodeIndex: 12}
+	urls := pv.appendRelatedArtwork(nil)
+	if !slices.Contains(urls, "https://img.example/ep13.jpg") || !slices.Contains(urls, "https://img.example/ep15.jpg") {
+		t.Fatalf("appendRelatedArtwork did not include focused/ahead episode covers: %v", urls)
 	}
 }

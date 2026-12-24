@@ -271,9 +271,16 @@ func (s *playbackView) appendRelatedArtwork(images []string) []string {
 	if s.hasEpisodeShelf() {
 		start := max(0, s.index)
 		if s.relatedOpen {
-			start = max(0, min(s.relatedEpisodeIndex-2, len(s.items)-8))
+			start = max(0, min(s.relatedEpisodeIndex-2, len(s.items)-10))
+			if s.relatedEpisodeScroll != nil {
+				stride := relatedEpisodeCardW + relatedEpisodeCardGap
+				scrollStart := max(0, int((s.relatedEpisodeScroll.X()-relatedSideMargin)/stride)-1)
+				if scrollStart > start {
+					start = min(scrollStart, max(0, len(s.items)-10))
+				}
+			}
 		}
-		end := min(len(s.items), start+8)
+		end := min(len(s.items), start+10)
 		for i := start; i < end; i++ {
 			if cov := s.items[i].item.CoverURL; cov != "" {
 				images = append(images, cov)
@@ -739,6 +746,15 @@ func (p *PageContext) renderRelatedEpisodeShelf(related []provider.MediaItem, an
 			})
 		})
 	})
+
+	// Preload artwork as the horizontal episode shelf scrolls across cards.
+	ui.Watch(func() int {
+		return int(epScroll.X() / stride)
+	}, func(_, _ int) {
+		if p.active && s.relatedOpen {
+			v.prepareRelatedArtwork()
+		}
+	})
 }
 
 func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, related []provider.MediaItem) {
@@ -774,6 +790,7 @@ func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, rela
 				s.relatedEpisodeIndex = next
 				s.scrollRelatedEpisode(next, p.Width)
 				v.moveFocus(playerRelatedEpisodeID(next), app.Left, false)
+				v.prepareRelatedArtwork()
 			}
 			return true
 		case app.Right:
@@ -782,6 +799,7 @@ func (p *PageContext) renderRelatedEpisodeButton(row playbackItem, idx int, rela
 				s.relatedEpisodeIndex = next
 				s.scrollRelatedEpisode(next, p.Width)
 				v.moveFocus(playerRelatedEpisodeID(next), app.Right, false)
+				v.prepareRelatedArtwork()
 			}
 			return true
 		case app.Up:
@@ -1000,6 +1018,7 @@ func (p *PageContext) renderRelatedGridCard(
 				s.scrollRelatedToTop()
 				s.scrollRelatedEpisode(epIdx, p.Width)
 				v.moveFocus(playerRelatedEpisodeID(epIdx), app.Up, false)
+				v.prepareRelatedArtwork()
 				return true
 			}
 			s.closeRelatedTray(v, s.relatedReturnFocus)

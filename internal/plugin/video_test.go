@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"image"
+	"net/http"
 	"testing"
 
 	"github.com/yuchanns/MikuTV/internal/provider"
@@ -112,5 +113,44 @@ func TestGIFDecoderRegisteredInPluginPackage(t *testing.T) {
 	}
 	if format != "gif" || decoded.Bounds().Dx() != 1 || decoded.Bounds().Dy() != 1 {
 		t.Fatalf("decoded gif format=%q bounds=%v", format, decoded.Bounds())
+	}
+}
+
+func TestOwnVideoSegmentCoverURLSanitization(t *testing.T) {
+	sess := &Session{entryID: "entry-1", source: &Source{}}
+	ref := provider.MediaRef{Kind: provider.Video, ID: "BV1demo"}
+	detail := &provider.VideoDetails{
+		SegmentKind: provider.VideoCollection,
+		Segments: []provider.VideoSegment{
+			{Title: "EP 1", CoverURL: "https://i0.hdslb.com/bfs/archive/ep1.jpg@672w_378h_1c.jpg", Ref: &ref},
+			{Title: "EP 2", CoverURL: "http://insecure.example/ep2.jpg", PartID: "2"},
+			{Title: "EP 3", CoverURL: "javascript:alert(1)", PartID: "3"},
+		},
+	}
+	if err := sess.ownVideoSections(detail); err != nil {
+		t.Fatalf("ownVideoSections: %v", err)
+	}
+	if detail.Segments[0].CoverURL != "https://i0.hdslb.com/bfs/archive/ep1.jpg@672w_378h_1c.jpg" {
+		t.Fatalf("valid CoverURL = %q", detail.Segments[0].CoverURL)
+	}
+	if detail.Segments[0].Ref.EntryID != "entry-1" {
+		t.Fatalf("Ref.EntryID = %q, want entry-1", detail.Segments[0].Ref.EntryID)
+	}
+	if detail.Segments[1].CoverURL != "" || detail.Segments[2].CoverURL != "" {
+		t.Fatalf("disallowed segment CoverURLs not stripped: %q, %q", detail.Segments[1].CoverURL, detail.Segments[2].CoverURL)
+	}
+
+	plan := &provider.PlaybackPlan{
+		Access: provider.VideoAccessRestricted,
+		Episodes: []provider.VideoSegment{
+			{Title: "P1", CoverURL: "https://i1.hdslb.com/bfs/archive/p1.jpg", PartID: "1"},
+			{Title: "P2", CoverURL: "http://blocked.example/p2.jpg", PartID: "2"},
+		},
+	}
+	if !sess.ownPlaybackPlan(plan, provider.PlaybackRequest{}, func(*http.Request) error { return nil }) {
+		t.Fatal("ownPlaybackPlan rejected valid episodes")
+	}
+	if plan.Episodes[0].CoverURL != "https://i1.hdslb.com/bfs/archive/p1.jpg" || plan.Episodes[1].CoverURL != "" {
+		t.Fatalf("plan.Episodes covers = %q, %q", plan.Episodes[0].CoverURL, plan.Episodes[1].CoverURL)
 	}
 }
