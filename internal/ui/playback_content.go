@@ -417,15 +417,23 @@ func (p *PageContext) playbackTextLayers(state app.PlaybackState) {
 				top := offsetY + float32(frame.Y)*scale
 				w := float32(frame.Image.Bounds().Dx()) * scale
 				h := float32(frame.Image.Bounds().Dy()) * scale
-				// Lift bottom-aligned PGS subtitles above the playback HUD when visible.
-				hudReserve := float32(0)
-				if s.visible {
-					hudReserve = 196
-				} else if s.trick.hudVisible(c.Now()) {
-					hudReserve = 152
-				}
-				if hudReserve > 0 && top+h > p.Height-hudReserve && top > p.Height*0.5 {
-					top = max(offsetY, p.Height-hudReserve-h)
+				// Reposition bottom-aligned PGS subtitles to top band while related grid is open,
+				// or lift them above the playback HUD when visible.
+				if s.relatedOpen && top > p.Height*0.45 {
+					top = max(offsetY, 96)
+				} else {
+					hudReserve := float32(0)
+					if s.visible {
+						hudReserve = 196
+						if s.canShowRelatedTray(p.host, state, isLivePlayback(state, s.current())) {
+							hudReserve = peekHUDReserve
+						}
+					} else if s.trick.hudVisible(c.Now()) {
+						hudReserve = 152
+					}
+					if hudReserve > 0 && top+h > p.Height-hudReserve && top > p.Height*0.5 {
+						top = max(offsetY, p.Height-hudReserve-h)
+					}
 				}
 				ui.Image(bmp).Fit(ui.Contain).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(left), mygostyle.Top(top), mygostyle.Width(w), mygostyle.Height(h))
 			}
@@ -436,9 +444,18 @@ func (p *PageContext) playbackTextLayers(state app.PlaybackState) {
 				if cue.End <= state.Position {
 					continue
 				}
+				if s.relatedOpen {
+					ui.Column().Key("player-subtitle-top").Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Left(p.Width*0.17), mygostyle.Right(p.Width*0.17), mygostyle.Top(96), mygostyle.Align(mygostyle.Center)).Children(func() {
+						ui.Text(cue.Text).Style(mygostyle.Padding(6, 12), mygostyle.Radius(5), mygostyle.FontSize(30), mygostyle.FontWeight(550), mygostyle.TextColor(paint(colors.Playback.Subtitle)), mygostyle.Background(withAlpha(colors.Playback.SubtitleOutline, 0xc0)))
+					})
+					break
+				}
 				bottom := float32(73)
 				if s.visible {
 					bottom = 212
+					if s.canShowRelatedTray(p.host, state, isLivePlayback(state, s.current())) {
+						bottom = peekHUDReserve
+					}
 				} else if s.trick.hudVisible(c.Now()) {
 					bottom = 168
 				}

@@ -151,6 +151,7 @@ const (
 
 type VideoSegment struct {
 	Title           string    `json:"title"`
+	CoverURL        string    `json:"coverURL,omitempty"`
 	DurationSeconds *int64    `json:"durationSeconds,omitempty"`
 	Ref             *MediaRef `json:"ref,omitempty"`
 	PartID          string    `json:"partID,omitempty"`
@@ -160,12 +161,20 @@ type VideoSegment struct {
 	Status          string    `json:"status,omitempty"`
 }
 
+type CommentImage struct {
+	URL     string `json:"url"`
+	FullURL string `json:"fullURL,omitempty"`
+	Width   int    `json:"width,omitempty"`
+	Height  int    `json:"height,omitempty"`
+}
+
 type VideoComment struct {
 	ID            string         `json:"id"`
 	Author        string         `json:"author,omitempty"`
 	ReplyToAuthor string         `json:"replyToAuthor,omitempty"`
 	AvatarURL     string         `json:"avatarURL,omitempty"`
 	Body          string         `json:"body"`
+	Images        []CommentImage `json:"images,omitempty"`
 	PublishedAt   int64          `json:"publishedAt,omitempty"`
 	Location      string         `json:"location,omitempty"`
 	Likes         *int64         `json:"likes,omitempty"`

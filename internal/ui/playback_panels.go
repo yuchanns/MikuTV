@@ -19,6 +19,7 @@ func (s *playbackView) openPanel(v *View, panel app.FocusID) {
 	if panel == playerLine && v.Playback != nil && v.Playback.State().Failure != "" {
 		returnFocus = playerStatusLine
 	}
+	s.relatedOpen = false
 	s.panel, s.returnFocus, s.panelScroll = panel, returnFocus, ui.NewScrollState()
 	s.controlFocus = ""
 	state := app.PlaybackState{}

@@ -14,7 +14,7 @@ MikuTV discovers plugins on GitHub via topic **`mikutv-plugin`** (or direct `own
 | **Release Asset** | Publish a GitHub Release with an asset named exactly **`plugin.zip`** (max 8 MiB). |
 | **Version Alignment** | Release tag must match `v<version>` in `plugin.json` (e.g. tag `v1.0.0` ↔ `"version": "1.0.0"`, strict canonical semver). |
 | **Archive Hygiene** | All files live at the archive root (`plugin.json` at root, NOT wrapped inside a top-level folder). No symlinks, no backslashes, no control chars, no case-insensitive duplicate paths. |
-| **Manifest Integrity** | Strict JSON decoding (`DisallowUnknownFields`). Unknown keys fail validation immediately. |
+| **Manifest Integrity** | Single-value JSON decoding; required fields and types are validated while unknown fields are ignored for forward compatibility. |
 | **Integrity & Ownership** | Host records SHA-256 digest and binds `plugin.json` `id` to its source repository on install. Updates cannot change `kind`. |
 
 ### Common `plugin.json` Header Fields
@@ -317,7 +317,7 @@ jobs:
    - Theme schema & contrast rules: `internal/theme/theme.go`, `internal/theme/parse.go`
    - UI locale baseline keys: `internal/ui/assets/labels.en.json`
 2. **Scaffold the repository**: keep `plugin.json`, `LICENSE`, and `.js`/`.json` files at the root (only pure JS, `fetch`, and `host.*` are available inside `moejs`), and add `plugin.zip` and `SHA256SUMS.txt` to `.gitignore`.
-3. **Validate with MikuTV's Go loader**: run a Go test against `github.com/yuchanns/MikuTV/internal/plugin` calling `plugin.InspectPackage` along with `plugin.Open` (`source`), `plugin.OpenTheme` (`theme`), or `plugin.OpenLocale` (`locale`) to confirm zero unknown fields, valid host allowlist, contrast/locale rules, and declared exports; cover JS exports with mocked HTTP fixtures.
+3. **Validate with MikuTV's Go loader**: run a Go test against `github.com/yuchanns/MikuTV/internal/plugin` calling `plugin.InspectPackage` along with `plugin.Open` (`source`), `plugin.OpenTheme` (`theme`), or `plugin.OpenLocale` (`locale`) to confirm valid manifest fields, host allowlist, contrast/locale rules, and declared exports; cover JS exports with mocked HTTP fixtures.
 4. **Tag and publish**: bump `version` in `plugin.json`, push to `main`, and push the matching tag:
    ```bash
    git tag -a v1.0.0 -m "Release v1.0.0"

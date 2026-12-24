@@ -52,6 +52,9 @@ func (v *View) modalStyle(route app.Route) modalPresentation {
 }
 
 func (v *View) modalBlur(route app.Route) float32 {
+	if v != nil && v.commentLightbox != nil {
+		return framelessBlurRadius
+	}
 	reg, ok := v.Pages.components[route]
 	if !ok || !reg.Policy.Modal {
 		return 0

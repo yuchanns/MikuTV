@@ -177,6 +177,7 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 			track.Label = strings.TrimSpace(track.Label)
 			track.Language = strings.TrimSpace(track.Language)
 			track.Codec = strings.TrimSpace(track.Codec)
+			track.Channels = provider.SanitizeAudioChannels(track.Channels)
 			if track.ID == "" || len(track.ID) > 128 || track.Label == "" || len(track.Label) > 128 || track.Bandwidth < 0 {
 				return false
 			}
@@ -243,8 +244,11 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 			if !s.ownPlaybackResource(&stream.Video.Resource, allow) || !validDASHTrack(stream.Video, true) {
 				return false
 			}
-			if stream.Audio != nil && (!validDASHTrack(*stream.Audio, false) || !s.ownPlaybackResource(&stream.Audio.Resource, allow)) {
-				return false
+			if stream.Audio != nil {
+				if !validDASHTrack(*stream.Audio, false) || !s.ownPlaybackResource(&stream.Audio.Resource, allow) {
+					return false
+				}
+				stream.Audio.Channels = provider.SanitizeAudioChannels(stream.Audio.Channels)
 			}
 			seenAudio := make(map[string]bool, len(stream.AudioTracks))
 			audioTracks := stream.AudioTracks[:0]
@@ -272,6 +276,7 @@ func (s *Session) ownPlaybackPlan(plan *provider.PlaybackPlan, request provider.
 				if len(track.Language) > 64 {
 					track.Language = track.Language[:64]
 				}
+				track.Channels = provider.SanitizeAudioChannels(track.Channels)
 				audioTracks = append(audioTracks, track)
 			}
 			stream.AudioTracks = audioTracks

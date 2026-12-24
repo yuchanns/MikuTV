@@ -123,7 +123,7 @@ func (v *View) canPlaybackTrick(state app.PlaybackState) bool {
 	if state.Resolution.Plan.Access == provider.VideoAccessRestricted {
 		return false
 	}
-	return !playbackBlocking(state) && !s.content.overlay() && s.panel == ""
+	return !playbackBlocking(state) && !s.content.overlay() && s.panel == "" && !s.relatedOpen
 }
 
 func (v *View) handlePlaybackTrickKey(event ui.KeyEvent) bool {

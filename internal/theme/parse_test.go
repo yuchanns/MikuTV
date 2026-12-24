@@ -58,9 +58,9 @@ func TestParseSparseThemeAndStrictValidation(t *testing.T) {
 		t.Fatalf("expected ErrInvalidTheme for empty colors, got %v", err)
 	}
 
-	// 3. Reject unknown field (no silent typos).
-	if _, err := Parse("typo", "Typo", []byte(`{"schemaVersion":1,"base":"mikutv-dark","appearance":"dark","colors":{"surface":{"canvass":"#000000"}}}`)); !errors.Is(err, ErrInvalidTheme) {
-		t.Fatalf("expected ErrInvalidTheme for unknown field, got %v", err)
+	// 3. Ignore unknown forward-compatible fields cleanly.
+	if _, err := Parse("future", "Future", []byte(`{"schemaVersion":1,"base":"mikutv-dark","appearance":"dark","futureField":true,"colors":{"surface":{"canvas":"#0E0B1A","futureColor":"#112233"}}}`)); err != nil {
+		t.Fatalf("expected unknown fields to be ignored, got %v", err)
 	}
 
 	// 4. Reject explicit null.

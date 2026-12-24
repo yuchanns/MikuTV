@@ -123,11 +123,42 @@ func (d *videoDiscussionState) morePage() int {
 	return d.nextHot
 }
 
-func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDetails) []string {
+func commentImageThumbSource(img provider.CommentImage) (location string, backdrop bool) {
+	if img.URL != "" && img.FullURL != "" && img.FullURL != img.URL {
+		return img.URL, false
+	}
+	if loc := commentImageBackdropLocation(img); loc != "" {
+		return loc, true
+	}
+	return "", false
+}
+
+func appendCommentArtwork(covers []string, comment provider.VideoComment) []string {
+	if comment.AvatarURL != "" {
+		covers = append(covers, comment.AvatarURL)
+	}
+	for _, img := range comment.Images {
+		if loc, backdrop := commentImageThumbSource(img); loc != "" && !backdrop {
+			covers = append(covers, loc)
+		}
+	}
+	return covers
+}
+
+func appendCommentBackdrops(backdrops []string, comment provider.VideoComment) []string {
+	for _, img := range comment.Images {
+		if loc, backdrop := commentImageThumbSource(img); loc != "" && backdrop {
+			backdrops = append(backdrops, loc)
+		}
+	}
+	return backdrops
+}
+
+func (d *videoDiscussionState) visibleComments(info *provider.VideoDetails) (root *provider.VideoComment, slice []provider.VideoComment) {
 	items := d.list(info)
 	first, last, prefix := d.listVisFirst, d.listVisLast, 0
 	if d.root != nil {
-		covers = append(covers, d.root.AvatarURL)
+		root = d.root
 		items = d.replies
 		first, last, prefix = d.threadVisFirst, d.threadVisLast, 1
 	}
@@ -136,12 +167,63 @@ func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDeta
 	}
 	first = min(len(items), max(0, first-prefix-2))
 	last = min(len(items), max(first, last-prefix+3))
-	for _, item := range items[first:last] {
-		if item.AvatarURL != "" {
-			covers = append(covers, item.AvatarURL)
-		}
+	return root, items[first:last]
+}
+
+func (d *videoDiscussionState) artwork(covers []string, info *provider.VideoDetails) []string {
+	root, visible := d.visibleComments(info)
+	if root != nil {
+		covers = appendCommentArtwork(covers, *root)
+	}
+	for _, item := range visible {
+		covers = appendCommentArtwork(covers, item)
 	}
 	return covers
+}
+
+func (d *videoDiscussionState) backdrops(backdrops []string, info *provider.VideoDetails) []string {
+	root, visible := d.visibleComments(info)
+	if root != nil {
+		backdrops = appendCommentBackdrops(backdrops, *root)
+	}
+	for _, item := range visible {
+		backdrops = appendCommentBackdrops(backdrops, item)
+	}
+	return backdrops
+}
+
+func (v *View) prepareDiscussionArtwork(d *videoDiscussionState, info *provider.VideoDetails) {
+	if v == nil || v.Catalog == nil || d == nil {
+		return
+	}
+	var covers []string
+	if v.State != nil && v.State.Page == app.VideoDetail {
+		item := v.videoDetail.item
+		if item.CoverURL != "" {
+			covers = append(covers, item.CoverURL)
+		}
+		for _, creator := range item.DetailCreators() {
+			if creator.AvatarURL != "" {
+				covers = append(covers, creator.AvatarURL)
+			}
+		}
+	} else if v.State != nil && v.State.Page == app.Player {
+		cur := v.player.current()
+		if cur.item.CoverURL != "" {
+			covers = append(covers, cur.item.CoverURL)
+		}
+		if cur.item.Creator != nil && cur.item.Creator.AvatarURL != "" {
+			covers = append(covers, cur.item.Creator.AvatarURL)
+		}
+	}
+	covers = d.artwork(covers, info)
+	commentBackdrops := d.backdrops(nil, info)
+	if len(covers) > 0 || len(commentBackdrops) > 0 {
+		v.Catalog.PrepareArtworkWithBackdrops(covers, commentBackdrops)
+	}
+	if backdrops := v.lightboxBackdropURLs(); len(backdrops) > 0 {
+		v.Catalog.PrepareBackdrops(backdrops)
+	}
 }
 
 func (d *videoDiscussionState) firstFocus(canRead bool, info *provider.VideoDetails) app.FocusID {
@@ -408,7 +490,7 @@ func (p *PageContext) videoDiscussionHeader(d *videoDiscussionState, info *provi
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
 	ui.Column().Style(style.Width(style.Fill), style.Padding(36, 32, 0, 32), style.Background(fill)).Children(func() {
 		if d.root != nil {
-			p.videoDiscussionThreadHeader(d.root.ReplyCount)
+			p.videoDiscussionThreadHeader(d)
 		} else {
 			ui.Row().Style(style.Width(style.Fill), style.Height(44), style.Padding(0, 0, 0, layout.headerTitleX), style.Gap(layout.headerCountGap), style.Align(style.Center)).Children(func() {
 				ui.Text(text.Comments).Style(style.FontSize(30), style.FontWeight(550), style.TextColor(paint(colors.Text.Primary)), style.Y(layout.headerTitleY)).
@@ -432,9 +514,13 @@ func (p *PageContext) videoDiscussionHeader(d *videoDiscussionState, info *provi
 	ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Background(paint(colors.Border.Subtle)))
 }
 
-func (p *PageContext) videoDiscussionThreadHeader(count *int64) {
+func (p *PageContext) videoDiscussionThreadHeader(d *videoDiscussionState) {
 	const padding, iconSize, gap = 7, 22, 8
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
+	var count *int64
+	if d != nil && d.root != nil {
+		count = d.root.ReplyCount
+	}
 	labelInk := p.animateFocusColor(func() style.Color {
 		th := p.currentTheme()
 		if p.isFocused(videoDiscussionBack) {
@@ -449,7 +535,13 @@ func (p *PageContext) videoDiscussionThreadHeader(count *int64) {
 				style.BorderWidth(0), style.BorderColor(style.Transparent),
 				style.Background(style.Transparent), style.TextColor(labelInk.Get),
 			).OnClick(func() { p.dispatch(p.host.closeVideoThread) })
-		p.bind(button, videoDiscussionBack, videoDiscussionRegion)
+		p.bindDirection(button, videoDiscussionBack, videoDiscussionRegion, func(direction app.Direction) bool {
+			if direction == app.Down && d != nil && d.root != nil && len(d.root.Images) > 0 {
+				p.host.moveFocus(videoCommentImageFocus(d.root.ID, 0), direction, true)
+				return true
+			}
+			return false
+		})
 		button.Children(func() {
 			ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
 				ui.Icon(p.Assets.Icon("detail/back")).Style(style.Width(iconSize), style.Height(iconSize), style.TextColor(func() style.Color {
@@ -578,8 +670,11 @@ func (p *PageContext) videoDiscussionRows(d *videoDiscussionState, info *provide
 		}
 	}).Keep(func() []int {
 		focus := p.host.focusSig.Get()
+		if d.root != nil && commentFocusBelongsTo(focus, d.root.ID) {
+			return []int{0}
+		}
 		for i, comment := range rows {
-			if focus == videoCommentFocus(comment.ID) {
+			if commentFocusBelongsTo(focus, comment.ID) {
 				return []int{i + prefix}
 			}
 		}
@@ -603,10 +698,14 @@ func (p *PageContext) videoDiscussionRows(d *videoDiscussionState, info *provide
 		return discWatchKey{focus: p.host.focusSig.Get(), bucket: int(scroll.Y() / 120)}
 	}, func(k discWatchKey, _ discWatchKey) {
 		f, l := list.Visible()
+		changed := f != *visFirst || l != *visLast
 		*visFirst, *visLast = f, l
+		if changed && p.active {
+			p.host.prepareDiscussionArtwork(d, info)
+		}
 		focusedIdx := -1
 		for i, comment := range rows {
-			if k.focus == videoCommentFocus(comment.ID) {
+			if commentFocusBelongsTo(k.focus, comment.ID) {
 				focusedIdx = i
 				if p.active && p.host.reveal {
 					list.ScrollTo(i+prefix, 0, focusScroll)
@@ -629,20 +728,21 @@ func (p *PageContext) videoDiscussionThreadRoot(d *videoDiscussionState, layout 
 		top = 18
 	}
 	rootID := d.root.ID
+	rootImages := len(d.root.Images)
 	ui.Column().Style(style.AlignSelf(style.Stretch), style.Margin(0, -28), style.Background(derived.subtleFill)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Padding(top, 28, 2, 28)).Children(func() {
 			ui.Text(text.RootComment).Style(style.FontSize(12), style.TextColor(paint(colors.Text.Muted)))
 			root := ui.Box().Style(
 				style.Width(style.Fill), style.Padding(14, 4, 23, 4), style.Radius(8),
 				style.Background(func() style.Color {
-					if p.videoCommentActionsFocused(rootID) {
+					if p.videoCommentActionsFocused(rootID, rootImages) {
 						return deriveColors(p.currentTheme()).subtleFill
 					}
 					return style.Transparent
 				}),
 			)
 			root.Children(func() {
-				p.videoCommentContent(*d.root, false, layout, func() { p.videoCommentActions(d, *d.root) })
+				p.videoCommentContent(*d.root, false, true, layout, func() { p.videoCommentActions(d, *d.root) })
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(7), style.Background(paint(colors.Surface.Canvas)))
@@ -656,18 +756,19 @@ func (p *PageContext) videoCommentRow(d *videoDiscussionState, comment provider.
 		top = 26
 	}
 	if d.root != nil && d.activeReply == comment.ID {
+		replyImages := len(comment.Images)
 		row := ui.Column().Key(comment.ID).Style(
 			style.AlignSelf(style.Stretch), style.Padding(top, layout.rowRight, 20, 16),
 			style.Margin(0, layout.rowRightMargin, 0, -16), style.Radius(12),
 			style.Background(func() style.Color {
-				if p.videoCommentActionsFocused(comment.ID) {
+				if p.videoCommentActionsFocused(comment.ID, replyImages) {
 					return deriveColors(p.currentTheme()).subtleFill
 				}
 				return style.Transparent
 			}),
 		)
 		row.Children(func() {
-			p.videoCommentContent(comment, false, layout, func() { p.videoCommentActions(d, comment) })
+			p.videoCommentContent(comment, false, false, layout, func() { p.videoCommentActions(d, comment) })
 		})
 		return
 	}
@@ -690,7 +791,11 @@ func (p *PageContext) videoCommentRow(d *videoDiscussionState, comment provider.
 				p.openVideoThread(comment)
 			} else {
 				d.activeReply = comment.ID
-				p.host.moveFocus(videoCommentReplyFocus(comment.ID), app.Down, true)
+				if len(comment.Images) > 0 {
+					p.host.moveFocus(videoCommentImageFocus(comment.ID, 0), app.Down, true)
+				} else {
+					p.host.moveFocus(videoCommentReplyFocus(comment.ID), app.Down, true)
+				}
 			}
 		})
 	})
@@ -725,11 +830,11 @@ func (p *PageContext) videoCommentRow(d *videoDiscussionState, comment provider.
 		return true
 	})
 	button.Children(func() {
-		p.videoCommentContent(comment, d.root == nil, layout, func() { p.videoCommentSummary(comment) })
+		p.videoCommentContent(comment, d.root == nil, false, layout, func() { p.videoCommentSummary(comment) })
 	})
 }
 
-func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview bool, layout videoDiscussionLayout, actions func()) {
+func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview, isRoot bool, layout videoDiscussionLayout, actions func()) {
 	colors := p.Theme.Colors
 	name := p.videoCommentAuthor(comment)
 	ui.Row().Style(style.Width(style.Fill), style.Gap(layout.avatarGap), style.Align(style.Start)).Children(func() {
@@ -751,8 +856,9 @@ func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview
 			if meta := p.videoCommentMeta(comment); meta != "" {
 				ui.Text(meta).Style(style.Margin(3, 0, 0, 0), style.FontSize(layout.metaSize), style.LineHeight(1.5), style.TextColor(paint(colors.Text.Muted)))
 			}
-			inlineTimestamp := !preview && p.videoCommentTimestamp(comment, layout.player)
-			if !inlineTimestamp {
+			hasBody := strings.TrimSpace(comment.Body) != "" || comment.ReplyToAuthor != ""
+			inlineTimestamp := hasBody && !preview && p.videoCommentTimestamp(comment, layout.player)
+			if hasBody && !inlineTimestamp {
 				bodyAttrs := []style.Attr{
 					style.Width(style.Fill), style.FontSize(layout.bodySize), style.FontWeight(400),
 					style.LineHeight(1.65), style.Margin(11, 0, 9, 0), style.TextColor(paint(colors.Text.Primary)),
@@ -762,8 +868,11 @@ func (p *PageContext) videoCommentContent(comment provider.VideoComment, preview
 				}
 				p.videoCommentText(comment).Style(bodyAttrs...)
 			}
-			if layout.player && !preview && !inlineTimestamp {
+			if layout.player && hasBody && !preview && !inlineTimestamp {
 				p.playbackCommentLinks(comment)
+			}
+			if len(comment.Images) > 0 {
+				p.videoCommentImages(comment, preview, isRoot, layout, hasBody)
 			}
 			actions()
 			if preview {
@@ -894,7 +1003,11 @@ func (p *PageContext) videoReplyPreview(comment provider.VideoComment, player bo
 					ui.Text(p.sourceCreatorMark()).Style(style.FontSize(10), style.Padding(0, 3), style.Radius(2), style.BorderWidth(1), style.BorderColor(withAlpha(colors.Accent.Primary, 0x88)), style.TextColor(paint(accent)))
 				}
 			})
-			ui.Text(reply.Body).Style(style.Width(style.Fill), style.FontSize(15), style.LineHeight(1.6), style.TextColor(paint(colors.Text.Muted)))
+			previewBody := reply.Body
+			if strings.TrimSpace(previewBody) == "" && len(reply.Images) > 0 {
+				previewBody = commentImagePlaceholder(p.langTagPeek())
+			}
+			ui.Text(previewBody).Style(style.Width(style.Fill), style.FontSize(15), style.LineHeight(1.6), style.TextColor(paint(colors.Text.Muted)))
 		})
 	}
 	if comment.ReplyCount != nil && *comment.ReplyCount > 0 {
@@ -906,4 +1019,188 @@ func (p *PageContext) videoReplyPreview(comment provider.VideoComment, player bo
 		}
 		ui.Textf(text.AllReplies, *comment.ReplyCount).Style(labelAttrs...)
 	}
+}
+
+func commentImagePlaceholder(lang string) string {
+	lower := strings.ToLower(lang)
+	switch {
+	case strings.HasPrefix(lower, "zh"):
+		return "[\u56fe\u7247]"
+	case strings.HasPrefix(lower, "ja"):
+		return "[\u753b\u50cf]"
+	default:
+		return "[Image]"
+	}
+}
+
+func commentImageTileSize(img provider.CommentImage, count int, player bool) (float32, float32) {
+	if count <= 1 {
+		maxW, maxH, minW, minH, defW, defH := float32(360), float32(220), float32(120), float32(90), float32(240), float32(150)
+		if player {
+			maxW, maxH, minW, minH, defW, defH = 290, 176, 100, 76, 208, 130
+		}
+		if img.Width <= 0 || img.Height <= 0 {
+			return defW, defH
+		}
+		ar := float32(img.Width) / float32(img.Height)
+		ar = min(max(ar, 0.55), 2.2)
+		w := maxW
+		h := w / ar
+		if h > maxH {
+			h = maxH
+			w = h * ar
+		}
+		if w < minW {
+			w = minW
+			h = min(maxH, w/ar)
+		}
+		if h < minH {
+			h = minH
+			w = min(maxW, h*ar)
+		}
+		return w, h
+	}
+	if count == 2 {
+		h, minW, maxW, defW := float32(136), float32(108), float32(236), float32(188)
+		if player {
+			h, minW, maxW, defW = 104, 96, 196, 148
+		}
+		if img.Width <= 0 || img.Height <= 0 {
+			return defW, h
+		}
+		ar := float32(img.Width) / float32(img.Height)
+		w := min(max(h*ar, minW), maxW)
+		return w, h
+	}
+	if player {
+		return 132, 94
+	}
+	return 176, 124
+}
+
+func (p *PageContext) videoCommentImages(comment provider.VideoComment, preview, isRoot bool, layout videoDiscussionLayout, hasBody bool) {
+	const maxCols = 3
+	gap := float32(10)
+	if layout.player {
+		gap = 8
+	}
+	topMargin := float32(4)
+	if !hasBody {
+		topMargin = 10
+	}
+	bottomMargin := float32(10)
+	if layout.player {
+		bottomMargin = 8
+	}
+	colors := p.Theme.Colors
+	placeholderBg := paint(colors.Surface.Raised)
+	images := comment.Images
+	ui.Column().Key("comment-images-"+comment.ID).Style(
+		style.Width(style.Fill),
+		style.Margin(topMargin, 0, bottomMargin, 0),
+		style.Gap(gap),
+	).Children(func() {
+		for rowStart := 0; rowStart < len(images); rowStart += maxCols {
+			rowEnd := min(len(images), rowStart+maxCols)
+			ui.Row().Style(style.Gap(gap), style.Align(style.Start)).Children(func() {
+				for idx := rowStart; idx < rowEnd; idx++ {
+					img := images[idx]
+					tileW, tileH := commentImageTileSize(img, len(images), layout.player)
+					url, useBackdrop := commentImageThumbSource(img)
+					imgMemo := ui.NewMemo(func() ui.ImageSource {
+						if p.host != nil && p.host.artworkSig != nil {
+							p.host.artworkSig.Get()
+						}
+						if bmp := p.catalogCover(url); bmp != nil {
+							return bmp
+						}
+						if useBackdrop {
+							if bmp := p.catalogBitmap(catalogImageKey{location: url, backdrop: true}); bmp != nil {
+								return bmp
+							}
+						}
+						return nil
+					})
+					renderInner := func() {
+						ui.Show(func() bool { return imgMemo.Get() != nil }, func() {
+							ui.Image(imgMemo).Fit(ui.Cover).Style(style.Width(style.Fill), style.Height(style.Fill))
+						})
+					}
+					if preview {
+						ui.Box().Key(fmt.Sprintf("comment-img-preview/%s/%d", comment.ID, idx)).Style(
+							style.Width(tileW), style.Height(tileH),
+							style.Radius(8), style.Overflow(style.Clip),
+							style.Background(placeholderBg),
+							style.NoShrink(true),
+						).Children(renderInner)
+						continue
+					}
+					id := videoCommentImageFocus(comment.ID, idx)
+					imageIdx := idx
+					row := imageIdx / maxCols
+					col := imageIdx % maxCols
+					btn := ui.Button("").Key(string(id)).Label(fmt.Sprintf("Image %d", idx+1)).Style(
+						style.Width(tileW), style.Height(tileH),
+						style.Padding(0), style.Radius(8), style.Overflow(style.Clip),
+						style.Background(placeholderBg),
+						style.NoShrink(true),
+						ui.Animate(&focusColorShadowTransition),
+						style.Dynamic(func() style.Attr {
+							th := p.currentTheme()
+							if p.isFocused(id) {
+								return style.Of(
+									style.BorderWidth(3),
+									style.BorderColor(paint(th.Colors.Focus.Ring)),
+									style.Shadow(style.BoxShadow{Y: 6, Blur: 24, Color: withAlpha(th.Colors.Overlay.Shadow, 0x66)}),
+								)
+							}
+							return style.Of(
+								style.BorderWidth(1),
+								style.BorderColor(paint(th.Colors.Border.Subtle)),
+							)
+						}),
+					).OnClick(func() {
+						p.dispatch(func() {
+							p.host.openCommentLightbox(comment.Images, imageIdx, id)
+						})
+					})
+					p.bindDirection(btn, id, videoDiscussionRegion, func(direction app.Direction) bool {
+						switch direction {
+						case app.Left:
+							if col > 0 {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx-1), direction, true)
+								return true
+							}
+						case app.Right:
+							if col+1 < maxCols && imageIdx+1 < len(images) {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx+1), direction, true)
+								return true
+							}
+						case app.Up:
+							if row > 0 {
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, imageIdx-maxCols), direction, true)
+								return true
+							}
+							if isRoot {
+								p.host.moveFocus(videoDiscussionBack, direction, true)
+								return true
+							}
+						case app.Down:
+							if (row+1)*maxCols < len(images) {
+								target := min(len(images)-1, imageIdx+maxCols)
+								p.host.moveFocus(videoCommentImageFocus(comment.ID, target), direction, true)
+								return true
+							}
+							if target := p.firstVideoCommentActionFocus(comment.ID); target != "" {
+								p.host.moveFocus(target, direction, true)
+								return true
+							}
+						}
+						return false
+					})
+					btn.Children(renderInner)
+				}
+			})
+		}
+	})
 }

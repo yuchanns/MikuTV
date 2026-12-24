@@ -42,13 +42,13 @@ func TestOpenLocaleAndMatchTag(t *testing.T) {
 		t.Fatalf("unexpected inspection: %+v", inspected)
 	}
 
-	// Reject unknown source fields in locale manifest.
-	badZip := buildTestPluginZip(t, map[string]string{
-		"plugin.json": `{"id":"bad-loc","name":"Bad","kind":"locale","version":"1.0.0","apiVersion":1,"minAppVersion":"0.1.0","language":"ja","locale":"locale.json","main":"index.js"}`,
+	// Ignore unknown forward-compatible fields in manifests cleanly.
+	extraZip := buildTestPluginZip(t, map[string]string{
+		"plugin.json": `{"id":"extra-loc","name":"Extra","kind":"locale","version":"1.0.0","apiVersion":1,"minAppVersion":"0.1.0","language":"ja","locale":"locale.json","futureField":"ignored"}`,
 		"locale.json": `{"Back":"戻る"}`,
 	})
-	if _, err := OpenLocale(badZip, "0.1.0"); err == nil {
-		t.Fatal("expected locale manifest with main field to fail")
+	if extraPkg, err := OpenLocale(extraZip, "0.1.0"); err != nil || extraPkg.Language() != "ja" {
+		t.Fatalf("expected locale manifest with unknown field to succeed, got pkg=%v err=%v", extraPkg, err)
 	}
 
 	// Verify BCP-47 normalization and matching.

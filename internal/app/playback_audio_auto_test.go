@@ -436,3 +436,128 @@ func (s *blockingReportSession) ReportPlayback(_ context.Context, report provide
 	s.delivered <- report
 	return nil
 }
+
+func TestPlaybackPreselectsRememberedAudioBeforeEngineOpen(t *testing.T) {
+	deliveries := make(chan func(), 16)
+	deliver := func() {
+		t.Helper()
+		select {
+		case fn := <-deliveries:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for playback delivery")
+		}
+	}
+
+	store := &trackMemoryStore{}
+	unresolved := provider.PlaybackTarget{Ref: provider.MediaRef{EntryID: "entry", Kind: provider.Series, ID: "show-preselect"}}
+	resolved := provider.PlaybackTarget{Ref: unresolved.Ref, PartID: "ep-1"}
+	_ = store.SavePlaybackTrackSelection("user", resolved, PlaybackTrackSelection{Audio: "2"})
+
+	source := &hlsPlanAudioSession{requests: make(chan provider.PlaybackRequest, 8), resolvedPart: "ep-1"}
+	cat := &Catalog{entryID: "entry", session: source, canReport: true}
+
+	var openCalls int
+	var rateCalls int
+	pb := NewPlayback(cat, player.Engine{
+		Open: func(string, float64) bool {
+			openCalls++
+			return true
+		},
+		Snapshot: func() player.Status { return player.Status{HasFrame: true, Duration: 300, Position: 0} },
+		SetRate: func(rate float64) {
+			if rate > 0 {
+				rateCalls++
+			}
+		},
+		Capabilities: func() player.Capabilities { return player.Capabilities{HDR: true, HEVC: true} },
+	}, store, func(fn func()) { deliveries <- fn }, func() {})
+	defer pb.Close()
+
+	pb.Start(unresolved, "user", true, nil)
+	deliver() // Initial resolve learns PartID="ep-1"; must NOT open engine on default track "1".
+	req1 := <-source.requests
+	if req1.PartID != "" || req1.AudioTrack != "" {
+		t.Fatalf("req1 = %+v, want empty PartID/AudioTrack", req1)
+	}
+	if openCalls != 0 || rateCalls != 0 {
+		t.Fatalf("engine started on default track before remembered audio resolved: openCalls=%d rateCalls=%d", openCalls, rateCalls)
+	}
+
+	deliver() // Second resolve delivers remembered AudioTrack="2" and opens engine ONCE.
+	req2 := <-source.requests
+	if req2.PartID != "ep-1" || req2.AudioTrack != "2" {
+		t.Fatalf("req2 = %+v, want PartID=ep-1 AudioTrack=2", req2)
+	}
+	if openCalls != 1 || rateCalls != 1 {
+		t.Fatalf("expected exactly 1 engine.Open and 1 SetRate on remembered track, got open=%d rate=%d", openCalls, rateCalls)
+	}
+	if pb.State().ActiveAudio != "2" {
+		t.Fatalf("ActiveAudio = %q, want 2", pb.State().ActiveAudio)
+	}
+}
+
+func TestPlaybackPreselectsRememberedAudioFallsBackOnError(t *testing.T) {
+	for _, mode := range []string{"error", "restricted"} {
+		t.Run(mode, func(t *testing.T) {
+			deliveries := make(chan func(), 16)
+			deliver := func() {
+				t.Helper()
+				select {
+				case fn := <-deliveries:
+					fn()
+				case <-time.After(5 * time.Second):
+					t.Fatal("timed out waiting for playback delivery")
+				}
+			}
+
+			store := &trackMemoryStore{}
+			unresolved := provider.PlaybackTarget{Ref: provider.MediaRef{EntryID: "entry", Kind: provider.Series, ID: "show-fallback"}}
+			resolved := provider.PlaybackTarget{Ref: unresolved.Ref, PartID: "ep-1"}
+			_ = store.SavePlaybackTrackSelection("user", resolved, PlaybackTrackSelection{Audio: "2"})
+
+			source := &hlsPlanAudioSession{requests: make(chan provider.PlaybackRequest, 8), resolvedPart: "ep-1"}
+			if mode == "error" {
+				source.failAudio = "2"
+			} else {
+				source.restrictAudio = "2"
+			}
+			cat := &Catalog{entryID: "entry", session: source, canReport: true}
+
+			var openCalls int
+			pb := NewPlayback(cat, player.Engine{
+				Open: func(string, float64) bool {
+					openCalls++
+					return true
+				},
+				Snapshot:     func() player.Status { return player.Status{HasFrame: true, Duration: 300, Position: 0} },
+				SetRate:      func(float64) {},
+				Capabilities: func() player.Capabilities { return player.Capabilities{HDR: true, HEVC: true} },
+			}, store, func(fn func()) { deliveries <- fn }, func() {})
+			defer pb.Close()
+
+			pb.Start(unresolved, "user", true, nil)
+			deliver() // Initial resolve succeeds on default track "1", then attempts remembered track "2".
+			<-source.requests
+			if openCalls != 0 {
+				t.Fatalf("engine opened prematurely before remembered audio attempt: openCalls=%d", openCalls)
+			}
+
+			deliver() // Remembered track "2" fails/is restricted; must fall back to already-opened default media.
+			req2 := <-source.requests
+			if req2.PartID != "ep-1" || req2.AudioTrack != "2" {
+				t.Fatalf("req2 = %+v, want PartID=ep-1 AudioTrack=2", req2)
+			}
+			if openCalls != 1 {
+				t.Fatalf("expected 1 engine.Open on fallback default track, got %d", openCalls)
+			}
+			st := pb.State()
+			if st.Failure != "" || st.Limit != "" {
+				t.Fatalf("unexpected playback failure/limit on fallback: failure=%q limit=%q", st.Failure, st.Limit)
+			}
+			if st.ActiveAudio != "1" || st.SelectedAudio != "" {
+				t.Fatalf("ActiveAudio=%q SelectedAudio=%q, want active=1 selected=\"\"", st.ActiveAudio, st.SelectedAudio)
+			}
+		})
+	}
+}

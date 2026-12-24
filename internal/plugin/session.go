@@ -267,10 +267,14 @@ func (s *Session) ownVideoSections(detail *provider.VideoDetails) error {
 	default:
 		return &provider.Error{Code: provider.PluginFailed}
 	}
-	for _, segment := range detail.Segments {
+	for i := range detail.Segments {
+		segment := &detail.Segments[i]
 		if strings.TrimSpace(segment.Title) == "" || segment.StartSeconds < 0 || len(segment.Status) > 128 ||
 			segment.DurationSeconds != nil && *segment.DurationSeconds < 0 {
 			return &provider.Error{Code: provider.PluginFailed}
+		}
+		if segment.CoverURL != "" && s.allowedURL(segment.CoverURL) == nil {
+			segment.CoverURL = ""
 		}
 		if segment.Ref != nil {
 			if !segment.Ref.Kind.Valid() || segment.Ref.ID == "" {
@@ -279,7 +283,7 @@ func (s *Session) ownVideoSections(detail *provider.VideoDetails) error {
 			segment.Ref.EntryID = s.entryID
 		}
 	}
-	if err := ownVideoComments(detail.Discussion, true); err != nil {
+	if err := s.ownVideoComments(detail.Discussion, true); err != nil {
 		return err
 	}
 	if err := ownVideoActions(detail.Actions); err != nil {

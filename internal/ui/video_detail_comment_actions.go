@@ -42,10 +42,32 @@ func videoCommentVoteFocus(icon, id string) app.FocusID {
 	return app.FocusID("video-discussion/" + icon + "/" + id)
 }
 
-func (p *PageContext) videoCommentActionsFocused(comment string) bool {
-	return p.isFocused(videoCommentReplyFocus(comment)) ||
+func videoCommentImageFocus(commentID string, index int) app.FocusID {
+	return app.FocusID(fmt.Sprintf("video-discussion/image/%s/%d", commentID, index))
+}
+
+func commentFocusBelongsTo(focus app.FocusID, commentID string) bool {
+	if focus == videoCommentFocus(commentID) ||
+		focus == videoCommentReplyFocus(commentID) ||
+		focus == videoCommentVoteFocus("like", commentID) ||
+		focus == videoCommentVoteFocus("dislike", commentID) {
+		return true
+	}
+	return strings.HasPrefix(string(focus), "video-discussion/image/"+commentID+"/")
+}
+
+func (p *PageContext) videoCommentActionsFocused(comment string, imageCount int) bool {
+	if p.isFocused(videoCommentReplyFocus(comment)) ||
 		p.isFocused(videoCommentVoteFocus("like", comment)) ||
-		p.isFocused(videoCommentVoteFocus("dislike", comment))
+		p.isFocused(videoCommentVoteFocus("dislike", comment)) {
+		return true
+	}
+	for i := range imageCount {
+		if p.isFocused(videoCommentImageFocus(comment, i)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *PageContext) videoDiscussionComposer(d *videoDiscussionState, fill s.Color) {
@@ -106,9 +128,34 @@ func (p *PageContext) videoDiscussionComposer(d *videoDiscussionState, fill s.Co
 	})
 }
 
+func (p *PageContext) firstVideoCommentActionFocus(commentID string) app.FocusID {
+	entry, _ := p.State.Current()
+	if entry.Capabilities.Has(provider.EditVideo) {
+		return videoCommentVoteFocus("like", commentID)
+	}
+	if p.canWriteVideoDiscussion() {
+		return videoCommentVoteFocus("dislike", commentID)
+	}
+	return ""
+}
+
 func (p *PageContext) videoCommentActions(d *videoDiscussionState, comment provider.VideoComment) {
 	text, colors := p.Assets.Text.Detail, p.Theme.Colors
 	entry, _ := p.State.Current()
+	var upToImage app.FocusID
+	if n := len(comment.Images); n > 0 {
+		upToImage = videoCommentImageFocus(comment.ID, ((n-1)/3)*3)
+	}
+	var actionDir func(app.Direction) bool
+	if upToImage != "" {
+		actionDir = func(direction app.Direction) bool {
+			if direction == app.Up {
+				p.host.moveFocus(upToImage, direction, true)
+				return true
+			}
+			return false
+		}
+	}
 	ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Gap(12), s.Align(s.Center)).Children(func() {
 		if entry.Capabilities.Has(provider.EditVideo) {
 			label := text.Like
@@ -119,10 +166,10 @@ func (p *PageContext) videoCommentActions(d *videoDiscussionState, comment provi
 			if comment.Likes != nil {
 				count = videoDetailNumbers.Sprintf("%d", *comment.Likes)
 			}
-			p.videoCommentVote(label, count, "like", comment.ID, comment.Liked, func() { p.toggleVideoCommentLike(comment) })
+			p.videoCommentVote(label, count, "like", comment.ID, comment.Liked, actionDir, func() { p.toggleVideoCommentLike(comment) })
 		}
 		if p.canWriteVideoDiscussion() {
-			p.videoCommentVote(text.Dislike, "", "dislike", comment.ID, comment.Disliked, func() {
+			p.videoCommentVote(text.Dislike, "", "dislike", comment.ID, comment.Disliked, actionDir, func() {
 				p.withVideoAccountFor(provider.WriteVideoComments, text.Dislike, func() {
 					p.editVideo(provider.VideoEdit{Ref: p.host.discussionDetail().item.Ref, Interaction: provider.VideoReplyDislike,
 						Enabled: !comment.Disliked, ReplyID: comment.ID})
@@ -132,12 +179,13 @@ func (p *PageContext) videoCommentActions(d *videoDiscussionState, comment provi
 				func() { p.openVideoComment(d.root, &comment) }, buttonAppearance{
 					background: s.Transparent, foreground: paint(colors.Text.Muted),
 					height: 46, padding: 12, radius: 7, fontSize: 17, focusShadow: true,
+					direction: actionDir,
 				}).Style(s.Margin(0, 0, 0, 4), s.AlignSelf(s.Center))
 		}
 	})
 }
 
-func (p *PageContext) videoCommentVote(label, count, icon, comment string, selected bool, action func()) {
+func (p *PageContext) videoCommentVote(label, count, icon, comment string, selected bool, direction func(app.Direction) bool, action func()) {
 	glyph := "detail-vote/" + icon
 	if selected {
 		glyph = icon + "-filled"
@@ -164,7 +212,11 @@ func (p *PageContext) videoCommentVote(label, count, icon, comment string, selec
 			return s.Of(attrs...)
 		}),
 	).OnClick(func() { p.dispatch(action) })
-	p.bind(e, id, videoDiscussionRegion)
+	if direction != nil {
+		p.bindDirection(e, id, videoDiscussionRegion, direction)
+	} else {
+		p.bind(e, id, videoDiscussionRegion)
+	}
 	e.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			ui.Icon(p.Assets.Icon(glyph)).Style(s.Width(17), s.Height(17))

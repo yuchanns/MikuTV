@@ -107,6 +107,13 @@ type playbackView struct {
 	trick              playbackTrickState
 	content            playbackContent
 	discussion         videoDetailState
+
+	relatedOpen          bool
+	relatedScroll        *ui.ScrollState
+	relatedIndex         int
+	relatedEpisodeScroll *ui.ScrollState
+	relatedEpisodeIndex  int
+	relatedReturnFocus   app.FocusID
 }
 
 func (s *playbackView) panelScrollState() *ui.ScrollState {
@@ -137,6 +144,8 @@ func (v *View) leavePlayback() {
 		s.controlFocus = ""
 		s.scrubbing = false
 		s.selectingChapter = false
+		s.closeRelatedTrayState()
+		v.clearCommentLightbox()
 		s.trick.reset()
 		s.content.closeChooser()
 		if s.content.draft != nil {
@@ -152,6 +161,9 @@ func (v *View) leavePlayback() {
 }
 
 func (v *View) closePlayback() {
+	if !v.player.background && (v.State == nil || v.State.Page == app.Player) {
+		v.clearCommentLightbox()
+	}
 	if v.player.metadata != nil {
 		v.player.metadata()
 	}
@@ -242,20 +254,26 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 		}
 		row := playbackItem{item: item, partID: segment.PartID, label: segment.Title, status: segment.Status, locked: segment.Locked}
 		if segment.Ref != nil && *segment.Ref != item.Ref {
-			row.item = provider.MediaItem{Ref: *segment.Ref, Title: segment.Title, DurationSeconds: segment.DurationSeconds}
+			row.item = provider.MediaItem{Ref: *segment.Ref, Title: segment.Title, CoverURL: segment.CoverURL, DurationSeconds: segment.DurationSeconds}
+		} else if segment.CoverURL != "" {
+			row.item.CoverURL = segment.CoverURL
 		}
 		matched := false
-		if targetIndex >= 0 {
+		switch {
+		case targetIndex >= 0:
 			matched = i == targetIndex
-		} else if selected < 0 {
-			matched = (partID != "" && row.partID == partID && (segment.Ref == nil || row.item.Ref == targetRef || targetRef == item.Ref)) ||
-				(row.item.Ref == targetRef && (row.partID == partID || row.partID == "" && segment.Ref != nil))
+		case row.item.Ref == targetRef:
+			sameRef := selected >= 0 && items[selected].item.Ref == targetRef
+			if row.partID == partID {
+				matched = !sameRef || items[selected].partID != partID
+			} else if partID == "" || row.partID == "" {
+				matched = !sameRef
+			}
+		case selected < 0 && partID != "" && row.partID == partID:
+			matched = segment.Ref == nil || targetRef == item.Ref
 		}
 		if matched {
 			selected = len(items)
-			if partID != "" {
-				row.partID = partID
-			}
 		}
 		items = append(items, row)
 	}
@@ -268,6 +286,8 @@ func playbackEpisodes(item provider.MediaItem, segments []provider.VideoSegment,
 	}
 	if selected < 0 {
 		selected = min(max(0, fallback), len(items)-1)
+	} else if partID != "" {
+		items[selected].partID = partID
 	}
 	return items, selected
 }
@@ -337,6 +357,13 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 		v.State.Focus, v.reveal = playerToggle, true
 	}
 	s.visible, s.hideAt, s.scrubbing, s.selectingChapter = true, time.Time{}, false, false
+	if !s.background && (v.State == nil || v.State.Page == app.Player) && (s.relatedOpen || v.commentLightbox != nil) {
+		v.clearCommentLightbox()
+		if v.State != nil {
+			v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
+		}
+	}
+	s.closeRelatedTrayState()
 	s.hasPlanAudioOnly, s.lastAudioOnly = false, false
 	s.trick.reset()
 	s.showAccessHelp = false
@@ -407,29 +434,65 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 		}
 		s.metadata = nil
 		if err == nil {
+			if !s.keepQueue && len(s.items) == 1 && metadata.VideoDetails != nil &&
+				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
+				partID := s.items[0].partID
+				if partID == "" {
+					if target := v.Playback.State().Target; target.Ref == metadata.Ref {
+						partID = target.PartID
+					}
+				}
+				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
+					s.items = built
+					s.index = selected
+					s.keepQueue = metadata.VideoDetails.SegmentKind == provider.VideoCollection
+				}
+			}
 			for i := range s.items {
 				if s.items[i].item.Ref == metadata.Ref {
-					if metadata.Ref.Kind == provider.Live {
-						if metadata.Views == nil {
-							metadata.Views = s.items[i].item.Views
+					updated := metadata
+					if updated.Ref.Kind == provider.Live {
+						if updated.Views == nil {
+							updated.Views = s.items[i].item.Views
 						}
-						if metadata.CoverURL == "" {
-							metadata.CoverURL = s.items[i].item.CoverURL
+						if updated.CoverURL == "" {
+							updated.CoverURL = s.items[i].item.CoverURL
 						}
-						if metadata.BackdropURL == "" {
-							metadata.BackdropURL = s.items[i].item.BackdropURL
+						if updated.BackdropURL == "" {
+							updated.BackdropURL = s.items[i].item.BackdropURL
 						}
-						if metadata.Creator == nil {
-							metadata.Creator = s.items[i].item.Creator
+						if updated.Creator == nil {
+							updated.Creator = s.items[i].item.Creator
+						}
+					} else if s.items[i].partID != "" {
+						if segCover := segmentCoverFor(metadata.VideoDetails, updated.Ref, s.items[i].partID); segCover != "" {
+							updated.CoverURL = segCover
+						} else if prev := s.items[i].item.CoverURL; prev != "" && (len(s.items) > 1 || updated.CoverURL == "") {
+							updated.CoverURL = prev
 						}
 					}
-					s.items[i].item = metadata
+					s.items[i].item = updated
 				}
 			}
 			s.discussion.item = metadata
 		}
 		v.NotifyPlayback()
 	})
+}
+
+func segmentCoverFor(detail *provider.VideoDetails, ref provider.MediaRef, partID string) string {
+	if detail == nil || partID == "" {
+		return ""
+	}
+	for _, seg := range detail.Segments {
+		if seg.CoverURL == "" || seg.PartID != partID {
+			continue
+		}
+		if seg.Ref == nil || *seg.Ref == ref {
+			return seg.CoverURL
+		}
+	}
+	return ""
 }
 
 func playbackCanSwitchMediaKind(state app.PlaybackState, liveMode bool) bool {
@@ -549,18 +612,11 @@ func (s *playbackView) stepIndex(dir int, mode app.PlaybackLoopMode) (int, bool)
 
 func (v *View) nextRelatedPlaybackItem() (provider.MediaItem, bool) {
 	s := &v.player
-	current := s.current().item
 	entry, ok := v.State.Current()
 	if !ok || !entry.Capabilities.Has(provider.ResolvePlayback) {
 		return provider.MediaItem{}, false
 	}
-	var related []provider.MediaItem
-	if current.VideoDetails != nil && len(current.VideoDetails.Related) > 0 {
-		related = current.VideoDetails.Related
-	} else if s.discussion.item.Ref == current.Ref && s.discussion.item.VideoDetails != nil && len(s.discussion.item.VideoDetails.Related) > 0 {
-		related = s.discussion.item.VideoDetails.Related
-	}
-	for _, cand := range related {
+	for _, cand := range s.relatedItems() {
 		if cand.Ref.EntryID != entry.ID || !cand.Ref.Kind.Valid() || cand.Ref.Kind == provider.Live {
 			continue
 		}
@@ -604,6 +660,9 @@ func (v *View) stepPlayback(dir int, ended bool) bool {
 		if !ok {
 			return false
 		}
+	}
+	if !s.background && s.panel != "" && v.State != nil && v.State.Page == app.Player {
+		v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
 	}
 	s.panel, s.controlFocus = "", ""
 	s.scrubbing, s.selectingChapter = false, false
@@ -704,12 +763,19 @@ func (s *playbackView) restoreControl(v *View, focus app.FocusID) {
 }
 
 func (v *View) backFromPlayback() bool {
+	if v.closeCommentLightbox() {
+		return true
+	}
 	s := &v.player
 	if s.backFromContent(v) {
 		return true
 	}
 	if s.panel != "" {
 		s.closePanel(v)
+		return true
+	}
+	if s.relatedOpen {
+		s.closeRelatedTray(v, playerToggle)
 		return true
 	}
 	if s.trick.active() {
@@ -803,6 +869,9 @@ type playbackShellState struct {
 	drawerOpen       bool
 	liveRoomOverlay  bool
 	visible          bool
+	relatedOpen      bool
+	relatedCount     int
+	hasEpisodes      bool
 	showChapters     bool
 	scrubbing        bool
 	selectingChapter bool
@@ -826,6 +895,7 @@ type playbackShellState struct {
 type playbackControlsKey struct {
 	liveMode         bool
 	audioOnly        bool
+	hasRelatedTray   bool
 	panelOpen        bool
 	selectingChapter bool
 	blocking         bool
@@ -893,6 +963,8 @@ type playbackAudioStageKey struct {
 	cuesCount   int
 	loadingSub  bool
 	compact     bool
+	relatedOpen bool
+	hudPeek     bool
 	theme       pageThemeKey
 }
 
@@ -981,11 +1053,16 @@ func (playbackPage) Render(p *PageContext) {
 			s.openInfoOnReady = false
 			s.openPanel(v, playerInfo)
 		}
+		canShowRelated := s.canShowRelatedTray(v, state, liveMode)
+		if s.relatedOpen && !canShowRelated {
+			s.relatedOpen = false
+		}
 		if s.visible && s.hideAt.IsZero() && state.Clock.HasFrame {
 			s.hideAt = now.Add(playerIdle)
 		}
 		if s.visible && state.Playing && state.Clock.HasFrame && !state.Clock.Buffering && !s.hideAt.IsZero() &&
-			!now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter && v.State.Focus != playerTimeline {
+			!now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter &&
+			!s.relatedOpen && v.commentLightbox == nil && v.State.Focus != playerTimeline {
 			s.visible = false
 			v.State.Focus, v.reveal = playerWake, true
 		}
@@ -1002,12 +1079,21 @@ func (playbackPage) Render(p *PageContext) {
 					images = append(images, location)
 				}
 			}
+			var commentBackdrops []string
 			if s.panel == playerComments {
 				images = s.discussion.videoDiscussion().artwork(images, item.item.VideoDetails)
+				commentBackdrops = s.discussion.videoDiscussion().backdrops(nil, item.item.VideoDetails)
 			}
-			v.Catalog.PrepareArtwork(images)
+			if s.visible && canShowRelated {
+				images = s.appendRelatedArtwork(images)
+			}
+			v.Catalog.PrepareArtworkWithBackdrops(images, commentBackdrops)
+			backdrops := v.lightboxBackdropURLs()
 			if state.AudioOnly && item.item.BackdropURL != "" {
-				v.Catalog.PrepareBackdrops([]string{item.item.BackdropURL})
+				backdrops = append(backdrops, item.item.BackdropURL)
+			}
+			if len(backdrops) > 0 {
+				v.Catalog.PrepareBackdrops(backdrops)
 			}
 		}
 		if v.Trace {
@@ -1049,7 +1135,8 @@ func (playbackPage) Render(p *PageContext) {
 			}
 		}
 		if s.visible && state.Playing && state.Clock.HasFrame && !state.Clock.Buffering && !s.hideAt.IsZero() &&
-			now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter && v.State.Focus != playerTimeline {
+			now.Before(s.hideAt) && s.panel == "" && !s.content.overlay() && !s.scrubbing && !s.selectingChapter &&
+			!s.relatedOpen && v.commentLightbox == nil && v.State.Focus != playerTimeline {
 			minAfter(s.hideAt.Sub(now))
 		}
 
@@ -1071,6 +1158,7 @@ func (playbackPage) Render(p *PageContext) {
 			} else if s.feedback != playbackFeedbackBuffering && active && !linePickerOpen {
 				s.panel, s.controlFocus = "", ""
 				s.scrubbing, s.selectingChapter = false, false
+				s.relatedOpen = false
 				if v.State.Focus != playerStatus && v.State.Focus != playerStatusLine {
 					v.State.Focus, v.reveal = playerStatus, true
 				}
@@ -1080,6 +1168,9 @@ func (playbackPage) Render(p *PageContext) {
 			branchVisible = playbackHasBranchOverlay(state) && !access && !contentModal && !isSignInPage(p.State.Page)
 			if branchVisible && s.panel != "" {
 				s.panel = ""
+			}
+			if (branchVisible || access || contentModal) && s.relatedOpen {
+				s.relatedOpen = false
 			}
 			s.accessVisible = access
 			s.branchVisible = branchVisible
@@ -1131,7 +1222,7 @@ func (playbackPage) Render(p *PageContext) {
 			s.showAccessHelp = false
 		}
 
-		showChapters := !liveMode && len(plan.Chapters) > 0 && (s.selectingChapter || v.State.Focus == playerTimeline)
+		showChapters := s.showingChapters(v, state, liveMode)
 		drawerOpen = (!liveMode && s.panel == playerInfo) || s.panel == playerComments
 		surfaceWidth = winW
 		if drawerOpen && !access && !state.AudioOnly {
@@ -1171,6 +1262,9 @@ func (playbackPage) Render(p *PageContext) {
 			drawerOpen:       drawerOpen,
 			liveRoomOverlay:  liveRoomOverlay,
 			visible:          s.visible,
+			relatedOpen:      s.relatedOpen,
+			relatedCount:     len(s.relatedItems()),
+			hasEpisodes:      s.hasEpisodeShelf(),
 			showChapters:     showChapters,
 			scrubbing:        s.scrubbing,
 			selectingChapter: s.selectingChapter,
@@ -1205,6 +1299,7 @@ func (playbackPage) Render(p *PageContext) {
 		danmaku     uint64
 		videoDetail uint64
 		auth        uint64
+		lightbox    uint64
 		focus       app.FocusID
 		top         app.Route
 		modals      int
@@ -1219,6 +1314,7 @@ func (playbackPage) Render(p *PageContext) {
 			danmaku:     v.danmakuSig.Get(),
 			videoDetail: v.videoDetailSig.Get(),
 			auth:        v.authSig.Get(),
+			lightbox:    v.lightboxSig.Get(),
 			focus:       v.focusSig.Get(),
 			top:         v.topRouteSig.Get(),
 			modals:      len(v.modalLayersSig.Get()),
@@ -1361,6 +1457,8 @@ func (playbackPage) Render(p *PageContext) {
 						cuesCount:   len(s.content.cues),
 						loadingSub:  s.content.subtitleQuery != nil,
 						compact:     sh.surfaceWidth < 1500,
+						relatedOpen: sh.relatedOpen,
+						hudPeek:     sh.visible && !sh.relatedOpen && s.canShowRelatedTray(v, disp, sh.liveMode),
 						theme:       p.pageTheme(),
 					}
 				}, func(_ playbackAudioStageKey) {
@@ -1381,11 +1479,17 @@ func (playbackPage) Render(p *PageContext) {
 					return !sh.branchVisible && sh.visible
 				}, func() {
 					sh0 := shellSig.Peek()
-					surfaceCtx(sh0).playbackShade(func() (bool, bool) {
+					surfaceCtx(sh0).playbackShade(func() (bool, bool, bool, bool) {
 						sh := shellSig.Get()
-						return sh.showChapters, displayState(sh).AudioOnly
+						disp := displayState(sh)
+						canTray := s.canShowRelatedTray(v, disp, sh.liveMode)
+						return sh.showChapters, disp.AudioOnly, sh.relatedOpen, canTray && !sh.relatedOpen
 					})
-					surfaceCtx(sh0).playbackTopShell(shellSig, displayState)
+					ui.Show(func() bool {
+						return !shellSig.Get().relatedOpen
+					}, func() {
+						surfaceCtx(shellSig.Peek()).playbackTopShell(shellSig, displayState)
+					})
 				})
 
 				// 3. Standalone Network Speed when controls are hidden
@@ -1422,10 +1526,10 @@ func (playbackPage) Render(p *PageContext) {
 					surfaceCtx(shellSig.Peek()).playbackPreviewBanner(displayState(shellSig.Peek()))
 				})
 
-				// 6. Controls / Chapters / SeekPreview / Wake / TrickHUD
+				// 6. Controls / Chapters / SeekPreview / Related Peek & Grid / Wake / TrickHUD
 				ui.Show(func() bool {
 					sh := shellSig.Get()
-					return !sh.branchVisible && sh.visible
+					return !sh.branchVisible && sh.visible && !sh.relatedOpen
 				}, func() {
 					ui.DynamicOn(func() playbackControlsKey {
 						sh := shellSig.Get()
@@ -1448,6 +1552,7 @@ func (playbackPage) Render(p *PageContext) {
 						return playbackControlsKey{
 							liveMode:         sh.liveMode,
 							audioOnly:        disp.AudioOnly,
+							hasRelatedTray:   s.canShowRelatedTray(v, disp, sh.liveMode),
 							panelOpen:        sh.panel != "",
 							selectingChapter: sh.selectingChapter,
 							blocking:         playbackBlocking(disp),
@@ -1477,7 +1582,10 @@ func (playbackPage) Render(p *PageContext) {
 						}
 					}, func(_ playbackControlsKey) {
 						sh := shellSig.Peek()
-						surfaceCtx(sh).playbackControls(displayState(sh), s.current())
+						disp := displayState(sh)
+						surf := surfaceCtx(sh)
+						surf.playbackControls(disp, s.current())
+						surf.playbackRelatedPeek(disp)
 					})
 
 					ui.Show(func() bool {
@@ -1499,6 +1607,41 @@ func (playbackPage) Render(p *PageContext) {
 						return !sh.showChapters && sh.scrubbing
 					}, func() {
 						surfaceCtx(shellSig.Peek()).playbackSeekPreview(displayState(shellSig.Peek()), s.current().item.CoverURL)
+					})
+				})
+
+				ui.Show(func() bool {
+					sh := shellSig.Get()
+					return !sh.branchVisible && sh.visible && sh.relatedOpen
+				}, func() {
+					ui.DynamicOn(func() playbackRelatedKey {
+						sh := shellSig.Get()
+						v.pbMediaSig.Get()
+						v.catalogSig.Get()
+						disp := displayState(sh)
+						related := s.relatedItems()
+						firstID := ""
+						if len(related) > 0 {
+							firstID = related[0].Ref.ID
+						}
+						return playbackRelatedKey{
+							open:         sh.relatedOpen,
+							hasEpisodes:  sh.hasEpisodes,
+							episodeCount: sh.itemCount,
+							episodeIndex: sh.itemIndex,
+							relatedCount: len(related),
+							firstRelID:   firstID,
+							itemRef:      s.current().item.Ref,
+							audioOnly:    disp.AudioOnly,
+							active:       sh.active,
+							width:        sh.surfaceWidth,
+							height:       sh.height,
+							theme:        p.pageTheme(),
+							localeRev:    v.localeSig.Get().rev,
+						}
+					}, func(_ playbackRelatedKey) {
+						sh := shellSig.Peek()
+						surfaceCtx(sh).playbackRelatedOverlay(displayState(sh))
 					})
 				})
 
@@ -1710,14 +1853,20 @@ func (s *playbackView) updatePlan(v *View, state app.PlaybackState) {
 			v.State.Focus, v.reveal = playerToggle, true
 		}
 	}
-	if s.keepQueue || state.Target.PartID == "" {
+	if state.Target.PartID == "" {
 		return
 	}
 	current := s.current()
-	if len(plan.Episodes) > 0 {
+	if !s.keepQueue && len(plan.Episodes) > 0 {
 		s.items, s.index = playbackEpisodes(current.item, plan.Episodes, current.item.Ref, state.Target.PartID, -1, s.index)
-	} else if len(s.items) > 0 {
-		s.items[s.index].partID = state.Target.PartID
+	} else if len(s.items) > 0 && s.index >= 0 && s.index < len(s.items) && current.partID != state.Target.PartID {
+		if idx := slices.IndexFunc(s.items, func(it playbackItem) bool {
+			return it.item.Ref == state.Target.Ref && it.partID == state.Target.PartID
+		}); idx >= 0 {
+			s.index = idx
+		} else if !s.keepQueue && current.partID == "" {
+			s.items[s.index].partID = state.Target.PartID
+		}
 	}
 }
 
@@ -1739,20 +1888,37 @@ func (p *PageContext) playbackPoster(cover string) {
 	})
 }
 
-func (p *PageContext) playbackShade(mode func() (chapters, audioOnly bool)) {
+func (p *PageContext) playbackShade(mode func() (chapters, audioOnly, relatedOpen, relatedPeek bool)) {
 	ui.Box().Key("player-shade").Style(
 		style.Position(style.Absolute), style.Left(0), style.Top(0), style.Width(style.Fill), style.Height(style.Fill), style.ZIndex(1),
 		style.Dynamic(func() style.Attr {
-			chapters, audioOnly := mode()
+			chapters, audioOnly, relatedOpen, relatedPeek := mode()
 			colors := p.currentTheme().Colors
+			base := colors.Overlay.PlayerBottom
 			shade := ui.LinearGradient{
 				Angle: 180, Stops: []ui.GradientStop{
 					{Color: paint(colors.Overlay.PlayerTop)}, {At: .40, Color: style.Transparent},
-					{At: .60, Color: style.Transparent}, {At: 1, Color: paint(colors.Overlay.PlayerBottom)},
+					{At: .60, Color: style.Transparent}, {At: 1, Color: paint(base)},
 				},
 			}
-			if chapters {
-				base := colors.Overlay.PlayerBottom
+			switch {
+			case relatedOpen && audioOnly:
+				shade.Stops = []ui.GradientStop{
+					{Color: style.Transparent},
+					{At: .34, Color: style.Transparent},
+					{At: .43, Color: withAlpha(base, 0xc8)},
+					{At: .72, Color: withAlpha(base, 0xe8)},
+					{At: 1, Color: withAlpha(base, 0xf6)},
+				}
+			case relatedOpen:
+				shade.Stops = []ui.GradientStop{
+					{Color: withAlpha(colors.Overlay.PlayerTop, 0x38)},
+					{At: .28, Color: withAlpha(base, 0x26)},
+					{At: .44, Color: withAlpha(base, 0xc8)},
+					{At: .72, Color: withAlpha(base, 0xe8)},
+					{At: 1, Color: withAlpha(base, 0xf6)},
+				}
+			case chapters:
 				shade.Stops = []ui.GradientStop{
 					{Color: withAlpha(base, 0xc9)},
 					{At: .25, Color: withAlpha(base, 0x20)},
@@ -1760,12 +1926,24 @@ func (p *PageContext) playbackShade(mode func() (chapters, audioOnly bool)) {
 					{At: .68, Color: withAlpha(base, 0xbd)},
 					{At: 1, Color: withAlpha(base, 0xf5)},
 				}
-			} else if audioOnly {
+			case relatedPeek:
+				topCol := paint(colors.Overlay.PlayerTop)
+				if audioOnly {
+					topCol = withAlpha(colors.Overlay.PlayerTop, 0x99)
+				}
+				shade.Stops = []ui.GradientStop{
+					{Color: topCol},
+					{At: .34, Color: style.Transparent},
+					{At: .56, Color: withAlpha(base, 0x70)},
+					{At: .80, Color: withAlpha(base, 0xd8)},
+					{At: 1, Color: withAlpha(base, 0xf2)},
+				}
+			case audioOnly:
 				shade.Stops = []ui.GradientStop{
 					{Color: withAlpha(colors.Overlay.PlayerTop, 0x99)},
 					{At: .24, Color: style.Transparent},
 					{At: .68, Color: style.Transparent},
-					{At: 1, Color: withAlpha(colors.Overlay.PlayerBottom, 0xe8)},
+					{At: 1, Color: withAlpha(base, 0xe8)},
 				}
 			}
 			return ui.GradientFill(shade)
@@ -1861,11 +2039,15 @@ func (p *PageContext) playbackControls(state app.PlaybackState, item playbackIte
 	controls := *p
 	controls.active = p.active && s.panel == "" && !s.selectingChapter && !playbackBlocking(state) && !s.content.overlay()
 	controlHeight := float32(105)
+	controlBottom := float32(68)
 	if liveMode {
 		controlHeight = 65
+	} else if s.canShowRelatedTray(v, state, liveMode) && !s.relatedOpen {
+		controlHeight = peekControlsH
+		controlBottom = peekControlsBottom
 	}
 	ctrlBox := ui.Box().Key("player-controls").Style(
-		style.Position(style.Absolute), style.Bottom(68), style.Left(playerInset), style.Right(playerInset),
+		style.Position(style.Absolute), style.Bottom(controlBottom), style.Left(playerInset), style.Right(playerInset),
 		style.Height(controlHeight), style.ZIndex(2),
 		playbackControlsTransition.attr(v.reduceMotionEnabled()),
 	)
@@ -2039,7 +2221,9 @@ func (p *PageContext) playbackCreatorButton(creator provider.Creator, infoLabel 
 			OnClick(func() {
 				p.dispatch(func() { p.playbackOpenCreator(selected) })
 			})
-		p.bind(button, playerCreator, playerControls)
+		p.bindDirection(button, playerCreator, playerControls, func(direction app.Direction) bool {
+			return p.handlePlayerControlDown(playerCreator, direction)
+		})
 		button.Children(func() {
 			p.videoCommentAvatar(creator.Name, creator.AvatarURL, 49, nil, false)
 		})
@@ -2129,7 +2313,9 @@ func (p *PageContext) playerButton(id app.FocusID, icon, title, label string, di
 		button.OnClick(func() {
 			p.dispatch(func() { p.host.player.show(p.host); action() })
 		})
-		p.bind(button, id, playerControls)
+		p.bindDirection(button, id, playerControls, func(direction app.Direction) bool {
+			return p.handlePlayerControlDown(id, direction)
+		})
 	}
 	button.Children(func() {
 		if icon != "" {
@@ -2304,6 +2490,7 @@ func (s *playbackView) finishScrub(v *View, confirm bool) {
 	}
 	s.scrubbing = false
 	s.selectingChapter = false
+	s.relatedOpen = false
 	if s.scrubWasPlaying && !v.Playback.State().Playing {
 		v.Playback.Toggle()
 	}
