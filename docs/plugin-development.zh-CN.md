@@ -14,7 +14,7 @@ MikuTV 通过 GitHub Topic **`mikutv-plugin`**（或用户直接输入的 `owner
 | **Release 附件** | 在 GitHub Release 上传文件名严格为 **`plugin.zip`** 的附件（上限 8 MiB）。 |
 | **版本一致** | Release 标签必须与 `plugin.json` 的 `version` 一致（如 tag `v1.0.0` ↔ `"version": "1.0.0"`，严格语义化版本）。 |
 | **压缩包结构** | `plugin.json` 必须位于压缩包根目录（**不要**再套一层外层目录）；禁止软链接、反斜杠、控制字符或大小写冲突路径。 |
-| **严格清单解析** | 清单使用 `DisallowUnknownFields` 严格解析，出现未定义字段会直接拒绝加载。 |
+| **清单解析** | 单值 JSON 解析，校验必填字段与类型，未知字段自动忽略以保证向前兼容。 |
 | **完整性与来源绑定** | 宿主记录 SHA-256 摘要并将插件 `id` 绑定到源仓库；升级版本时不允许变更 `kind`。 |
 
 ### 通用 `plugin.json` 头部字段

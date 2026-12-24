@@ -7,7 +7,7 @@ import (
 	"github.com/yuchanns/MikuTV/internal/theme"
 )
 
-func TestOpenThemeValidatesSchemaRejectsSourceFieldsAndLoadsWithoutJS(t *testing.T) {
+func TestOpenThemeValidatesSchemaAndLoadsWithoutJS(t *testing.T) {
 	validZip := buildTestPluginZip(t, map[string]string{
 		"plugin.json": `{
 			"id": "tokyonight",
@@ -64,22 +64,22 @@ func TestOpenThemeValidatesSchemaRejectsSourceFieldsAndLoadsWithoutJS(t *testing
 		t.Fatalf("expected compatible theme with swatches, got %+v", inspected)
 	}
 
-	// Reject theme declaring content-source fields (main / permissions / capabilities).
-	badSourceFieldZip := buildTestPluginZip(t, map[string]string{
+	// Ignore unknown forward-compatible fields in theme manifests cleanly.
+	extraFieldZip := buildTestPluginZip(t, map[string]string{
 		"plugin.json": `{
-			"id": "bad-theme",
-			"name": "Bad Theme",
+			"id": "extra-theme",
+			"name": "Extra Theme",
 			"kind": "theme",
 			"version": "1.0.0",
 			"apiVersion": 1,
 			"minAppVersion": "0.1.0",
 			"theme": "theme.json",
-			"main": "index.js"
+			"futureField": "ignored"
 		}`,
 		"theme.json": `{"schemaVersion":1,"base":"mikutv-dark","appearance":"dark","colors":{"border":{"subtle":"#FFFFFF22"}}}`,
 	})
-	if _, err := OpenTheme(badSourceFieldZip, "0.1.0"); err == nil {
-		t.Fatal("expected theme with main field to be rejected")
+	if extraPkg, err := OpenTheme(extraFieldZip, "0.1.0"); err != nil || extraPkg.Manifest().ID != "extra-theme" {
+		t.Fatalf("expected theme with unknown field to succeed, got pkg=%v err=%v", extraPkg, err)
 	}
 
 	// Reject theme with path traversal.

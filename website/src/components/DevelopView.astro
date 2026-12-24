@@ -61,11 +61,11 @@ const releaseWorkflow = [
       <p>
         {isZh ? (
           <>
-            MikuTV 按 GitHub topic <code>mikutv-plugin</code> 发现仓库，只安装正式 Release 里的 <code>plugin.zip</code>。未知字段在解码阶段直接报错。
+            MikuTV 按 GitHub topic <code>mikutv-plugin</code> 发现仓库，只安装正式 Release 里的 <code>plugin.zip</code>。未定义的未知字段会在解码时自动忽略以保持向前兼容。
           </>
         ) : (
           <>
-            MikuTV discovers repositories tagged <code>mikutv-plugin</code> and installs only <code>plugin.zip</code> from non-draft GitHub Releases. Unknown manifest fields fail decoding immediately.
+            MikuTV discovers repositories tagged <code>mikutv-plugin</code> and installs only <code>plugin.zip</code> from non-draft GitHub Releases. Unknown fields are ignored during decoding for forward compatibility.
           </>
         )}
       </p>

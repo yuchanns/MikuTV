@@ -328,7 +328,6 @@ func decodeJSON(data []byte, value any) error {
 
 func decodeJSONReader(input io.Reader, value any) error {
 	decoder := json.NewDecoder(input)
-	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
 		return err
 	}

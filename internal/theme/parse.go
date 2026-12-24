@@ -158,7 +158,6 @@ func Parse(id, name string, data []byte) (Theme, error) {
 	}
 	var raw rawThemeFile
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
 		return Theme{}, fmt.Errorf("%w: %v", ErrInvalidTheme, err)
 	}
