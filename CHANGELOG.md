@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.13 - 2026-12-25
+
+## What's Changed
+* Add series episode resume and long episode list navigation by @yuchanns in https://github.com/yuchanns/MikuTV/pull/22
+
+
+**Full Changelog**: https://github.com/yuchanns/MikuTV/compare/v0.1.12...v0.1.13
+
 ## 0.1.12 - 2026-12-24
 
 ## What's Changed
