@@ -99,3 +99,52 @@ func TestPlaybackPositionStorePersistsTrackSelectionsIndependently(t *testing.T)
 		t.Fatalf("expected explicit off subtitle with preserved audio, got %+v ok=%v", sel, ok)
 	}
 }
+
+func TestPlaybackPositionStoreLastPartMonotonicAndScoped(t *testing.T) {
+	var store playbackPositionStore
+	seriesA := provider.MediaRef{EntryID: "cheers", Kind: provider.Series, ID: "ss28747"}
+	seriesB := provider.MediaRef{EntryID: "cheers", Kind: provider.Series, ID: "ss99999"}
+	otherEntry := provider.MediaRef{EntryID: "other", Kind: provider.Series, ID: "ss28747"}
+
+	// Track-only entries (Seconds == -1) and empty PartID entries must not satisfy lastPart.
+	store.putTracks("u1", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-10"}, app.PlaybackTrackSelection{Subtitle: "zh", SubtitleSet: true})
+	store.put("u1", provider.PlaybackTarget{Ref: seriesA, PartID: ""}, 50)
+	if part, sec, ok := store.lastPart("u1", seriesA); ok {
+		t.Fatalf("expected no lastPart for track-only/empty-part entries, got (%q, %v)", part, sec)
+	}
+
+	// Save parts in order: cid-1 -> cid-206 -> cid-150 (most recent must win).
+	store.put("u1", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-1"}, 120)
+	store.put("u1", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-206"}, 480)
+	store.put("u2", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-99"}, 60)
+	store.put("", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-5"}, 30)
+	store.put("u1", provider.PlaybackTarget{Ref: seriesB, PartID: "cid-b1"}, 45)
+	store.put("u1", provider.PlaybackTarget{Ref: otherEntry, PartID: "cid-o1"}, 75)
+
+	if part, sec, ok := store.lastPart("u1", seriesA); !ok || part != "cid-206" || sec != 480 {
+		t.Fatalf("u1 seriesA lastPart = (%q, %v, %v), want (cid-206, 480, true)", part, sec, ok)
+	}
+	if part, sec, ok := store.lastPart("u2", seriesA); !ok || part != "cid-99" || sec != 60 {
+		t.Fatalf("u2 seriesA lastPart = (%q, %v, %v), want (cid-99, 60, true)", part, sec, ok)
+	}
+	if part, sec, ok := store.lastPart("", seriesA); !ok || part != "cid-5" || sec != 30 {
+		t.Fatalf("guest seriesA lastPart = (%q, %v, %v), want (cid-5, 30, true)", part, sec, ok)
+	}
+	if part, sec, ok := store.lastPart("u1", seriesB); !ok || part != "cid-b1" || sec != 45 {
+		t.Fatalf("u1 seriesB lastPart = (%q, %v, %v), want (cid-b1, 45, true)", part, sec, ok)
+	}
+	if part, sec, ok := store.lastPart("u1", otherEntry); !ok || part != "cid-o1" || sec != 75 {
+		t.Fatalf("u1 otherEntry lastPart = (%q, %v, %v), want (cid-o1, 75, true)", part, sec, ok)
+	}
+
+	// Re-watching an earlier part advances its monotonic order and updates lastPart across JSON round-trip.
+	store.put("u1", provider.PlaybackTarget{Ref: seriesA, PartID: "cid-1"}, 200)
+	encoded, err := store.encode()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	restored := parsePlaybackPositionStore(encoded)
+	if part, sec, ok := restored.lastPart("u1", seriesA); !ok || part != "cid-1" || sec != 200 {
+		t.Fatalf("restored u1 seriesA lastPart = (%q, %v, %v), want (cid-1, 200, true)", part, sec, ok)
+	}
+}

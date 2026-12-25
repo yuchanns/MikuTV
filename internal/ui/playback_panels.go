@@ -92,6 +92,7 @@ func (s *playbackView) openPanel(v *View, panel app.FocusID) {
 }
 
 func (s *playbackView) closePanel(v *View) {
+	v.stopCatalogHold()
 	returnFocus := s.returnFocus
 	s.panel = ""
 	if v.Playback != nil && v.Playback.State().Failure != "" && returnFocus == playerStatusLine {
@@ -104,7 +105,11 @@ func (s *playbackView) closePanel(v *View) {
 	}
 }
 
-const playerPanelExit app.FocusID = "player/panel-exit"
+const (
+	playerPanelExit   app.FocusID = "player/panel-exit"
+	playerPanelOrder  app.FocusID = "player/panel-order"
+	playerPanelLatest app.FocusID = "player/panel-latest"
+)
 
 func playbackOptionID(panel app.FocusID, key string) app.FocusID {
 	return panel + "/" + app.FocusID(key)
@@ -651,11 +656,43 @@ func (p *PageContext) playbackDrawer(state app.PlaybackState, current playbackIt
 					} else if current.item.Ref.Kind == provider.Course {
 						episodesHeading = p.Assets.Text.Detail.CourseUnit
 					}
-					p.styledButton(episodesHeading, "following", playerPanelExit, playerPanelGroup,
-						func() { v.moveFocus(playerEpisodeID(s.index), app.Down, true) }, buttonAppearance{
-							height: 62, padding: 27, radius: 12, fontSize: 22, iconSize: 28, iconGap: 13,
-							background: d.secondaryFill, foreground: d.secondaryText,
-						}).Style(style.Margin(8, 0, 0, 0))
+					if len(s.items) > episodeChunkThreshold {
+						jumpToEpisode := func(targetIdx int) {
+							v.stopCatalogHold()
+							slot := playbackEpisodeDisplaySlot(targetIdx, len(s.items), s.episodeReverse)
+							scrollY := max(float32(0), playbackEpisodeHeaderEstimate+float32(slot)*playbackEpisodeStride-220)
+							s.panelScrollState().ScrollTo(0, scrollY, focusScroll)
+							v.moveFocus(playerEpisodeID(targetIdx), app.Down, true)
+						}
+						orderLabel := p.Assets.Text.Detail.EpisodeOrderAsc
+						if s.episodeReverse {
+							orderLabel = p.Assets.Text.Detail.EpisodeOrderDesc
+						}
+						btnAppearance := buttonAppearance{
+							height: 50, padding: 14, radius: 11, fontSize: 17, iconSize: 19, iconGap: 8,
+							background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
+						}
+						ui.Row().Key("player-episode-controls").Style(style.Width(style.Fill), style.Margin(8, 0, 0, 0), style.Gap(10)).Children(func() {
+							p.styledButton(p.Assets.Text.Detail.CurrentEpisode, "following", playerPanelExit, playerPanelGroup,
+								func() { jumpToEpisode(s.index) }, btnAppearance)
+							p.styledButton(orderLabel, "switch", playerPanelOrder, playerPanelGroup, func() {
+								v.stopCatalogHold()
+								s.episodeReverse = !s.episodeReverse
+								s.panelScrollState().ScrollTo(0, 0)
+								v.NotifyPlayback()
+							}, btnAppearance)
+							if !s.keepQueue {
+								p.styledButton(p.Assets.Text.Detail.LatestEpisode, "skip-forward", playerPanelLatest, playerPanelGroup,
+									func() { jumpToEpisode(len(s.items) - 1) }, btnAppearance)
+							}
+						})
+					} else {
+						p.styledButton(episodesHeading, "following", playerPanelExit, playerPanelGroup,
+							func() { v.moveFocus(playerEpisodeID(s.index), app.Down, true) }, buttonAppearance{
+								height: 62, padding: 27, radius: 12, fontSize: 22, iconSize: 28, iconGap: 13,
+								background: d.secondaryFill, foreground: d.secondaryText,
+							}).Style(style.Margin(8, 0, 0, 0))
+					}
 					ui.Row().Style(style.Width(style.Fill), style.Margin(30, 0, 4, 0), style.Align(style.Baseline), style.Justify(style.SpaceBetween)).Children(func() {
 						ui.Text(episodesHeading).Style(style.FontSize(24), style.TextColor(paint(colors.Text.Secondary)))
 						total := len(s.items) + len(upcoming)
@@ -679,48 +716,87 @@ func (p *PageContext) playbackDrawer(state app.PlaybackState, current playbackIt
 }
 
 const (
-	playbackEpisodeRowHeight float32 = 86
-	playbackEpisodeRowGap    float32 = 16
-	playbackEpisodeStride    float32 = playbackEpisodeRowHeight + playbackEpisodeRowGap
+	playbackEpisodeRowHeight      float32 = 86
+	playbackEpisodeRowGap         float32 = 16
+	playbackEpisodeStride         float32 = playbackEpisodeRowHeight + playbackEpisodeRowGap
+	playbackEpisodeHeaderEstimate float32 = 420
 )
+
+func playbackEpisodeDisplaySlot(itemIdx, playableCount int, reverse bool) int {
+	if playableCount <= 0 {
+		return 0
+	}
+	clamped := min(max(0, itemIdx), playableCount-1)
+	if reverse {
+		return playableCount - 1 - clamped
+	}
+	return clamped
+}
+
+func playbackEpisodeSlotToItem(slot, playableCount int, reverse bool) int {
+	if reverse && slot < playableCount {
+		return playableCount - 1 - slot
+	}
+	return slot
+}
 
 func (p *PageContext) playbackVirtualEpisodes(upcoming []provider.VideoSegment) {
 	s := &p.host.player
-	total := len(s.items) + len(upcoming)
+	playableCount := len(s.items)
+	total := playableCount + len(upcoming)
 	if total == 0 {
 		return
 	}
 	listHeight := float32(total)*playbackEpisodeStride - playbackEpisodeRowGap
-	// Estimate the drawer header offset conservatively and keep a generous overscan
-	// window so fast scrolling never exposes blank rows.
-	const headerEstimate float32 = 420
 	const overscan = 5
 	scroll := s.panelScrollState()
+	reverse := s.episodeReverse
 
 	ui.Box().Key("player-episodes-virtual").Style(style.Width(style.Fill), style.Height(listHeight)).Children(func() {
 		virtualFor(func() []int {
 			scrollY := scroll.Y()
-			y := scrollY - headerEstimate
+			y := scrollY - playbackEpisodeHeaderEstimate
 			first := min(total, max(0, int(y/playbackEpisodeStride)-overscan))
 			end := min(total, max(first, int((scrollY+p.Height)/playbackEpisodeStride)+overscan+1))
-			pinned := make([]int, 0, 6)
-			pinned = append(pinned, 0, total-1, s.index)
+			pinned := make([]int, 0, 9)
+			pinned = append(pinned, 0, total-1, playbackEpisodeDisplaySlot(s.index, playableCount, reverse), playbackEpisodeDisplaySlot(playableCount-1, playableCount, reverse))
 			if raw, ok := strings.CutPrefix(string(p.host.focusSig.Get()), "player/episode/"); ok {
-				if idx, err := strconv.Atoi(raw); err == nil {
-					pinned = append(pinned, idx-1, idx, idx+1)
+				if idx, err := strconv.Atoi(raw); err == nil && idx >= 0 && idx < playableCount {
+					slot := playbackEpisodeDisplaySlot(idx, playableCount, reverse)
+					pinned = append(pinned, slot-1, slot, slot+1)
 				}
 			}
 			return virtualWindowIndicesPinned(first, end, pinned, total)
-		}, func(idx int) {
-			top := float32(idx) * playbackEpisodeStride
-			ui.Box().Key(fmt.Sprintf("player/row-slot/%d", idx)).Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0), style.Height(playbackEpisodeRowHeight)).Children(func() {
-				if idx < len(s.items) {
-					p.playbackEpisodeRow(s.items[idx], idx)
+		}, func(slot int) {
+			top := float32(slot) * playbackEpisodeStride
+			itemIdx := playbackEpisodeSlotToItem(slot, playableCount, reverse)
+			ui.Box().Key(fmt.Sprintf("player/row-slot/%t/%d", reverse, slot)).Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0), style.Height(playbackEpisodeRowHeight)).Children(func() {
+				if slot < playableCount {
+					p.playbackEpisodeRow(s.items[itemIdx], itemIdx)
 				} else {
-					p.playbackUpcomingRow(upcoming[idx-len(s.items)], idx)
+					p.playbackUpcomingRow(upcoming[slot-playableCount], slot)
 				}
 			})
 		})
+	})
+
+	ui.Watch(func() app.FocusID {
+		return p.host.focusSig.Get()
+	}, func(focus, _ app.FocusID) {
+		if !p.active || !p.host.reveal || s.panel != playerInfo {
+			return
+		}
+		if raw, ok := strings.CutPrefix(string(focus), "player/episode/"); ok {
+			if idx, err := strconv.Atoi(raw); err == nil && idx >= 0 && idx < playableCount {
+				slot := playbackEpisodeDisplaySlot(idx, playableCount, reverse)
+				rowTop := playbackEpisodeHeaderEstimate + float32(slot)*playbackEpisodeStride
+				curY := scroll.Y()
+				if rowTop < curY+80 || rowTop+playbackEpisodeRowHeight > curY+p.Height-100 {
+					targetY := max(float32(0), rowTop-p.Height*0.32)
+					scroll.ScrollTo(0, targetY, focusScroll)
+				}
+			}
+		}
 	})
 }
 

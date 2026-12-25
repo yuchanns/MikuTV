@@ -1159,7 +1159,7 @@ func (v *View) SyncEntry() {
 		v.series.signInAction = nil
 		v.series.feedback = videoDetailFeedback{}
 		v.stopHomePreview()
-		if v.Playback != nil && v.Playback.Active() && (v.home.entry != "" || v.Playback.State().Target.Ref.EntryID != entry.ID) {
+		if v.hasPlaybackSession() && (v.home.entry != "" || v.Playback.State().Target.Ref.EntryID != entry.ID) {
 			v.closePlayback()
 		}
 		v.home.featureInfo.stop()

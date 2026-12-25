@@ -59,48 +59,60 @@ type videoDetailEntrance struct {
 }
 
 type videoDetailState struct {
-	seed, item    provider.MediaItem
-	entrance      videoDetailEntrance
-	tab           videoDetailTab
-	part          int
-	expanded      bool
-	previous      []videoDetailLocation
-	account       string
-	cancel        context.CancelFunc
-	operation     context.CancelFunc
-	loading       bool
-	revealSection bool
-	failure       provider.ErrorCode
-	confirm       *provider.ActionSpec
-	discussion    *videoDiscussionState
-	creatorScroll *ui.ScrollState
-	relatedScroll *ui.ScrollState
-	segmentScroll *ui.ScrollState
-	draft         videoCommentDraft
-	feedback      videoDetailFeedback
-	signInAction  func()
-	afterLoad     func()
-	synopsisReady bool
-	synopsisBody  string
-	synopsisWidth float32
-	synopsisLang  string
-	synopsis      videoDetailSynopsis
-	queue         []playbackItem
-	queueIndex    int
+	seed, item       provider.MediaItem
+	entrance         videoDetailEntrance
+	tab              videoDetailTab
+	part             int
+	partSet          bool
+	resumed          bool
+	episodeChunk     int
+	episodeReverse   bool
+	expanded         bool
+	previous         []videoDetailLocation
+	account          string
+	cancel           context.CancelFunc
+	operation        context.CancelFunc
+	loading          bool
+	revealSection    bool
+	failure          provider.ErrorCode
+	confirm          *provider.ActionSpec
+	discussion       *videoDiscussionState
+	creatorScroll    *ui.ScrollState
+	relatedScroll    *ui.ScrollState
+	segmentScroll    *ui.ScrollState
+	segmentViewport  ui.Element
+	episodeBarScroll *ui.ScrollState
+	draft            videoCommentDraft
+	feedback         videoDetailFeedback
+	signInAction     func()
+	afterLoad        func()
+	playAfterLoad    func()
+	synopsisReady    bool
+	synopsisBody     string
+	synopsisWidth    float32
+	synopsisLang     string
+	synopsis         videoDetailSynopsis
+	queue            []playbackItem
+	queueIndex       int
 }
 
 type videoDetailLocation struct {
-	seed, item    provider.MediaItem
-	tab           videoDetailTab
-	part          int
-	expanded      bool
-	position      app.Position
-	discussion    *videoDiscussionState
-	creatorScroll *ui.ScrollState
-	relatedScroll *ui.ScrollState
-	segmentScroll *ui.ScrollState
-	queue         []playbackItem
-	queueIndex    int
+	seed, item       provider.MediaItem
+	tab              videoDetailTab
+	part             int
+	partSet          bool
+	resumed          bool
+	episodeChunk     int
+	episodeReverse   bool
+	expanded         bool
+	position         app.Position
+	discussion       *videoDiscussionState
+	creatorScroll    *ui.ScrollState
+	relatedScroll    *ui.ScrollState
+	segmentScroll    *ui.ScrollState
+	episodeBarScroll *ui.ScrollState
+	queue            []playbackItem
+	queueIndex       int
 }
 
 func (s *videoDetailState) actionSpec(id string) (provider.ActionSpec, bool) {
@@ -211,7 +223,9 @@ func (v *View) closeAllVideoDetails() {
 }
 
 func (v *View) leaveVideoDetail() {
+	v.stopCatalogHold()
 	v.clearCommentLightbox()
+	v.videoDetail.playAfterLoad = nil
 	needed := v.State.RouteCount(app.VideoDetail)
 	have := len(v.videoDetailStack)
 	if v.videoDetail.seed.Ref.ID != "" {
@@ -257,11 +271,90 @@ func (v *View) renderPageEntrance(entrance *videoDetailEntrance, width, height f
 func syncVideoDetail(v *View) {
 	if v.videoDetail.account != v.Auth.Accounts().CurrentID {
 		v.videoDetail.previous, v.videoDetail.afterLoad = nil, nil
+		v.videoDetail.part, v.videoDetail.partSet, v.videoDetail.resumed = 0, false, false
+		v.videoDetail.episodeChunk, v.videoDetail.episodeReverse = 0, false
 		v.videoDetail.cancelOperation()
 		v.videoDetail.discussion.cancelLoad()
 		v.videoDetail.discussion = nil
 		v.loadVideoDetail()
 	}
+}
+
+func (v *View) historySyncEnabled(entryID, owner string) bool {
+	if owner == "" {
+		return false
+	}
+	if setting, ok := v.Preferences.(app.HistorySyncStore); ok {
+		return setting.HistorySync(entryID, owner)
+	}
+	if v.Activity != nil {
+		return v.Activity.HistorySync()
+	}
+	return true
+}
+
+func (v *View) lastPlaybackPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	if ref.ID == "" {
+		return "", 0, false
+	}
+	if v.Playback != nil {
+		return v.Playback.LastPlaybackPart(owner, ref)
+	}
+	if store, ok := v.Preferences.(app.PlaybackLastPartStore); ok {
+		return store.LastPlaybackPart(owner, ref)
+	}
+	return "", 0, false
+}
+
+func matchPlayablePart(episodes []provider.VideoSegment, partID string) int {
+	if partID == "" {
+		return -1
+	}
+	for i, ep := range episodes {
+		if !ep.Unavailable && ep.PartID == partID {
+			return i
+		}
+	}
+	return -1
+}
+
+func (v *View) resolveDefaultEpisode(seedKind provider.MediaKind, item provider.MediaItem, episodes []provider.VideoSegment) (int, bool) {
+	if len(episodes) == 0 {
+		return 0, false
+	}
+	pluginPart := ""
+	if item.VideoDetails != nil {
+		pluginPart = strings.TrimSpace(item.VideoDetails.DefaultPartID)
+		if pluginPart == "" && seedKind == provider.Episode && item.Ref.Kind == provider.Episode && item.Ref.ID != "" &&
+			item.VideoDetails.SegmentKind == provider.VideoParts {
+			// A history entry can refer to an episode beyond a partial list.
+			// Keep that ref intact unless a listed part gives us its availability.
+			idx := slices.IndexFunc(episodes, func(ep provider.VideoSegment) bool { return ep.PartID == item.Ref.ID })
+			if idx < 0 {
+				return -1, false
+			}
+			if !episodes[idx].Unavailable {
+				return idx, true
+			}
+		}
+	}
+	owner := ""
+	if v.Auth != nil {
+		owner = v.Auth.Accounts().CurrentID
+	}
+	pluginIndex := matchPlayablePart(episodes, pluginPart)
+	if pluginIndex >= 0 && (seedKind == provider.Episode || v.historySyncEnabled(item.Ref.EntryID, owner)) {
+		return pluginIndex, true
+	}
+	if part, _, ok := v.lastPlaybackPart(owner, item.Ref); ok {
+		if idx := matchPlayablePart(episodes, part); idx >= 0 {
+			return idx, true
+		}
+	}
+	if pluginIndex >= 0 {
+		return pluginIndex, true
+	}
+	return firstPlayableEpisode(episodes), false
 }
 
 func (p *PageContext) openRelatedVideoDetail(item provider.MediaItem, queue []playbackItem, queueIndex int) {
@@ -274,13 +367,19 @@ func (p *PageContext) openRelatedVideoDetail(item provider.MediaItem, queue []pl
 	detail.cancelOperation()
 	detail.discussion.cancelLoad()
 	detail.previous = append(detail.previous, videoDetailLocation{
-		seed: detail.seed, item: detail.item, tab: detail.tab, part: detail.part, expanded: detail.expanded, position: view.State.Position,
-		discussion: detail.discussion, creatorScroll: detail.creatorScroll, relatedScroll: detail.relatedScroll, segmentScroll: detail.segmentScroll,
-		queue: detail.queue, queueIndex: detail.queueIndex,
+		seed: detail.seed, item: detail.item, tab: detail.tab,
+		part: detail.part, partSet: detail.partSet, resumed: detail.resumed,
+		episodeChunk: detail.episodeChunk, episodeReverse: detail.episodeReverse,
+		expanded: detail.expanded, position: view.State.Position,
+		discussion: detail.discussion, creatorScroll: detail.creatorScroll,
+		relatedScroll: detail.relatedScroll, segmentScroll: detail.segmentScroll,
+		episodeBarScroll: detail.episodeBarScroll,
+		queue:            detail.queue, queueIndex: detail.queueIndex,
 	})
 	detail.seed, detail.tab, detail.part = item, videoDetailOverview, 0
+	detail.partSet, detail.resumed, detail.episodeChunk, detail.episodeReverse = false, false, 0, false
 	detail.expanded = false
-	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll = nil, nil, nil, nil
+	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll, detail.episodeBarScroll = nil, nil, nil, nil, nil
 	if len(queue) > 1 && queueIndex >= 0 && queueIndex < len(queue) {
 		detail.queue, detail.queueIndex = queue, queueIndex
 	} else {
@@ -314,13 +413,16 @@ func (v *View) backFromVideoDetail() bool {
 	detail.cancelOperation()
 	detail.discussion.cancelLoad()
 	detail.feedback, detail.afterLoad = videoDetailFeedback{}, nil
+	detail.playAfterLoad = nil
 	last := len(detail.previous) - 1
 	parent := detail.previous[last]
 	detail.previous[last] = videoDetailLocation{}
 	detail.previous = detail.previous[:last]
 	detail.seed, detail.item, detail.tab = parent.seed, parent.item, parent.tab
 	detail.expanded, detail.part = parent.expanded, parent.part
-	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll = parent.discussion, parent.creatorScroll, parent.relatedScroll, parent.segmentScroll
+	detail.partSet, detail.resumed = parent.partSet, parent.resumed
+	detail.episodeChunk, detail.episodeReverse = parent.episodeChunk, parent.episodeReverse
+	detail.discussion, detail.creatorScroll, detail.relatedScroll, detail.segmentScroll, detail.episodeBarScroll = parent.discussion, parent.creatorScroll, parent.relatedScroll, parent.segmentScroll, parent.episodeBarScroll
 	detail.queue, detail.queueIndex = parent.queue, parent.queueIndex
 	detail.cancel, detail.loading, detail.failure = nil, false, ""
 	v.State.RecordPosition(parent.position)
@@ -337,6 +439,7 @@ func (v *View) loadVideoDetail() {
 		detail.cancel()
 	}
 	detail.account = v.Auth.Accounts().CurrentID
+	detail.playAfterLoad = nil
 	detail.item, detail.loading, detail.failure = detail.seed, true, ""
 	if v.State.Focus == videoDetailRetry {
 		v.State.Focus = videoDetailOverview.focusID()
@@ -344,8 +447,14 @@ func (v *View) loadVideoDetail() {
 	}
 	detail.cancel = v.Catalog.ReadVideoDetail(detail.seed.Ref, func(item provider.MediaItem, err error) {
 		detail.loading, detail.cancel = false, nil
+		// An account action takes priority if sign-in completed during the load.
+		resume := detail.afterLoad
+		if resume == nil {
+			resume = detail.playAfterLoad
+		}
+		detail.afterLoad, detail.playAfterLoad = nil, nil
 		if err != nil {
-			detail.failure, detail.afterLoad = provider.CodeOf(err), nil
+			detail.failure = provider.CodeOf(err)
 			v.NotifyVideoDetail()
 			return
 		}
@@ -363,9 +472,15 @@ func (v *View) loadVideoDetail() {
 		}
 		detail.item = item
 		episodes := videoEpisodes(item.VideoDetails)
-		if detail.part < 0 || detail.part >= len(episodes) || episodes[detail.part].Unavailable ||
-			(detail.part == 0 && len(episodes) > 0 && episodes[0].Locked) {
-			detail.part = firstPlayableEpisode(episodes)
+		if len(episodes) > 0 {
+			if !detail.partSet {
+				detail.part, detail.resumed = v.resolveDefaultEpisode(detail.seed.Ref.Kind, item, episodes)
+			} else if detail.part < 0 || detail.part >= len(episodes) || episodes[detail.part].Unavailable {
+				detail.part = firstPlayableEpisode(episodes)
+			}
+			detail.syncEpisodeChunk(len(episodes))
+		} else {
+			detail.part, detail.resumed, detail.episodeChunk = 0, false, 0
 		}
 		if v.Trace && item.VideoDetails != nil {
 			log.Printf("video detail episodes: kind=%s count=%d current=%d",
@@ -378,8 +493,6 @@ func (v *View) loadVideoDetail() {
 				v.context(v.State.Location, v.focus.currentScope(), true, 1920, 1080).ensureVideoDiscussionHot(detail)
 			}
 		}
-		resume := detail.afterLoad
-		detail.afterLoad = nil
 		if resume != nil && v.State.Page == app.VideoDetail {
 			v.dispatch(resume)
 		} else {
@@ -530,7 +643,7 @@ func (p *PageContext) videoDetailSummary(detail *videoDetailState) {
 			ui.Box().Style(mygostyle.Width(24), mygostyle.Height(1), mygostyle.Background(paint(colors.Accent.Soft)))
 			kicker := p.Assets.Text.Detail.Kicker
 			switch item.Ref.Kind {
-			case provider.Series:
+			case provider.Series, provider.Episode:
 				kicker = p.Assets.Text.Detail.SeriesKicker
 			case provider.Course:
 				kicker = p.Assets.Text.Detail.CourseKicker
@@ -553,9 +666,46 @@ func (p *PageContext) videoDetailSummary(detail *videoDetailState) {
 			if item.Subtitle != "" {
 				ui.Text(item.Subtitle).Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(392-videoDetailMetadataTop), mygostyle.Left(0), mygostyle.Width(min(690, p.Width-2*videoDetailInset)), mygostyle.FontSize(21), mygostyle.LineHeight(1.8), mygostyle.MaxLines(2), mygostyle.TextColor(paint(colors.Text.Secondary)))
 			}
-			p.videoDetailActions(item)
+			p.videoDetailActions(detail)
 			p.videoDetailStats(item)
+			p.videoDetailEpisodeIndicator(detail)
 		})
+	})
+}
+
+func (p *PageContext) videoDetailEpisodeIndicator(detail *videoDetailState) {
+	episodes := videoEpisodes(detail.item.VideoDetails)
+	if len(episodes) <= 1 {
+		return
+	}
+	epIdx := detail.episodeIndex()
+	if epIdx < 0 || epIdx >= len(episodes) {
+		return
+	}
+	ep := episodes[epIdx]
+	colors := p.Theme.Colors
+	maxW := min(float32(760), p.Width-2*videoDetailInset)
+	ui.Row().Key("video-detail-episode-indicator").Style(
+		mygostyle.Position(mygostyle.Absolute),
+		mygostyle.Left(0),
+		mygostyle.Top(614-videoDetailMetadataTop),
+		mygostyle.MaxWidth(maxW),
+		mygostyle.Height(28),
+		mygostyle.Gap(10),
+		mygostyle.Align(mygostyle.Center),
+	).Children(func() {
+		ui.Icon(p.Assets.Icon("detail/play")).Style(
+			mygostyle.Width(16), mygostyle.Height(16), mygostyle.NoShrink(true),
+			mygostyle.TextColor(paint(colors.Accent.Soft)),
+		)
+		ui.Text(ep.Title).Style(
+			mygostyle.Shrink(1), mygostyle.FontSize(18), mygostyle.FontWeight(500),
+			mygostyle.SingleLine(true), mygostyle.TextColor(paint(colors.Text.Primary)),
+		)
+		ui.Textf("%d / %d", epIdx+1, len(episodes)).Style(
+			mygostyle.NoShrink(true), mygostyle.FontSize(15), mygostyle.FontFeatures("tnum"),
+			mygostyle.TextColor(paint(colors.Text.Muted)),
+		)
 	})
 }
 
@@ -715,10 +865,26 @@ func (p *PageContext) videoDetailCreators(detail *videoDetailState, creators []p
 	})
 }
 
-func (p *PageContext) videoDetailActions(item provider.MediaItem) {
+func (p *PageContext) playVideoDetail() {
+	detail := &p.host.videoDetail
+	if detail.loading && (detail.seed.Ref.Kind == provider.Series || detail.seed.Ref.Kind == provider.Episode) {
+		// Repeated presses request the same start on the resolved item.
+		detail.playAfterLoad = p.playVideoDetail
+		return
+	}
+	if p.canPlay(detail.item.Ref) {
+		p.startDetailPlayback(detail.item, nil)
+	}
+}
+
+func (p *PageContext) videoDetailActions(detailState *videoDetailState) {
+	item := detailState.item
 	text := p.Assets.Text
 	entry, _ := p.State.Current()
 	play, icon := text.Home.Play, "play-filled"
+	if detailState.resumed && len(videoEpisodes(item.VideoDetails)) > 1 && text.Detail.ContinuePlay != "" {
+		play = text.Detail.ContinuePlay
+	}
 	if detail := item.VideoDetails; detail != nil {
 		switch detail.Access {
 		case provider.VideoAccessPreview:
@@ -731,6 +897,8 @@ func (p *PageContext) videoDetailActions(item provider.MediaItem) {
 		if entry.Capabilities.Has(provider.ResolvePlayback) {
 			style := p.playButtonAppearance()
 			style.focusShadow = true
+			style.minWidth = 179
+			style.padding = 24
 			style.direction = func(direction app.Direction) bool {
 				if direction == app.Up && p.host.focus.item(videoDetailCreatorID) != nil {
 					p.host.moveFocus(videoDetailCreatorID, app.Up, true)
@@ -738,11 +906,8 @@ func (p *PageContext) videoDetailActions(item provider.MediaItem) {
 				}
 				return false
 			}
-			p.styledButton(play, icon, videoDetailPlay, videoDetailControls, func() {
-				if p.canPlay(item.Ref) {
-					p.startDetailPlayback(item, nil)
-				}
-			}, style).Style(mygostyle.Width(179), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
+			p.styledButton(play, icon, videoDetailPlay, videoDetailControls, p.playVideoDetail, style).
+				Style(mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center))
 		}
 		if entry.Capabilities.Has(provider.EditVideo) {
 			if p.canEditWatchLater(entry) {

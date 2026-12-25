@@ -27,12 +27,109 @@ var videoDetailTabFocus = [...]app.FocusID{
 }
 
 const (
-	videoDetailSegmentsRegion = "video-detail/segments"
-	videoDetailRelatedRegion  = "video-detail/related-cards"
-	videoDetailRelatedShelf   = "video-detail/related"
-	videoDetailPanelTabTop    = videoDetailTabsTop - 272
-	videoDetailCommentTabTop  = 125
+	videoDetailSegmentsRegion   = "video-detail/segments"
+	videoDetailSegmentBarRegion = "video-detail/segment-bar"
+	videoDetailRelatedRegion    = "video-detail/related-cards"
+	videoDetailRelatedShelf     = "video-detail/related"
+	videoDetailPanelTabTop      = videoDetailTabsTop - 272
+	videoDetailCommentTabTop    = 125
+
+	episodeChunkThreshold = 30
+	episodeChunkSize      = 50
+
+	videoDetailEpisodeOrderFocus app.FocusID = "video-detail/segments-order"
 )
+
+func videoDetailEpisodeChunkFocus(chunk int) app.FocusID {
+	return app.FocusID(fmt.Sprintf("video-detail/segments-chunk/%d", chunk))
+}
+
+func episodeChunkCount(total int) int {
+	if total <= episodeChunkThreshold {
+		return 1
+	}
+	return (total + episodeChunkSize - 1) / episodeChunkSize
+}
+
+func episodeChunkLabel(total int, reverse bool, chunk int) string {
+	start := chunk * episodeChunkSize
+	if start >= total {
+		start = max(0, total-1)
+	}
+	end := min(total, start+episodeChunkSize)
+	if reverse {
+		hi := total - start
+		lo := total - end + 1
+		if hi == lo {
+			return fmt.Sprintf("%d", hi)
+		}
+		return fmt.Sprintf("%d\u2013%d", hi, lo)
+	}
+	if start+1 == end {
+		return fmt.Sprintf("%d", end)
+	}
+	return fmt.Sprintf("%d\u2013%d", start+1, end)
+}
+
+func (d *videoDetailState) syncEpisodeChunk(total int) {
+	if total <= episodeChunkThreshold {
+		d.episodeChunk = 0
+		return
+	}
+	current := d.episodeIndex()
+	if current < 0 || current >= total {
+		d.episodeChunk = 0
+		return
+	}
+	pos := current
+	if d.episodeReverse {
+		pos = total - 1 - current
+	}
+	chunks := episodeChunkCount(total)
+	d.episodeChunk = min(max(0, pos/episodeChunkSize), chunks-1)
+}
+
+func (d *videoDetailState) visibleEpisodeIndices(total int) []int {
+	if total <= 0 {
+		return nil
+	}
+	if total <= episodeChunkThreshold {
+		indices := make([]int, total)
+		for i := range total {
+			indices[i] = i
+		}
+		return indices
+	}
+	chunks := episodeChunkCount(total)
+	chunk := min(max(0, d.episodeChunk), chunks-1)
+	start := chunk * episodeChunkSize
+	end := min(total, start+episodeChunkSize)
+	indices := make([]int, 0, end-start)
+	for pos := start; pos < end; pos++ {
+		if d.episodeReverse {
+			indices = append(indices, total-1-pos)
+		} else {
+			indices = append(indices, pos)
+		}
+	}
+	return indices
+}
+
+func videoDetailEpisodeEntryFocus(detail *videoDetailState) app.FocusID {
+	episodes := videoEpisodes(detail.item.VideoDetails)
+	if len(episodes) == 0 {
+		return ""
+	}
+	visible := detail.visibleEpisodeIndices(len(episodes))
+	if len(visible) == 0 {
+		return ""
+	}
+	current := detail.episodeIndex()
+	if current >= 0 && slices.Contains(visible, current) {
+		return videoSegmentFocus(current)
+	}
+	return videoSegmentFocus(visible[0])
+}
 
 func (tab videoDetailTab) focusID() app.FocusID { return videoDetailTabFocus[tab] }
 
@@ -117,7 +214,7 @@ func (p *PageContext) videoDetailTabs(detail *videoDetailState, hasMore bool) {
 					return false
 				}
 				if detail.tab != videoDetailOverview {
-					target := videoDetailSectionFocus(detail.tab, detail.item.VideoDetails)
+					target := videoDetailSectionFocus(detail, detail.tab)
 					if detail.tab == videoDetailComments {
 						target = detail.videoDiscussion().firstFocus(p.canReadVideoDiscussion(), detail.item.VideoDetails)
 					}
@@ -160,11 +257,15 @@ func (p *PageContext) videoDetailTabs(detail *videoDetailState, hasMore bool) {
 }
 
 func (p *PageContext) selectVideoDetailTab(tab videoDetailTab, direction app.Direction) {
+	p.host.stopCatalogHold()
 	detail := &p.host.videoDetail
 	if detail.tab == videoDetailComments && detail.discussion != nil {
 		detail.discussion.clearThread()
 	}
 	detail.tab, detail.expanded, detail.revealSection = tab, false, true
+	if tab == videoDetailEpisodes {
+		detail.syncEpisodeChunk(len(videoEpisodes(detail.item.VideoDetails)))
+	}
 	p.host.moveFocus(tab.focusID(), direction, false)
 	if tab == videoDetailComments {
 		p.ensureVideoDiscussionHot(detail)
@@ -172,15 +273,14 @@ func (p *PageContext) selectVideoDetailTab(tab videoDetailTab, direction app.Dir
 	p.host.Notify()
 }
 
-func videoDetailSectionFocus(tab videoDetailTab, info *provider.VideoDetails) app.FocusID {
+func videoDetailSectionFocus(detail *videoDetailState, tab videoDetailTab) app.FocusID {
+	info := detail.item.VideoDetails
 	if info == nil {
 		return ""
 	}
 	switch tab {
 	case videoDetailEpisodes:
-		if len(videoEpisodes(info)) != 0 {
-			return videoSegmentFocus(0)
-		}
+		return videoDetailEpisodeEntryFocus(detail)
 	case videoDetailRelated:
 		if len(info.Related) != 0 {
 			return catalogCardFocus(videoDetailRelatedShelf, info.Related[0].Ref)
@@ -303,7 +403,10 @@ func (d *videoDetailState) episodeIndex() int {
 		return -1
 	}
 	if info.SegmentKind == provider.VideoParts {
-		idx := min(max(0, d.part), len(episodes)-1)
+		if d.part < 0 {
+			return -1
+		}
+		idx := min(d.part, len(episodes)-1)
 		if episodes[idx].Unavailable {
 			return firstPlayableEpisode(episodes)
 		}
@@ -321,6 +424,116 @@ func (v *View) videoDetailSectionOffset(scroll *ui.ScrollState) float32 {
 	return 0
 }
 
+type videoSegmentRowKey struct {
+	reverse bool
+	chunk   int
+	row     int
+}
+
+func (p *PageContext) videoDetailEpisodeBar(detail *videoDetailState, total int) {
+	colors, d, text := p.Theme.Colors, p.uiColors(), p.Assets.Text.Detail
+	chunks := episodeChunkCount(total)
+	if detail.episodeChunk < 0 || detail.episodeChunk >= chunks {
+		detail.episodeChunk = 0
+	}
+	if detail.episodeBarScroll == nil {
+		detail.episodeBarScroll = ui.NewScrollState()
+	}
+	p.region(videoDetailSegmentBarRegion, focusEdges{
+		app.Up:   {Focus: videoDetailEpisodes.focusID()},
+		app.Down: {Resolve: func() app.FocusID { return videoDetailEpisodeEntryFocus(detail) }},
+	})
+	barIDs := make([]app.FocusID, 0, 1+chunks)
+	barIDs = append(barIDs, videoDetailEpisodeOrderFocus)
+	for c := range chunks {
+		barIDs = append(barIDs, videoDetailEpisodeChunkFocus(c))
+	}
+	barDir := func(id app.FocusID) func(app.Direction) bool {
+		pos := slices.Index(barIDs, id)
+		return func(direction app.Direction) bool {
+			switch direction {
+			case app.Left, app.Right:
+				next := pos + 1
+				if direction == app.Left {
+					next = pos - 1
+				}
+				if next >= 0 && next < len(barIDs) {
+					p.host.moveFocus(barIDs[next], direction, true)
+				}
+				return true
+			case app.Up:
+				p.host.moveFocus(videoDetailEpisodes.focusID(), app.Up, true)
+				return true
+			case app.Down:
+				if target := videoDetailEpisodeEntryFocus(detail); target != "" && p.host.focus.item(target) != nil {
+					p.host.moveFocus(target, app.Down, true)
+					return true
+				}
+				return false
+			default:
+				return false
+			}
+		}
+	}
+	orderLabel := text.EpisodeOrderAsc
+	if detail.episodeReverse {
+		orderLabel = text.EpisodeOrderDesc
+	}
+	ui.Row().Key("video-detail-episode-bar").Style(s.Width(s.Fill), s.Margin(0, 0, 18, 0), s.Gap(14), s.Align(s.Center)).Children(func() {
+		p.styledButton(orderLabel, "switch", videoDetailEpisodeOrderFocus, videoDetailSegmentBarRegion, func() {
+			p.host.stopCatalogHold()
+			detail.episodeReverse = !detail.episodeReverse
+			if detail.episodeReverse {
+				detail.episodeChunk = 0
+			} else {
+				detail.syncEpisodeChunk(total)
+			}
+			if detail.segmentScroll != nil {
+				detail.segmentScroll.ScrollTo(0, 0)
+			}
+			p.host.NotifyVideoDetail()
+		}, buttonAppearance{
+			height: 46, padding: 18, radius: 11, fontSize: 18, fontWeight: 500, iconSize: 18, iconGap: 8, focusShadow: true,
+			background: d.secondaryFill, foreground: d.secondaryText, border: d.secondaryBorder,
+			direction: barDir(videoDetailEpisodeOrderFocus),
+		}).Style(s.NoShrink(true))
+
+		ui.ScrollView().Key("video-detail-episode-chunks").Style(
+			s.Direction(s.Horizontal), s.Overflow(s.ScrollX),
+			s.Grow(1), s.MinWidth(0), s.Height(54),
+		).TrackScroll(detail.episodeBarScroll).Children(func() {
+			ui.Row().Style(s.Height(54), s.Padding(4, 4, 4, 4), s.Gap(10), s.Align(s.Center)).Children(func() {
+				for c := range chunks {
+					chunkIdx := c
+					cid := videoDetailEpisodeChunkFocus(chunkIdx)
+					label := episodeChunkLabel(total, detail.episodeReverse, chunkIdx)
+					selected := detail.episodeChunk == chunkIdx
+					bg := d.subtleFill
+					fg := paint(colors.Text.Secondary)
+					border := d.subtleBorder
+					if selected {
+						bg = withAlpha(colors.Accent.Primary, 0x24)
+						fg = paint(colors.Accent.Soft)
+						border = withAlpha(colors.Accent.Primary, 0x66)
+					}
+					p.styledButton(label, "", cid, videoDetailSegmentBarRegion, func() {
+						p.host.stopCatalogHold()
+						detail.episodeChunk = chunkIdx
+						if detail.segmentScroll != nil {
+							detail.segmentScroll.ScrollTo(0, 0)
+						}
+						p.host.NotifyVideoDetail()
+					}, buttonAppearance{
+						height: 46, padding: 18, radius: 11, fontSize: 18, fontWeight: 500, focusShadow: true,
+						background: bg, foreground: fg, border: border,
+						direction: barDir(cid),
+					}).AccessSelected(selected).Style(s.NoShrink(true))
+				}
+			})
+		})
+	})
+}
+
 func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 	text := p.Assets.Text.Detail
 	episodes := videoEpisodes(detail.item.VideoDetails)
@@ -330,8 +543,27 @@ func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 	}
 	colors := p.Theme.Colors
 	current := detail.episodeIndex()
-	p.region(videoDetailSegmentsRegion, focusEdges{app.Up: {Focus: videoDetailEpisodes.focusID()}})
-	ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Margin(25, 0)).Children(func() {
+	hasBar := len(episodes) > episodeChunkThreshold
+	if hasBar {
+		if id, ok := strings.CutPrefix(string(p.State.Focus), "video-detail/segment/"); ok {
+			if idx, err := strconv.Atoi(id); err == nil && idx >= 0 && idx < len(episodes) {
+				pos := idx
+				if detail.episodeReverse {
+					pos = len(episodes) - 1 - idx
+				}
+				wantChunk := min(max(0, pos/episodeChunkSize), episodeChunkCount(len(episodes))-1)
+				if wantChunk != detail.episodeChunk {
+					detail.episodeChunk = wantChunk
+				}
+			}
+		}
+		p.region(videoDetailSegmentsRegion, focusEdges{
+			app.Up: {Resolve: func() app.FocusID { return videoDetailEpisodeChunkFocus(detail.episodeChunk) }},
+		})
+	} else {
+		p.region(videoDetailSegmentsRegion, focusEdges{app.Up: {Focus: videoDetailEpisodes.focusID()}})
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Margin(25, 0, 18, 0)).Children(func() {
 		heading := text.Collection
 		if detail.item.Ref.Kind == provider.Course {
 			heading = text.CourseUnit
@@ -342,36 +574,63 @@ func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 		playable := playableEpisodeCount(episodes)
 		if playable < total {
 			ui.Textf("%d / %d", playable, total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
-		} else {
-			ui.Textf("%d / %d", min(max(1, current+1), total), total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
+		} else if current >= 0 {
+			ui.Textf("%d / %d", current+1, total).Style(s.FontSize(17), s.TextColor(paint(colors.Text.Muted)))
 		}
 	})
+	if hasBar {
+		p.videoDetailEpisodeBar(detail, len(episodes))
+	}
+	visible := detail.visibleEpisodeIndices(len(episodes))
 	const columns = 4
 	width := (p.Width - 2*videoDetailInset - 48) / columns
 	if detail.segmentScroll == nil {
 		detail.segmentScroll = ui.NewScrollState()
 	}
-	rowCount := (len(episodes) + columns - 1) / columns
-	rowIndices := make([]int, rowCount)
-	for i := range rowIndices {
-		rowIndices[i] = i
+	rowCount := (len(visible) + columns - 1) / columns
+	rowKeys := make([]videoSegmentRowKey, rowCount)
+	for i := range rowKeys {
+		rowKeys[i] = videoSegmentRowKey{reverse: detail.episodeReverse, chunk: detail.episodeChunk, row: i}
 	}
-	list := ui.List(rowIndices, func(i int) int { return i }, func(rowIdx int, _ ui.ListRow) {
-		first := rowIdx * columns
+	posOf := func(origIdx int) int {
+		return slices.Index(visible, origIdx)
+	}
+	list := ui.List(rowKeys, func(k videoSegmentRowKey) videoSegmentRowKey { return k }, func(k videoSegmentRowKey, _ ui.ListRow) {
+		first := k.row * columns
 		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Margin(0, 0, 16, 0), s.Align(s.Stretch)).Children(func() {
-			for index := first; index < min(first+columns, len(episodes)); index++ {
+			for pos := first; pos < min(first+columns, len(visible)); pos++ {
+				index := visible[pos]
 				p.videoEpisode(detail, episodes[index], index, current == index, width)
 			}
 		})
 	}).Keep(func() []int {
+		pinned := make([]int, 0, 5)
+		if rowCount > 0 {
+			pinned = append(pinned, 0)
+		}
+		if curPos := posOf(current); curPos >= 0 {
+			pinned = append(pinned, curPos/columns)
+		}
 		if id, ok := strings.CutPrefix(string(p.host.focusSig.Get()), "video-detail/segment/"); ok {
-			if index, err := strconv.Atoi(id); err == nil && index >= 0 && index < len(episodes) {
-				return []int{index / columns}
+			if index, err := strconv.Atoi(id); err == nil {
+				if pos := posOf(index); pos >= 0 {
+					r := pos / columns
+					if r > 0 {
+						pinned = append(pinned, r-1)
+					}
+					pinned = append(pinned, r)
+					if r+1 < rowCount {
+						pinned = append(pinned, r+1)
+					}
+				}
 			}
 		}
-		return nil
+		return pinned
 	}).Style(s.Width(s.Fill), s.MaxHeight(p.Height*0.55), s.Padding(0, 0, focusBottomMargin, 0))
-	list.Key("video-detail-segments").TrackScroll(detail.segmentScroll)
+	list.Key(fmt.Sprintf("video-detail-segments/%t/%d", detail.episodeReverse, detail.episodeChunk)).TrackScroll(detail.segmentScroll)
+	if p.active {
+		detail.segmentViewport = list.Element
+	}
 
 	ui.Watch(func() app.FocusID {
 		return p.host.focusSig.Get()
@@ -380,8 +639,10 @@ func (p *PageContext) videoDetailSegments(detail *videoDetailState) {
 			return
 		}
 		if id, ok := strings.CutPrefix(string(focus), "video-detail/segment/"); ok {
-			if index, err := strconv.Atoi(id); err == nil && index >= 0 && index < len(episodes) {
-				list.ScrollTo(index/columns, 0, focusScroll)
+			if index, err := strconv.Atoi(id); err == nil {
+				if pos := posOf(index); pos >= 0 {
+					list.ScrollTo(pos/columns, 0, focusScroll)
+				}
 			}
 		}
 	})
@@ -486,6 +747,8 @@ func (p *PageContext) videoEpisode(detail *videoDetailState, segment provider.Vi
 				}
 				if info.SegmentKind == provider.VideoParts {
 					detail.part = index
+					detail.partSet = true
+					detail.resumed = true
 					if p.host.Trace {
 						log.Printf("video detail part: selected=%d", index+1)
 					}

@@ -66,7 +66,12 @@ func (s *Session) ReadSeries(ctx context.Context, request provider.SeriesRequest
 			return provider.SeriesPage{}, &provider.Error{Code: provider.PluginFailed}
 		}
 		for j := range day.Entries {
-			if err := s.sanitizeSeriesEntry(&day.Entries[j].Entry); err != nil {
+			row := &day.Entries[j]
+			row.EpisodeID = strings.TrimSpace(row.EpisodeID)
+			if len(row.EpisodeID) > 512 {
+				return provider.SeriesPage{}, &provider.Error{Code: provider.PluginFailed}
+			}
+			if err := s.sanitizeSeriesEntry(&row.Entry); err != nil {
 				return provider.SeriesPage{}, err
 			}
 		}

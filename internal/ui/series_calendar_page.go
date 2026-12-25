@@ -276,7 +276,13 @@ func (p *PageContext) seriesScheduleRow(item provider.SeriesScheduleEntry) {
 			}),
 			ui.Animate(&focusColorTransition),
 		).
-			OnClick(func() { p.dispatch(func() { p.openVideoDetail(item.Entry.Item) }) })
+			OnClick(func() {
+				seed := item.Entry.Item
+				if seed.Ref.Kind == provider.Series && item.EpisodeID != "" {
+					seed.Ref.Kind, seed.Ref.ID = provider.Episode, item.EpisodeID
+				}
+				p.dispatch(func() { p.openVideoDetail(seed) })
+			})
 		p.bind(btn, showID, seriesCalendarListRegion)
 		btn.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(26), s.Align(s.Center)).Children(func() {

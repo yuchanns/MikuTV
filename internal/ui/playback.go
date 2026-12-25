@@ -74,6 +74,7 @@ type playbackView struct {
 	returnFocus        app.FocusID
 	controlFocus       app.FocusID
 	panelScroll        *ui.ScrollState
+	episodeReverse     bool
 	liveChatScroll     *ui.ScrollState
 	liveChatAutoFollow bool
 	liveChatLastRev    uint64
@@ -131,10 +132,21 @@ func (s *playbackView) liveChatScrollState() *ui.ScrollState {
 }
 
 func (v *View) leavePlayback() {
+	v.stopCatalogHold()
 	// Sign-in, text entry, and the folder editor are shown over this route.
 	for _, location := range v.State.Layers() {
 		if location.Page == app.Player {
 			return
+		}
+	}
+	// Back restores the old grid cell, which would select its chunk again on render.
+	detail := &v.videoDetail
+	if v.State.Page == app.VideoDetail && detail.tab == videoDetailEpisodes &&
+		strings.HasPrefix(string(v.State.Focus), "video-detail/segment/") &&
+		!v.player.keepQueue && detail.partSet && detail.item.Ref == v.player.current().item.Ref &&
+		detail.item.VideoDetails != nil && detail.item.VideoDetails.SegmentKind == provider.VideoParts {
+		if index := detail.episodeIndex(); index >= 0 {
+			v.State.Focus, v.reveal = videoSegmentFocus(index), true
 		}
 	}
 	if v.canContinueAudioInBackground() {
@@ -158,6 +170,11 @@ func (v *View) leavePlayback() {
 		return
 	}
 	v.closePlayback()
+}
+
+// A series can own the player while it is still choosing the first episode.
+func (v *View) hasPlaybackSession() bool {
+	return v.Playback != nil && (v.Playback.Active() || v.player.metadata != nil)
 }
 
 func (v *View) closePlayback() {
@@ -198,6 +215,12 @@ func (p *PageContext) startDetailPlayback(item provider.MediaItem, start *float6
 	fallback := 0
 	detail := &p.host.videoDetail
 	if detail.item.Ref == item.Ref {
+		// An unlisted episode must resolve by its own ref. Building a queue
+		// from the partial list would silently select the first listed part.
+		if detail.part < 0 {
+			p.openPlayback([]playbackItem{{item: item}}, 0, false, start)
+			return
+		}
 		fallback = detail.part
 		if idx := detail.episodeIndex(); idx >= 0 {
 			episodes := videoEpisodes(item.VideoDetails)
@@ -326,7 +349,7 @@ func (p *PageContext) openPlayback(items []playbackItem, index int, keepQueue bo
 		return
 	}
 	v := p.host
-	if v.Playback != nil && v.Playback.Active() {
+	if v.hasPlaybackSession() {
 		v.closePlayback()
 	}
 	v.player = playbackView{origin: origin, items: items, keepQueue: keepQueue}
@@ -340,6 +363,7 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 	}
 	if s.metadata != nil {
 		s.metadata()
+		s.metadata = nil
 	}
 	if s.followPending != nil {
 		s.followPending()
@@ -371,24 +395,154 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 	item, part := s.items[index].item, s.items[index].partID
 	if !s.keepQueue && v.videoDetail.item.VideoDetails != nil && v.videoDetail.item.VideoDetails.SegmentKind == provider.VideoParts {
 		episodes := videoEpisodes(v.videoDetail.item.VideoDetails)
+		updatedPart := -1
 		if v.videoDetail.item.Ref == item.Ref {
 			if part != "" {
 				if idx := slices.IndexFunc(episodes, func(seg provider.VideoSegment) bool {
 					return !seg.Unavailable && seg.PartID == part
 				}); idx >= 0 {
-					v.videoDetail.part = idx
+					updatedPart = idx
 				}
-			} else if index < len(episodes) && !episodes[index].Unavailable {
-				v.videoDetail.part = index
+			} else if v.videoDetail.part >= 0 && index < len(episodes) && !episodes[index].Unavailable {
+				updatedPart = index
 			}
 		} else if s.origin.Page == app.VideoDetail {
 			if idx := slices.IndexFunc(episodes, func(seg provider.VideoSegment) bool {
 				return !seg.Unavailable && seg.Ref != nil && *seg.Ref == item.Ref && (part == "" || seg.PartID == part)
 			}); idx >= 0 {
-				v.videoDetail.part = idx
+				updatedPart = idx
 			}
 		}
+		if updatedPart >= 0 {
+			v.videoDetail.part = updatedPart
+			v.videoDetail.partSet = true
+			v.videoDetail.resumed = true
+			v.videoDetail.syncEpisodeChunk(len(episodes))
+			v.NotifyVideoDetail()
+		}
 	}
+	// The series hero is a summary. Choose a valid episode before the first
+	// playback request so the provider cannot start its default episode first.
+	if s.origin.Page == app.Series && item.Ref.Kind == provider.Series && item.VideoDetails == nil &&
+		!s.keepQueue && len(s.items) == 1 && part == "" && !v.Playback.Active() {
+		owner := v.Auth.Accounts().CurrentID
+		s.metadata = v.Catalog.ReadVideoDetail(item.Ref, func(detail provider.MediaItem, err error) {
+			s.metadata = nil
+			if v.Auth.Accounts().CurrentID != owner {
+				v.startPlaybackItem(index, start)
+				return
+			}
+			if err == nil && detail.Ref == item.Ref {
+				v.selectSeriesEpisode(detail)
+			}
+			v.beginCurrentPlayback(start)
+			v.NotifyPlayback()
+		})
+		return
+	}
+	v.beginCurrentPlayback(start)
+	if item.VideoDetails != nil && item.Ref.Kind != provider.Live {
+		return
+	}
+	s.metadata = v.Catalog.ReadVideoDetail(item.Ref, func(metadata provider.MediaItem, err error) {
+		if v.Playback == nil || !v.Playback.Active() || s.current().item.Ref != item.Ref {
+			return
+		}
+		s.metadata = nil
+		if err == nil {
+			if !s.keepQueue && len(s.items) == 1 && metadata.VideoDetails != nil &&
+				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
+				partID := s.items[0].partID
+				if partID == "" {
+					if target := v.Playback.State().Target; target.Ref == metadata.Ref || (item.Ref.Kind == provider.Episode && metadata.Ref.Kind == provider.Series && metadata.Ref.ID != "" && target.Ref == item.Ref) {
+						partID = target.PartID
+					}
+				}
+				if partID == "" && metadata.VideoDetails.DefaultPartID != "" {
+					partID = metadata.VideoDetails.DefaultPartID
+				}
+				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
+					s.items = built
+					s.index = selected
+					s.keepQueue = metadata.VideoDetails.SegmentKind == provider.VideoCollection
+				}
+			}
+			canonicalEpisode := item.Ref.Kind == provider.Episode && metadata.Ref.Kind == provider.Series && metadata.Ref.ID != ""
+			var resolvedEpPart string
+			if canonicalEpisode {
+				if target := v.Playback.State().Target; target.Ref == item.Ref || target.Ref == metadata.Ref {
+					resolvedEpPart = target.PartID
+				}
+				if resolvedEpPart == "" && metadata.VideoDetails != nil {
+					resolvedEpPart = metadata.VideoDetails.DefaultPartID
+				}
+			}
+			for i := range s.items {
+				isCanonicalEp := canonicalEpisode && s.items[i].item.Ref == item.Ref
+				if (metadata.Ref.ID != "" && s.items[i].item.Ref == metadata.Ref) || isCanonicalEp {
+					updated := metadata
+					if isCanonicalEp {
+						if s.items[i].partID == "" && resolvedEpPart != "" {
+							s.items[i].partID = resolvedEpPart
+						}
+						if s.items[i].partID == "" {
+							updated.Ref = s.items[i].item.Ref
+						}
+					}
+					if updated.Ref.Kind == provider.Live {
+						if updated.Views == nil {
+							updated.Views = s.items[i].item.Views
+						}
+						if updated.CoverURL == "" {
+							updated.CoverURL = s.items[i].item.CoverURL
+						}
+						if updated.BackdropURL == "" {
+							updated.BackdropURL = s.items[i].item.BackdropURL
+						}
+						if updated.Creator == nil {
+							updated.Creator = s.items[i].item.Creator
+						}
+					} else if s.items[i].partID != "" {
+						if segCover := segmentCoverFor(metadata.VideoDetails, updated.Ref, s.items[i].partID); segCover != "" {
+							updated.CoverURL = segCover
+						} else if prev := s.items[i].item.CoverURL; prev != "" && (len(s.items) > 1 || updated.CoverURL == "") {
+							updated.CoverURL = prev
+						}
+					}
+					s.items[i].item = updated
+				}
+			}
+			s.discussion.item = metadata
+		}
+		v.NotifyPlayback()
+	})
+}
+
+func (v *View) selectSeriesEpisode(detail provider.MediaItem) {
+	s := &v.player
+	s.items[s.index].item = detail
+	episodes := videoEpisodes(detail.VideoDetails)
+	if len(episodes) == 0 {
+		return
+	}
+	if detail.VideoDetails.SegmentKind == provider.VideoCollection {
+		// Collections retain the current title even when a different entry has history.
+		queue, selected := playbackEpisodes(detail, episodes, detail.Ref, "", -1, 0)
+		if len(queue) > 1 && queue[selected].item.Ref == detail.Ref {
+			s.items, s.index, s.keepQueue = queue, selected, true
+		}
+		return
+	}
+	idx, _ := v.resolveDefaultEpisode(detail.Ref.Kind, detail, episodes)
+	if idx >= 0 && !episodes[idx].Unavailable {
+		s.items, s.index = playbackEpisodes(detail, episodes, detail.Ref, episodes[idx].PartID, idx, 0)
+	}
+}
+
+func (v *View) beginCurrentPlayback(start *float64) {
+	s := &v.player
+	current := s.current()
+	item, part := current.item, current.partID
 	s.discussion.seed, s.discussion.item = item, item
 	owner := v.Auth.Accounts().CurrentID
 	syncSource := false
@@ -424,60 +578,6 @@ func (v *View) startPlaybackItem(index int, start *float64) {
 			v.LiveChat.Leave()
 		}
 	}
-
-	if item.VideoDetails != nil && item.Ref.Kind != provider.Live {
-		return
-	}
-	s.metadata = v.Catalog.ReadVideoDetail(item.Ref, func(metadata provider.MediaItem, err error) {
-		if v.Playback == nil || !v.Playback.Active() || s.current().item.Ref != item.Ref {
-			return
-		}
-		s.metadata = nil
-		if err == nil {
-			if !s.keepQueue && len(s.items) == 1 && metadata.VideoDetails != nil &&
-				(metadata.VideoDetails.SegmentKind == provider.VideoParts || metadata.VideoDetails.SegmentKind == provider.VideoCollection) {
-				partID := s.items[0].partID
-				if partID == "" {
-					if target := v.Playback.State().Target; target.Ref == metadata.Ref {
-						partID = target.PartID
-					}
-				}
-				if built, selected := playbackEpisodes(metadata, nil, metadata.Ref, partID, -1, 0); len(built) > 1 && built[selected].item.Ref == metadata.Ref {
-					s.items = built
-					s.index = selected
-					s.keepQueue = metadata.VideoDetails.SegmentKind == provider.VideoCollection
-				}
-			}
-			for i := range s.items {
-				if s.items[i].item.Ref == metadata.Ref {
-					updated := metadata
-					if updated.Ref.Kind == provider.Live {
-						if updated.Views == nil {
-							updated.Views = s.items[i].item.Views
-						}
-						if updated.CoverURL == "" {
-							updated.CoverURL = s.items[i].item.CoverURL
-						}
-						if updated.BackdropURL == "" {
-							updated.BackdropURL = s.items[i].item.BackdropURL
-						}
-						if updated.Creator == nil {
-							updated.Creator = s.items[i].item.Creator
-						}
-					} else if s.items[i].partID != "" {
-						if segCover := segmentCoverFor(metadata.VideoDetails, updated.Ref, s.items[i].partID); segCover != "" {
-							updated.CoverURL = segCover
-						} else if prev := s.items[i].item.CoverURL; prev != "" && (len(s.items) > 1 || updated.CoverURL == "") {
-							updated.CoverURL = prev
-						}
-					}
-					s.items[i].item = updated
-				}
-			}
-			s.discussion.item = metadata
-		}
-		v.NotifyPlayback()
-	})
 }
 
 func segmentCoverFor(detail *provider.VideoDetails, ref provider.MediaRef, partID string) string {
@@ -942,6 +1042,7 @@ type playbackPanelKey struct {
 	creatorFollowing bool
 	itemIndex        int
 	itemCount        int
+	episodeReverse   bool
 	active           bool
 	theme            pageThemeKey
 	localeRev        uint64
@@ -1142,6 +1243,9 @@ func (playbackPage) Render(p *PageContext) {
 
 		wasBlocking := s.feedback != playbackFeedbackNone || s.accessVisible || s.branchVisible
 		var feedbackAfter time.Duration
+		if s.metadata != nil && !v.Playback.Active() {
+			state.Loading = true
+		}
 		s.feedback, feedbackAfter = s.feedbackFor(now, state)
 		minAfter(feedbackAfter)
 
@@ -1679,7 +1783,7 @@ func (playbackPage) Render(p *PageContext) {
 				ui.DynamicOn(func() playbackPanelKey {
 					sh := shellSig.Get()
 					v.pbMediaSig.Get()
-					v.pbHudSig.Get()
+					hud := v.pbHudSig.Get()
 					st := v.Playback.State()
 					item := s.current()
 					var liveChatRev, discussionRev uint64
@@ -1720,6 +1824,7 @@ func (playbackPage) Render(p *PageContext) {
 						creatorFollowing: following,
 						itemIndex:        sh.itemIndex,
 						itemCount:        sh.itemCount,
+						episodeReverse:   hud.EpisodeReverse,
 						active:           sh.active,
 						theme:            p.pageTheme(),
 						localeRev:        v.localeSig.Get().rev,

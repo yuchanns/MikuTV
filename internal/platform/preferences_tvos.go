@@ -147,6 +147,19 @@ func (p *Preferences) PlaybackPosition(owner string, target provider.PlaybackTar
 	return seconds, ok
 }
 
+func (p *Preferences) LastPlaybackPart(owner string, ref provider.MediaRef) (string, float64, bool) {
+	var partID string
+	var seconds float64
+	var ok bool
+	withAutoreleasePool(func() {
+		p.writes.Lock()
+		defer p.writes.Unlock()
+		store := p.loadPlaybackPositionsLocked()
+		partID, seconds, ok = store.lastPart(owner, ref)
+	})
+	return partID, seconds, ok
+}
+
 func (p *Preferences) SavePlaybackPosition(owner string, target provider.PlaybackTarget, seconds float64) error {
 	var saveErr error
 	withAutoreleasePool(func() {
