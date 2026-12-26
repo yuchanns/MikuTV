@@ -762,11 +762,14 @@ func (v *View) stepPlayback(dir int, ended bool) bool {
 		}
 	}
 	if !s.background && v.State != nil && v.State.Page == app.Player {
+		nextLive := s.items[next].item.Ref.Kind == provider.Live
 		switch {
-		case s.panel != "" || !s.visible || v.State.Focus == playerWake:
-			v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
-		case s.selectingChapter || strings.HasPrefix(string(v.State.Focus), "player/chapter/"):
+		case s.visible && s.panel == "" && !nextLive && (s.selectingChapter || strings.HasPrefix(string(v.State.Focus), "player/chapter/")):
 			v.State.Focus, v.State.Area, v.reveal = playerTimeline, app.ContentArea, true
+		case s.visible && s.panel == "" && !nextLive && (v.State.Focus == playerTimeline || v.State.Focus == playerPrevious || v.State.Focus == playerNext):
+			v.State.Area, v.reveal = app.ContentArea, true
+		default:
+			v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
 		}
 	}
 	s.panel, s.controlFocus = "", ""

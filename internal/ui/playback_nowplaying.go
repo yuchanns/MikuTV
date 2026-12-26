@@ -357,7 +357,7 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
 					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
-					if wasTrick || v.Playback.State().Playing {
+					if wasTrick || v.player.scrubbing || v.Playback.State().Playing {
 						if v.Playback.State().Playing {
 							clearInteractiveHUD(true, false)
 							v.Playback.Toggle()

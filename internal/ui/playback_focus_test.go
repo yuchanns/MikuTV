@@ -276,7 +276,7 @@ func TestPlaybackAutoAdvancesNextEpisodeAndStopsOnLastAndPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := testEntries()
-	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback)
+	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback, provider.ReadSubtitles)
 	state, err := app.NewState(entries, entries[0].ID, pages.Routes)
 	if err != nil {
 		t.Fatal(err)
@@ -480,7 +480,7 @@ func TestPlaybackQualityMenuAutoVsLockedAndPreloadNextTrigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := testEntries()
-	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback)
+	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback, provider.ReadSubtitles)
 	state, err := app.NewState(entries, entries[0].ID, pages.Routes)
 	if err != nil {
 		t.Fatal(err)
@@ -679,7 +679,7 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := testEntries()
-	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback)
+	entries[0].Capabilities = append(entries[0].Capabilities, provider.GetCatalogItem, provider.ResolvePlayback, provider.ReadSubtitles)
 	state, err := app.NewState(entries, entries[0].ID, pages.Routes)
 	if err != nil {
 		t.Fatal(err)
@@ -1171,6 +1171,52 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 			view.player.scrubbing, view.player.selectingChapter, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, state.Focus, view.FocusedID())
 	}
 
+	// Playing 1.25x -> timeline scrub (and scrub+chapters) -> explicit Remote Pause -> Remote Seek/Skip must stay paused (0x).
+	for _, withChapters := range []bool{false, true} {
+		for _, useSkip := range []bool{false, true} {
+			if !view.Playback.State().Playing {
+				remoteHandlers.Play()
+				tester.Frame()
+			}
+			view.player.visible = true
+			state.Focus, view.reveal = playerTimeline, true
+			view.NotifyPlayback()
+			tester.Frame()
+			tester.Advance(700 * time.Millisecond)
+			tester.Key(0, ui.KeyRight)
+			tester.Frame()
+			if withChapters {
+				tester.Key(0, ui.KeyUp)
+				tester.Frame()
+			}
+			if !view.player.scrubbing || view.player.selectingChapter != withChapters || view.Playback.State().Playing {
+				t.Fatalf("pause-after-scrub setup failed (chapters=%t skip=%t): scrubbing=%t chapters=%t playing=%t",
+					withChapters, useSkip, view.player.scrubbing, view.player.selectingChapter, view.Playback.State().Playing)
+			}
+			remoteHandlers.Pause()
+			tester.Frame()
+			if view.player.scrubbing || view.player.selectingChapter || view.Playback.State().Playing || engineRate != 0 || lastNowPlaying.Rate != 0 {
+				t.Fatalf("Remote Pause during scrub failed (chapters=%t skip=%t): scrubbing=%t chapters=%t playing=%t engine=%.2f npRate=%.2f",
+					withChapters, useSkip, view.player.scrubbing, view.player.selectingChapter, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+			}
+			if withChapters && (state.Focus != playerTimeline || view.FocusedID() != playerTimeline) {
+				t.Fatalf("Remote Pause during scrub+chapters should restore playerTimeline: focus=%s focused=%s", state.Focus, view.FocusedID())
+			}
+			if useSkip {
+				remoteHandlers.Skip(10)
+			} else {
+				remoteHandlers.Seek(136)
+			}
+			tester.Frame()
+			if view.player.scrubbing || view.Playback.State().Playing || engineRate != 0 || lastNowPlaying.Rate != 0 {
+				t.Fatalf("scrub -> Remote Pause -> Remote Seek/Skip must stay paused (chapters=%t skip=%t): scrubbing=%t playing=%t engine=%.2f npRate=%.2f",
+					withChapters, useSkip, view.player.scrubbing, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+			}
+		}
+	}
+	remoteHandlers.Play()
+	tester.Frame()
+
 	// Playing 1.25x -> timeline double-tap Left (-2x rewind) -> Remote Seek(136) and Skip(+10) resume 1.25x.
 	enterTimelineRewind := func() {
 		tester.Advance(700 * time.Millisecond)
@@ -1299,6 +1345,156 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
+
+	// Episode-specific control buttons (quality/subtitles/media-mode/audio/branch) focused with panel closed:
+	// Remote Next and Previous to an episode lacking those buttons reset focus to playerToggle so d-pad keeps working.
+	richPlan := func(partID string) provider.PlaybackPlan {
+		return provider.PlaybackPlan{
+			PartID:         partID,
+			Duration:       300,
+			Access:         provider.VideoAccessGranted,
+			Quality:        "1080",
+			Qualities:      []provider.PlaybackQuality{{ID: "1080", Label: "1080P"}},
+			Subtitles:      []provider.PlaybackTrack{{ID: "zh", Label: "Chinese"}},
+			AvailableKinds: []string{provider.PlaybackMediaVideo, provider.PlaybackMediaAudio},
+			AudioTracks: []provider.PlaybackTrack{
+				{ID: "1", Label: "English", Default: true},
+				{ID: "2", Label: "Chinese"},
+			},
+			Branch: &provider.PlaybackBranch{
+				Options: []provider.PlaybackBranchOption{
+					{ID: "a", Title: "Path A"},
+					{ID: "b", Title: "Path B"},
+				},
+			},
+		}
+	}
+	minimalPlan := func(partID string) provider.PlaybackPlan {
+		return provider.PlaybackPlan{PartID: partID, Duration: 300, Access: provider.VideoAccessGranted}
+	}
+	ep3 := playbackItem{
+		item:   provider.MediaItem{Ref: provider.MediaRef{EntryID: entries[0].ID, Kind: provider.Video, ID: "BV1trick"}, Title: "Trick Play Ep 3"},
+		partID: "p3",
+	}
+	view.player.items = append(view.player.items, ep3)
+	// Return to ep 1 (index 0) with rich controls.
+	source.plans <- richPlan("p1")
+	remoteHandlers.Previous()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	episodeButtons := []app.FocusID{playerQuality, playerSubtitles, playerMediaMode, playerAudio, playerBranchControl}
+	for _, btn := range episodeButtons {
+		// Forward: rich ep 1 -> minimal ep 2 via Remote Next.
+		view.player.visible = true
+		view.player.panel = ""
+		state.Focus, view.reveal = btn, true
+		view.NotifyPlayback()
+		tester.Frame()
+		if view.FocusedID() != btn {
+			t.Fatalf("expected rich ep 1 to focus %s before Remote Next, got %s", btn, view.FocusedID())
+		}
+		source.plans <- minimalPlan("p2")
+		remoteHandlers.Next()
+		deliver()
+		view.NotifyPlayback()
+		tester.Frame()
+		if view.player.index != 1 || state.Focus != playerToggle || view.FocusedID() != playerToggle {
+			t.Fatalf("%s -> Remote Next should restore playerToggle: idx=%d stateFocus=%s focusedID=%s",
+				btn, view.player.index, state.Focus, view.FocusedID())
+		}
+		tester.Key(0, ui.KeyRight)
+		tester.Frame()
+		if view.FocusedID() == "" || view.FocusedID() == playerToggle {
+			t.Fatalf("expected Right after %s -> Remote Next to move focus, got %s", btn, view.FocusedID())
+		}
+
+		// Backward: rich ep 2 -> minimal ep 1 via Remote Previous.
+		source.plans <- richPlan("p2")
+		view.startPlaybackItem(1, nil)
+		deliver()
+		view.NotifyPlayback()
+		tester.Frame()
+		view.player.visible = true
+		view.player.panel = ""
+		state.Focus, view.reveal = btn, true
+		view.NotifyPlayback()
+		tester.Frame()
+		if view.FocusedID() != btn {
+			t.Fatalf("expected rich ep 2 to focus %s before Remote Previous, got %s", btn, view.FocusedID())
+		}
+		source.plans <- minimalPlan("p1")
+		remoteHandlers.Previous()
+		deliver()
+		view.NotifyPlayback()
+		tester.Frame()
+		if view.player.index != 0 || state.Focus != playerToggle || view.FocusedID() != playerToggle {
+			t.Fatalf("%s -> Remote Previous should restore playerToggle: idx=%d stateFocus=%s focusedID=%s",
+				btn, view.player.index, state.Focus, view.FocusedID())
+		}
+		tester.Key(0, ui.KeyRight)
+		tester.Frame()
+		if view.FocusedID() == "" || view.FocusedID() == playerToggle {
+			t.Fatalf("expected Right after %s -> Remote Previous to move focus, got %s", btn, view.FocusedID())
+		}
+
+		// Reload rich ep 1 for next button iteration.
+		source.plans <- richPlan("p1")
+		view.startPlaybackItem(0, nil)
+		deliver()
+		view.NotifyPlayback()
+		tester.Frame()
+	}
+
+	// Visible non-panel playerTimeline and queue nav (playerNext/playerPrevious) stay focused across middle steps,
+	// while edge-disabled playerNext falls back to playerToggle via startPlaybackItem.
+	view.player.visible = true
+	view.player.panel = ""
+	state.Focus, view.reveal = playerNext, true
+	view.NotifyPlayback()
+	tester.Frame()
+	source.plans <- minimalPlan("p2")
+	remoteHandlers.Next()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 1 || state.Focus != playerNext || view.FocusedID() != playerNext {
+		t.Fatalf("middle playerNext -> Remote Next should keep playerNext: idx=%d stateFocus=%s focusedID=%s",
+			view.player.index, state.Focus, view.FocusedID())
+	}
+	source.plans <- minimalPlan("p3")
+	remoteHandlers.Next()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 2 || state.Focus != playerToggle || view.FocusedID() != playerToggle {
+		t.Fatalf("last-item playerNext -> Remote Next should fall back to playerToggle: idx=%d stateFocus=%s focusedID=%s",
+			view.player.index, state.Focus, view.FocusedID())
+	}
+	state.Focus, view.reveal = playerPrevious, true
+	view.NotifyPlayback()
+	tester.Frame()
+	source.plans <- minimalPlan("p2")
+	remoteHandlers.Previous()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 1 || state.Focus != playerPrevious || view.FocusedID() != playerPrevious {
+		t.Fatalf("middle playerPrevious -> Remote Previous should keep playerPrevious: idx=%d stateFocus=%s focusedID=%s",
+			view.player.index, state.Focus, view.FocusedID())
+	}
+	state.Focus, view.reveal = playerTimeline, true
+	view.NotifyPlayback()
+	tester.Frame()
+	source.plans <- minimalPlan("p1")
+	remoteHandlers.Previous()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 0 || state.Focus != playerTimeline || view.FocusedID() != playerTimeline {
+		t.Fatalf("playerTimeline -> Remote Previous should keep playerTimeline: idx=%d stateFocus=%s focusedID=%s",
+			view.player.index, state.Focus, view.FocusedID())
+	}
 
 	// 13k. In-place quality switch while the current stream is still playing preserves NowPlaying rate=1.25.
 	view.Playback.ChooseQuality("1080")
