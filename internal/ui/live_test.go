@@ -203,11 +203,13 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 	view = newTestView(t, Options{State: state, Catalog: cat, Live: live, Pages: pages, Assets: assets, Theme: theme.Default()})
 	view.Auth = app.NewAuth(nil, post, notify, notify, notify)
 	var clock player.Status
+	var lastNowPlaying player.NowPlayingInfo
 	view.Playback = app.NewPlayback(cat, player.Engine{
-		Open:     func(string, float64) bool { clock = player.Status{HasFrame: true}; return true },
-		SetRate:  func(float64) {},
-		Stop:     func() {},
-		Snapshot: func() player.Status { return clock },
+		Open:          func(string, float64) bool { clock = player.Status{HasFrame: true}; return true },
+		SetRate:       func(float64) {},
+		Stop:          func() {},
+		Snapshot:      func() player.Status { return clock },
+		SetNowPlaying: func(info player.NowPlayingInfo) { lastNowPlaying = info },
 	}, nil, post, func() {
 		if view != nil {
 			view.NotifyPlayback()
@@ -324,6 +326,9 @@ func TestLivePageCapabilityHidingAndLivePlayerStates(t *testing.T) {
 	tester.Frame()
 	if !view.Playback.State().LiveEnded || view.focus.item(playerStatus) == nil || view.focus.item(playerStatusLine) != nil {
 		t.Fatalf("expected LiveEnded screen with single primary action, state=%+v", view.Playback.State())
+	}
+	if lastNowPlaying.Active {
+		t.Fatalf("expected LiveEnded to clear NowPlaying, got %+v", lastNowPlaying)
 	}
 	view.context(state.Location, nil, true, 1920, 1080).leaveLiveToBrowse()
 	if state.Page != app.Live {

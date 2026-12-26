@@ -245,6 +245,7 @@ func (p *Playback) defaultSpeed() float64 {
 
 func (p *Playback) State() PlaybackState { return p.state }
 func (p *Playback) Active() bool         { return p.active }
+func (p *Playback) HasMedia() bool       { return p != nil && p.active && p.media != nil }
 func (p *Playback) Rate() float64 {
 	if p.rate > 0 {
 		return p.rate
@@ -1292,6 +1293,23 @@ func (p *Playback) applyRate() {
 		}
 	}
 	p.engine.SetRate(rate)
+}
+
+func (p *Playback) Skip(delta float64) {
+	if p.media == nil || p.isLive() || math.IsNaN(delta) || math.IsInf(delta, 0) {
+		return
+	}
+	pos := p.state.Position
+	if p.engine.Snapshot != nil {
+		clock := p.engine.Snapshot()
+		if clock.Duration > 0 {
+			p.state.Duration = clock.Duration
+		}
+		if !clock.Seeking && (clock.HasFrame || clock.Position > 0) {
+			pos = clock.Position
+		}
+	}
+	p.Seek(pos + delta)
 }
 
 func (p *Playback) Seek(seconds float64) {

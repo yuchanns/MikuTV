@@ -1638,6 +1638,7 @@ func (playbackPage) Render(p *PageContext) {
 					ui.DynamicOn(func() playbackControlsKey {
 						sh := shellSig.Get()
 						v.pbMediaSig.Get()
+						v.pbPlayingSig.Get()
 						v.catalogSig.Get()
 						disp := displayState(sh)
 						item := s.current()

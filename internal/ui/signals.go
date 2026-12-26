@@ -56,6 +56,7 @@ type playbackMediaState struct {
 	QualityCount     int
 	LineCount        int
 	SubtitleCount    int
+	Rate             float64
 	QueueLen         int
 	QueueIndex       int
 	ItemRef          provider.MediaRef
@@ -348,6 +349,7 @@ func (v *View) syncPlaybackSnapshot(tickOverlay bool) {
 		QualityCount:     len(plan.Qualities),
 		LineCount:        len(plan.Lines),
 		SubtitleCount:    len(plan.Subtitles),
+		Rate:             v.Playback.Rate(),
 		QueueLen:         len(v.player.items),
 		QueueIndex:       v.player.index,
 		ItemRef:          cur.item.Ref,

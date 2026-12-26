@@ -407,9 +407,11 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 	t.Cleanup(series.Close)
 
 	clock := player.Status{HasFrame: true, Duration: 1440}
+	var lastNowPlaying player.NowPlayingInfo
 	playback := app.NewPlayback(catalog, player.Engine{
-		Open:     func(string, float64) bool { return true },
-		Snapshot: func() player.Status { return clock },
+		Open:          func(string, float64) bool { return true },
+		Snapshot:      func() player.Status { return clock },
+		SetNowPlaying: func(info player.NowPlayingInfo) { lastNowPlaying = info },
 	}, nil, post, func() {
 		if view != nil {
 			view.NotifyPlayback()
@@ -460,6 +462,9 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 		t.Fatalf("expected Player at ep 1 with 2 playable episodes, got page=%s items=%d idx=%d part=%q",
 			state.Page, len(view.player.items), view.player.index, playback.State().Target.PartID)
 	}
+	if !lastNowPlaying.Active {
+		t.Fatalf("expected active NowPlaying on playable ep 1, got %+v", lastNowPlaying)
+	}
 
 	// 2. Next switches ep 1 -> ep 2 (VIP preview -> frameless PreviewPending overlay).
 	view.startPlaybackItem(1, nil)
@@ -471,6 +476,9 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 	if view.player.index != 1 || !playback.State().PreviewPending || !view.player.accessVisible {
 		t.Fatalf("expected ep 2 VIP preview overlay, got idx=%d pending=%t accessVisible=%t",
 			view.player.index, playback.State().PreviewPending, view.player.accessVisible)
+	}
+	if lastNowPlaying.Active {
+		t.Fatalf("expected PreviewPending overlay to clear NowPlaying, got %+v", lastNowPlaying)
 	}
 
 	// 3. Back from PreviewPending returns cleanly to Series Hero focus.

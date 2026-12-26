@@ -200,9 +200,11 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 	activity := app.NewAccountActivity(preferences, post, notify)
 	t.Cleanup(activity.Close)
 	clock := player.Status{HasFrame: true, Duration: 600}
+	var lastNowPlaying player.NowPlayingInfo
 	playback := app.NewPlayback(catalog, player.Engine{
-		Open:     func(string, float64) bool { return true },
-		Snapshot: func() player.Status { return clock },
+		Open:          func(string, float64) bool { return true },
+		Snapshot:      func() player.Status { return clock },
+		SetNowPlaying: func(info player.NowPlayingInfo) { lastNowPlaying = info },
 	}, nil, post, func() {
 		if view != nil {
 			view.NotifyPlayback()
@@ -314,6 +316,9 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 		t.Fatalf("expected locked course lesson to display purchase gate, got page=%s part=%q access=%s limit=%s visible=%t",
 			state.Page, playback.State().Target.PartID, playback.State().Resolution.Plan.Access, playback.State().Limit, view.player.accessVisible)
 	}
+	if lastNowPlaying.Active {
+		t.Fatalf("expected locked course purchase gate to keep NowPlaying inactive, got %+v", lastNowPlaying)
+	}
 
 	// Verify Purchase Permission Overlay has Return-to-Detail button and purchase eyebrow flag.
 	page := view.context(state.Location, nil, true, 1920, 1080)
@@ -335,6 +340,9 @@ func TestCourseLibraryDetailPlaybackAndPurchaseGate(t *testing.T) {
 	if playback.State().Resolution.Plan.Access != provider.VideoAccessGranted || view.player.accessVisible {
 		t.Fatalf("expected RefreshAccess to unlock purchased course lesson, got access=%s visible=%t",
 			playback.State().Resolution.Plan.Access, view.player.accessVisible)
+	}
+	if !lastNowPlaying.Active || !lastNowPlaying.CanSeek {
+		t.Fatalf("expected purchased course lesson to restore active NowPlaying, got %+v", lastNowPlaying)
 	}
 
 	// 5. Return-to-detail button works cleanly from Purchase Permission Overlay when restricted again.

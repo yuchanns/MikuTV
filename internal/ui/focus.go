@@ -4,6 +4,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/yuchanns/MikuTV/internal/app"
@@ -403,7 +404,10 @@ func (v *View) handleFocusedKey(event ui.KeyEvent, group string) bool {
 			return true
 		}
 		if event.Key == ui.KeySpace && !event.Repeat && v.HasBackgroundAudio() && v.backgroundAudioPlayPauseAllowed() {
-			v.dispatch(func() { v.Playback.Toggle() })
+			v.dispatch(func() {
+				v.Playback.Toggle()
+				v.syncNowPlaying(time.Now())
+			})
 			return true
 		}
 	}
