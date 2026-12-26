@@ -527,6 +527,7 @@ func (v *View) Render() {
 			stopBgPoll()
 			return
 		}
+		v.syncNowPlaying(c.Now())
 		scheduleBgPoll()
 	})
 

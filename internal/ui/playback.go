@@ -761,11 +761,19 @@ func (v *View) stepPlayback(dir int, ended bool) bool {
 			return false
 		}
 	}
-	if !s.background && s.panel != "" && v.State != nil && v.State.Page == app.Player {
-		v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
+	if !s.background && v.State != nil && v.State.Page == app.Player {
+		nextLive := s.items[next].item.Ref.Kind == provider.Live
+		switch {
+		case s.visible && s.panel == "" && !nextLive && (s.selectingChapter || strings.HasPrefix(string(v.State.Focus), "player/chapter/")):
+			v.State.Focus, v.State.Area, v.reveal = playerTimeline, app.ContentArea, true
+		case s.visible && s.panel == "" && !nextLive && (v.State.Focus == playerTimeline || v.State.Focus == playerPrevious || v.State.Focus == playerNext):
+			v.State.Area, v.reveal = app.ContentArea, true
+		default:
+			v.State.Focus, v.State.Area, v.reveal = playerToggle, app.ContentArea, true
+		}
 	}
 	s.panel, s.controlFocus = "", ""
-	s.scrubbing, s.selectingChapter = false, false
+	s.scrubbing, s.scrubWasPlaying, s.selectingChapter = false, false, false
 	v.startPlaybackItem(next, nil)
 	return true
 }
@@ -1638,6 +1646,7 @@ func (playbackPage) Render(p *PageContext) {
 					ui.DynamicOn(func() playbackControlsKey {
 						sh := shellSig.Get()
 						v.pbMediaSig.Get()
+						v.pbPlayingSig.Get()
 						v.catalogSig.Get()
 						disp := displayState(sh)
 						item := s.current()

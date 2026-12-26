@@ -20,16 +20,22 @@ const (
 )
 
 type nowPlayingSyncKey struct {
-	active   bool
-	revision uint64
-	title    string
-	artist   string
-	album    string
-	playing  bool
-	rate     float64
-	duration int64
-	art      *app.CatalogArtwork
-	hasArt   bool
+	active      bool
+	audioOnly   bool
+	live        bool
+	canSeek     bool
+	canNext     bool
+	canPrevious bool
+	revision    uint64
+	title       string
+	artist      string
+	album       string
+	playing     bool
+	rate        float64
+	defaultRate float64
+	duration    int64
+	art         *app.CatalogArtwork
+	hasArt      bool
 }
 
 func (v *View) canContinueAudioInBackground() bool {
@@ -144,6 +150,25 @@ func (v *View) tickBackgroundAudio() {
 		v.Catalog.PrepareArtwork([]string{cover})
 	}
 	v.syncNowPlaying(now)
+	v.syncPlaybackSignals()
+}
+
+func (v *View) canPublishNowPlaying(state app.PlaybackState) bool {
+	if v == nil || v.Playback == nil || !v.Playback.Active() {
+		return false
+	}
+	if state.Failure != "" || state.LiveEnded || state.PreviewPending || playbackPreviewEnded(state) ||
+		state.Resolution.Plan.Access == provider.VideoAccessRestricted {
+		return false
+	}
+	if v.Playback.HasMedia() {
+		return true
+	}
+	return v.player.nowPlayingKey.active && (state.Loading || state.Switching)
+}
+
+func (v *View) canControlNowPlayingMedia(state app.PlaybackState) bool {
+	return v != nil && v.Playback != nil && v.Playback.HasMedia() && v.canPublishNowPlaying(state)
 }
 
 func (v *View) syncNowPlaying(now time.Time) {
@@ -153,13 +178,14 @@ func (v *View) syncNowPlaying(now time.Time) {
 	s := &v.player
 	state := v.Playback.State()
 	item := s.current()
-	if isLivePlayback(state, item) || state.Failure != "" {
+	if !v.canPublishNowPlaying(state) {
 		if s.nowPlayingKey.active {
 			s.nowPlayingKey = nowPlayingSyncKey{}
 			v.Playback.SetNowPlaying(player.NowPlayingInfo{Active: false})
 		}
 		return
 	}
+	live := isLivePlayback(state, item)
 	title := strings.TrimSpace(item.item.Title)
 	artist := ""
 	if item.item.Creator != nil {
@@ -183,45 +209,76 @@ func (v *View) syncNowPlaying(now time.Time) {
 	}
 
 	rate := v.Playback.EffectiveRate()
-	if state.Loading || state.Switching || state.Clock.Buffering || state.Clock.Ended {
+	if state.Loading || !v.Playback.HasMedia() || state.Clock.Buffering || state.Clock.Ended {
 		rate = 0
 	}
+	defaultRate := v.Playback.Rate()
+	if live || defaultRate <= 0 {
+		defaultRate = 1
+	}
+	mode := v.playbackLoopMode()
+	_, canNext := s.stepIndex(1, mode)
+	_, canPrev := s.stepIndex(-1, mode)
+	if live {
+		canNext, canPrev = false, false
+	}
+	canSeek := !live && v.Playback.HasMedia() && state.Duration > 0
+	duration := state.Duration
+	elapsed := state.Position
+	if live {
+		duration, elapsed = 0, 0
+	}
 	key := nowPlayingSyncKey{
-		active:   true,
-		revision: state.Revision,
-		title:    title,
-		artist:   artist,
-		album:    album,
-		playing:  state.Playing,
-		rate:     rate,
-		duration: int64(state.Duration),
-		art:      art,
-		hasArt:   len(s.nowPlayingArtJPG) > 0,
+		active:      true,
+		audioOnly:   state.AudioOnly,
+		live:        live,
+		canSeek:     canSeek,
+		canNext:     canNext,
+		canPrevious: canPrev,
+		revision:    state.Revision,
+		title:       title,
+		artist:      artist,
+		album:       album,
+		playing:     state.Playing,
+		rate:        rate,
+		defaultRate: defaultRate,
+		duration:    int64(duration),
+		art:         art,
+		hasArt:      len(s.nowPlayingArtJPG) > 0,
 	}
-	expectedPos := s.nowPlayingPos
-	if s.nowPlayingKey.rate > 0 && !s.nowPlayingAt.IsZero() && now.After(s.nowPlayingAt) {
-		expectedPos += now.Sub(s.nowPlayingAt).Seconds() * s.nowPlayingKey.rate
+	drifted := false
+	if !live {
+		expectedPos := s.nowPlayingPos
+		if s.nowPlayingKey.rate > 0 && !s.nowPlayingAt.IsZero() && now.After(s.nowPlayingAt) {
+			expectedPos += now.Sub(s.nowPlayingAt).Seconds() * s.nowPlayingKey.rate
+		}
+		driftLimit := nowPlayingDriftThreshold
+		if rate == 0 {
+			driftLimit = nowPlayingPausedDriftThreshold
+		}
+		drifted = math.Abs(elapsed-expectedPos) >= driftLimit
 	}
-	driftLimit := nowPlayingDriftThreshold
-	if rate == 0 {
-		driftLimit = nowPlayingPausedDriftThreshold
-	}
-	drifted := math.Abs(state.Position-expectedPos) >= driftLimit
 	if key == s.nowPlayingKey && !drifted && !s.nowPlayingAt.IsZero() {
 		return
 	}
 	s.nowPlayingKey = key
 	s.nowPlayingAt = now
-	s.nowPlayingPos = state.Position
+	s.nowPlayingPos = elapsed
 	v.Playback.SetNowPlaying(player.NowPlayingInfo{
-		Active:   true,
-		Title:    title,
-		Artist:   artist,
-		Album:    album,
-		Duration: state.Duration,
-		Elapsed:  state.Position,
-		Rate:     rate,
-		Artwork:  s.nowPlayingArtJPG,
+		Active:      true,
+		AudioOnly:   state.AudioOnly,
+		Live:        live,
+		CanSeek:     canSeek,
+		CanNext:     canNext,
+		CanPrevious: canPrev,
+		Title:       title,
+		Artist:      artist,
+		Album:       album,
+		Duration:    duration,
+		Elapsed:     elapsed,
+		Rate:        rate,
+		DefaultRate: defaultRate,
+		Artwork:     s.nowPlayingArtJPG,
 	})
 }
 
@@ -241,34 +298,96 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			exec()
 		}
 	}
+	clearInteractiveHUD := func(keepTrickPos bool, resetTrickRate bool) {
+		s := &v.player
+		if s.trick.active() {
+			wasScanning := s.trick.scanning()
+			targetPos := s.trick.position
+			s.trick.reset()
+			if keepTrickPos && wasScanning && v.Playback != nil && v.Playback.Active() {
+				state := v.Playback.State()
+				if math.Abs(targetPos-state.Position) > 0.25 || state.Clock.Seeking {
+					v.Playback.Seek(targetPos)
+				}
+			}
+		}
+		if resetTrickRate && v.Playback != nil && v.Playback.TrickRate() != 0 {
+			v.Playback.SetTrickRate(0)
+		}
+		s.trick.clearFeedback()
+		s.trick.clearScrubTap()
+		s.scrubbing = false
+		s.scrubWasPlaying = false
+		if s.selectingChapter {
+			s.selectingChapter = false
+			if !s.background && v.State != nil && v.State.Page == app.Player && s.visible {
+				v.State.Focus, v.reveal = playerTimeline, true
+			}
+		}
+		if s.visible {
+			s.hideAt = time.Time{}
+		}
+	}
+	remoteResumeIntent := func() bool {
+		s := &v.player
+		if s.trick.active() {
+			return s.trick.wasPlaying
+		}
+		if s.scrubbing {
+			return s.scrubWasPlaying
+		}
+		return false
+	}
 	return player.RemoteHandlers{
 		Play: func() {
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() && !v.Playback.State().Playing {
-					v.Playback.Toggle()
-					v.syncNowPlaying(time.Now())
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					if wasTrick || !v.Playback.State().Playing {
+						clearInteractiveHUD(true, true)
+						if !v.Playback.State().Playing {
+							v.Playback.Toggle()
+						}
+						v.syncNowPlaying(time.Now())
+					}
 				}
 			})
 		},
 		Pause: func() {
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() && v.Playback.State().Playing {
-					v.Playback.Toggle()
-					v.syncNowPlaying(time.Now())
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					if wasTrick || v.player.scrubbing || v.Playback.State().Playing {
+						if v.Playback.State().Playing {
+							clearInteractiveHUD(true, false)
+							v.Playback.Toggle()
+						} else {
+							clearInteractiveHUD(true, true)
+						}
+						v.syncNowPlaying(time.Now())
+					}
 				}
 			})
 		},
 		Toggle: func() {
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() {
-					v.Playback.Toggle()
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					clearInteractiveHUD(true, true)
+					if wasTrick {
+						if !v.Playback.State().Playing {
+							v.Playback.Toggle()
+						}
+					} else {
+						v.Playback.Toggle()
+					}
 					v.syncNowPlaying(time.Now())
 				}
 			})
 		},
 		Next: func() {
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() && !isLivePlayback(v.Playback.State(), v.player.current()) {
+				if v.Playback != nil && v.canPublishNowPlaying(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
 					if v.stepPlayback(1, false) {
 						v.syncNowPlaying(time.Now())
 					}
@@ -277,7 +396,7 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 		},
 		Previous: func() {
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() && !isLivePlayback(v.Playback.State(), v.player.current()) {
+				if v.Playback != nil && v.canPublishNowPlaying(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
 					if v.stepPlayback(-1, false) {
 						v.syncNowPlaying(time.Now())
 					}
@@ -285,9 +404,39 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			})
 		},
 		Seek: func(seconds float64) {
+			if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+				return
+			}
 			run(func() {
-				if v.Playback != nil && v.Playback.Active() && !isLivePlayback(v.Playback.State(), v.player.current()) {
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
+					resumeAfter := remoteResumeIntent()
+					clearInteractiveHUD(false, true)
 					v.Playback.Seek(seconds)
+					if resumeAfter && !v.Playback.State().Playing {
+						v.Playback.Toggle()
+					}
+					v.syncNowPlaying(time.Now())
+				}
+			})
+		},
+		Skip: func(delta float64) {
+			if math.IsNaN(delta) || math.IsInf(delta, 0) {
+				return
+			}
+			run(func() {
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
+					resumeAfter := remoteResumeIntent()
+					scanning := v.player.trick.active() && v.player.trick.scanning()
+					scanPos := v.player.trick.position
+					clearInteractiveHUD(false, true)
+					if scanning {
+						v.Playback.Seek(scanPos + delta)
+					} else {
+						v.Playback.Skip(delta)
+					}
+					if resumeAfter && !v.Playback.State().Playing {
+						v.Playback.Toggle()
+					}
 					v.syncNowPlaying(time.Now())
 				}
 			})

@@ -20,6 +20,7 @@ import (
 
 type bgAudioTestSession struct {
 	audioOnlyByID map[string]bool
+	errByID       map[string]error
 	resolveCount  atomic.Int32
 	coverImage    image.Image
 }
@@ -49,6 +50,9 @@ func (s *bgAudioTestSession) LoadCatalogArtwork(context.Context, string) (image.
 
 func (s *bgAudioTestSession) ResolvePlayback(_ context.Context, req provider.PlaybackRequest) (provider.Playback, error) {
 	s.resolveCount.Add(1)
+	if err := s.errByID[req.Ref.ID]; err != nil {
+		return provider.Playback{}, err
+	}
 	stream := provider.PlaybackStream{Format: provider.PlaybackDirect}
 	if s.audioOnlyByID[req.Ref.ID] {
 		stream.Audio = &provider.PlaybackTrack{
@@ -61,11 +65,16 @@ func (s *bgAudioTestSession) ResolvePlayback(_ context.Context, req provider.Pla
 			Resource:    provider.PlaybackResource{URLs: []string{"https://cdn.example/" + req.Ref.ID + ".mp4"}},
 		}
 	}
+	plan := provider.PlaybackPlan{
+		Duration: 180,
+		Streams:  []provider.PlaybackStream{stream},
+	}
+	if req.Ref.Kind == provider.Live {
+		plan.Live = true
+		plan.Duration = 0
+	}
 	return provider.Playback{
-		Plan: provider.PlaybackPlan{
-			Duration: 180,
-			Streams:  []provider.PlaybackStream{stream},
-		},
+		Plan:      plan,
 		Transport: bgAudioMockTransport{},
 	}, nil
 }
@@ -134,8 +143,9 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	clock := player.Status{HasFrame: true, AudioOnly: true, Position: 12, Duration: 180}
 
 	pb := app.NewPlayback(catalog, player.Engine{
-		Open:              func(string, float64) bool { return true },
+		Open:              func(string, float64) bool { clock.Ended = false; return true },
 		SetRate:           func(float64) {},
+		Seek:              func(pos float64) { clock.Position = pos },
 		Stop:              func() {},
 		Snapshot:          func() player.Status { return clock },
 		Fullscreen:        func(active bool) { fullscreenLog = append(fullscreenLog, active) },
@@ -158,7 +168,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	})
 	view.Playback = pb
 	pb.SetPreferences(prefs)
-	pb.SetRemoteHandlers(view.RemoteHandlers(nil, nil))
+	pb.SetRemoteHandlers(view.RemoteHandlers(nil, view.NotifyPlayback))
 	view.SyncEntry()
 	t.Cleanup(func() {
 		pb.Close()
@@ -200,6 +210,9 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	}
 	if !lastNowPlaying.Active || lastNowPlaying.Title != "Nocturne in Blue" || lastNowPlaying.Artist != "Studio Trio" || len(lastNowPlaying.Artwork) == 0 {
 		t.Fatalf("expected NowPlaying metadata and artwork synced, got %+v (art=%d)", lastNowPlaying, len(lastNowPlaying.Artwork))
+	}
+	if !lastNowPlaying.AudioOnly || lastNowPlaying.Live || !lastNowPlaying.CanSeek || !lastNowPlaying.CanNext || lastNowPlaying.DefaultRate != 1 {
+		t.Fatalf("unexpected audio playlist NowPlaying flags: %+v", lastNowPlaying)
 	}
 
 	// 1st Back hides HUD; 2nd Back leaves Player while keeping audio active in background!
@@ -265,15 +278,43 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	if pb.State().Playing || state.Page != app.Home {
 		t.Fatalf("expected KeySpace to pause background audio without leaving Home, playing=%v page=%s", pb.State().Playing, state.Page)
 	}
+	if !lastNowPlaying.Active || lastNowPlaying.Rate != 0 {
+		t.Fatalf("expected KeySpace background pause to sync NowPlaying rate=0 immediately, got %+v", lastNowPlaying)
+	}
 
 	// Remote Command Center Play/Next/Previous/Seek work while in background.
 	remoteHandlers.Play()
 	if !pb.State().Playing {
 		t.Fatal("expected RemoteHandlers.Play to resume playback")
 	}
+	if !lastNowPlaying.Active || lastNowPlaying.Rate != 1 {
+		t.Fatalf("expected RemoteHandlers.Play to sync NowPlaying rate=1, got %+v", lastNowPlaying)
+	}
 	remoteHandlers.Seek(45)
 	if pb.State().Position != 45 {
 		t.Fatalf("expected RemoteHandlers.Seek(45), got %.1f", pb.State().Position)
+	}
+	remoteHandlers.Skip(10)
+	if pb.State().Position != 55 {
+		t.Fatalf("expected RemoteHandlers.Skip(+10) -> 55, got %.1f", pb.State().Position)
+	}
+	remoteHandlers.Skip(-100)
+	if pb.State().Position != 0 {
+		t.Fatalf("expected RemoteHandlers.Skip(-100) clamped to 0, got %.1f", pb.State().Position)
+	}
+	// Advance engine clock without Tick (simulating paused UI ticks during screensaver) and verify Skip uses live position.
+	clock.Position = 72
+	remoteHandlers.Skip(10)
+	if pb.State().Position != 82 {
+		t.Fatalf("expected RemoteHandlers.Skip(+10) from live engine 72 -> 82, got %.1f", pb.State().Position)
+	}
+	// While a seek is still in-flight (clock.Seeking=true), repeated Skip preserves the pending seek target.
+	clock.Seeking = true
+	clock.Position = 72
+	remoteHandlers.Skip(10)
+	clock.Seeking = false
+	if pb.State().Position != 92 {
+		t.Fatalf("expected consecutive RemoteHandlers.Skip(+10) during seek -> 92, got %.1f", pb.State().Position)
 	}
 
 	// Track 1 ends in background -> auto-advances to Track 2 and updates NowPlaying.
@@ -293,6 +334,7 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	resolvesBefore := sess.resolveCount.Load()
 	view.dispatch(func() { view.ResumeBackgroundAudio() })
 	tester.Frame()
+	tester.Frame()
 	if state.Page != app.Player || view.HasBackgroundAudio() {
 		t.Fatalf("expected seamless return to Player, page=%s bg=%v", state.Page, view.HasBackgroundAudio())
 	}
@@ -301,6 +343,64 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	}
 	if len(fullscreenLog) == 0 || fullscreenLog[len(fullscreenLog)-1] != true {
 		t.Fatalf("expected Fullscreen(true) on resume, got %v", fullscreenLog)
+	}
+
+	// Remote Play/Pause/Toggle while Player HUD is visible must reactively update the Play/Pause button
+	// via pbPlayingSig without needing a dispatch/catalogSig bump.
+	if _, ok := tester.Find(assets.Text.Playback.Pause); !ok {
+		t.Fatalf("expected Pause button (%q) while playing on Player HUD", assets.Text.Playback.Pause)
+	}
+	remoteHandlers.Pause()
+	tester.Frame()
+	if pb.State().Playing {
+		t.Fatal("expected RemoteHandlers.Pause to pause playback on Player HUD")
+	}
+	if _, ok := tester.Find(assets.Text.Playback.Play); !ok {
+		t.Fatalf("expected Play button (%q) after RemoteHandlers.Pause", assets.Text.Playback.Play)
+	}
+	if _, ok := tester.Find(assets.Text.Playback.Pause); ok {
+		t.Fatalf("expected Pause button (%q) replaced after RemoteHandlers.Pause", assets.Text.Playback.Pause)
+	}
+	remoteHandlers.Play()
+	tester.Frame()
+	if !pb.State().Playing {
+		t.Fatal("expected RemoteHandlers.Play to resume playback on Player HUD")
+	}
+	if _, ok := tester.Find(assets.Text.Playback.Pause); !ok {
+		t.Fatalf("expected Pause button (%q) restored after RemoteHandlers.Play", assets.Text.Playback.Pause)
+	}
+	remoteHandlers.Toggle()
+	tester.Frame()
+	if pb.State().Playing {
+		t.Fatal("expected RemoteHandlers.Toggle to pause playback on Player HUD")
+	}
+	if _, ok := tester.Find(assets.Text.Playback.Play); !ok {
+		t.Fatalf("expected Play button (%q) after RemoteHandlers.Toggle", assets.Text.Playback.Play)
+	}
+	remoteHandlers.Toggle()
+	tester.Frame()
+	if !pb.State().Playing {
+		t.Fatal("expected second RemoteHandlers.Toggle to resume playback on Player HUD")
+	}
+	if _, ok := tester.Find(assets.Text.Playback.Pause); !ok {
+		t.Fatalf("expected Pause button (%q) after second RemoteHandlers.Toggle", assets.Text.Playback.Pause)
+	}
+	// Remote Seek cancels any active TV timeline scrubbing so the UI reflects the remote seek immediately.
+	view.player.scrubbing = true
+	view.player.scrubPosition = 5
+	remoteHandlers.Seek(40)
+	tester.Frame()
+	if view.player.scrubbing || pb.State().Position != 40 {
+		t.Fatalf("expected RemoteHandlers.Seek(40) to clear scrubbing and seek to 40, scrubbing=%v pos=%.1f", view.player.scrubbing, pb.State().Position)
+	}
+	// Remote Previous keeps NowPlaying active (rate=0) while the previous track resolves, instead of flashing inactive.
+	remoteHandlers.Previous()
+	if !lastNowPlaying.Active || lastNowPlaying.Rate != 0 || lastNowPlaying.Title != "Nocturne in Blue" {
+		t.Fatalf("expected NowPlaying preserved during remote track switch, got %+v", lastNowPlaying)
+	}
+	pump(6)
+	if view.player.index != 0 || !lastNowPlaying.Active || lastNowPlaying.Title != "Nocturne in Blue" || lastNowPlaying.Rate != 1 {
+		t.Fatalf("expected track-1 active after RemoteHandlers.Previous, idx=%d np=%+v", view.player.index, lastNowPlaying)
 	}
 
 	// Leave to background again, then opening a regular video hard-closes background audio
@@ -321,6 +421,9 @@ func TestBackgroundAudioListeningAndRailNowPlaying(t *testing.T) {
 	pump(6)
 	if pb.State().AudioOnly || !pb.Active() {
 		t.Fatalf("expected active video-only playback, active=%v audioOnly=%v", pb.Active(), pb.State().AudioOnly)
+	}
+	if !lastNowPlaying.Active || lastNowPlaying.AudioOnly || lastNowPlaying.Live || !lastNowPlaying.CanSeek || lastNowPlaying.CanNext || lastNowPlaying.CanPrevious {
+		t.Fatalf("unexpected single video NowPlaying flags: %+v", lastNowPlaying)
 	}
 	if len(fullscreenLog) == 0 || fullscreenLog[len(fullscreenLog)-1] != true {
 		t.Fatalf("expected Fullscreen(true) when replacing background audio with video, got %v", fullscreenLog)
@@ -400,7 +503,9 @@ func TestPlaybackNowPlayingSteadyAndBufferingBackdropGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess := &bgAudioTestSession{}
+	sess := &bgAudioTestSession{
+		errByID: map[string]error{"login-only": &provider.Error{Code: provider.NeedsSignIn}},
+	}
 	queue := make(chan func(), 32)
 	drain := func() {
 		for {
@@ -423,15 +528,17 @@ func TestPlaybackNowPlayingSteadyAndBufferingBackdropGuard(t *testing.T) {
 
 	var blurCalls []float32
 	var nowPlayingCalls []player.NowPlayingInfo
+	var remoteHandlers player.RemoteHandlers
 	clock := player.Status{HasFrame: false, Buffering: true, Position: 0, Duration: 180}
 
 	pb := app.NewPlayback(catalog, player.Engine{
-		Open:          func(string, float64) bool { return true },
-		SetRate:       func(float64) {},
-		Stop:          func() {},
-		Snapshot:      func() player.Status { return clock },
-		BackdropBlur:  func(r float32) bool { blurCalls = append(blurCalls, r); return r > 0 && clock.HasFrame },
-		SetNowPlaying: func(info player.NowPlayingInfo) { nowPlayingCalls = append(nowPlayingCalls, info) },
+		Open:              func(string, float64) bool { clock.Ended = false; return true },
+		SetRate:           func(float64) {},
+		Stop:              func() {},
+		Snapshot:          func() player.Status { return clock },
+		BackdropBlur:      func(r float32) bool { blurCalls = append(blurCalls, r); return r > 0 && clock.HasFrame },
+		SetNowPlaying:     func(info player.NowPlayingInfo) { nowPlayingCalls = append(nowPlayingCalls, info) },
+		SetRemoteHandlers: func(h player.RemoteHandlers) { remoteHandlers = h },
 	}, nil, func(fn func()) { queue <- fn }, func() {
 		if view != nil {
 			view.NotifyPlayback()
@@ -449,6 +556,7 @@ func TestPlaybackNowPlayingSteadyAndBufferingBackdropGuard(t *testing.T) {
 	})
 	view.Playback = pb
 	pb.SetPreferences(prefs)
+	pb.SetRemoteHandlers(view.RemoteHandlers(nil, view.NotifyPlayback))
 	view.SyncEntry()
 	t.Cleanup(func() {
 		pb.Close()
@@ -524,5 +632,40 @@ func TestPlaybackNowPlayingSteadyAndBufferingBackdropGuard(t *testing.T) {
 	view.syncNowPlaying(resumeNow)
 	if len(nowPlayingCalls) != steadyStart+3 || nowPlayingCalls[len(nowPlayingCalls)-1].Rate != 1 {
 		t.Fatalf("expected recovery to restore NowPlaying rate=1, got %+v", nowPlayingCalls[steadyStart:])
+	}
+
+	// Live playback publishes NowPlaying with Live=true, scrubbing/skip disabled, and zero duration/elapsed.
+	clock = player.Status{HasFrame: true, Position: 0, Duration: 0}
+	livePage := view.context(state.Location, nil, true, 1920, 1080)
+	view.dispatch(func() {
+		livePage.openPlayback([]playbackItem{{item: provider.MediaItem{
+			Ref:     provider.MediaRef{EntryID: "demo", Kind: provider.Live, ID: "live-1"},
+			Title:   "Evening Stream",
+			Creator: &provider.Creator{ID: "h1", Name: "Host One"},
+		}}}, 0, false, nil)
+	})
+	pump(6)
+	liveInfo := nowPlayingCalls[len(nowPlayingCalls)-1]
+	if !liveInfo.Active || !liveInfo.Live || liveInfo.CanSeek || liveInfo.CanNext || liveInfo.CanPrevious ||
+		liveInfo.Duration != 0 || liveInfo.Elapsed != 0 || liveInfo.Title != "Evening Stream" || liveInfo.Artist != "Host One" {
+		t.Fatalf("unexpected live NowPlaying info: %+v", liveInfo)
+	}
+	remoteHandlers.Seek(30)
+	remoteHandlers.Skip(10)
+	if pb.State().Position != 0 {
+		t.Fatalf("expected live Seek/Skip to be ignored, got %.1f", pb.State().Position)
+	}
+
+	// NeedsSignIn without playable media must clear NowPlaying rather than publishing Active=true.
+	loginPage := view.context(state.Location, nil, true, 1920, 1080)
+	view.dispatch(func() {
+		loginPage.openPlayback([]playbackItem{{item: provider.MediaItem{
+			Ref:   provider.MediaRef{EntryID: "demo", Kind: provider.Video, ID: "login-only"},
+			Title: "Sign-in Required Video",
+		}}}, 0, false, nil)
+	})
+	pump(6)
+	if last := nowPlayingCalls[len(nowPlayingCalls)-1]; last.Active {
+		t.Fatalf("expected NeedsSignIn without playable media to clear NowPlaying, got %+v", last)
 	}
 }
