@@ -842,6 +842,8 @@ type tvosPlayer struct {
 
 	audioSession *audioSessionCoordinator
 
+	remoteHandlers     RemoteHandlers
+	hasRemoteHandlers  bool
 	remoteTargets      []remoteCommandTarget
 	remoteCmds         remoteCommandSet
 	nowPlayingSession  objc.ID
@@ -994,6 +996,8 @@ func (p *tvosPlayer) destroy() {
 		n.setBool(app, n.selSetIdleTimerDisabled, p.previousIdleDisabled)
 		p.idleDisabled = p.previousIdleDisabled
 	}
+	p.remoteHandlers = RemoteHandlers{}
+	p.hasRemoteHandlers = false
 	p.clearRemoteCommands()
 	p.clearNowPlayingInfo()
 	p.clearNowPlayingArtwork()

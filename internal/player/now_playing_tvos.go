@@ -48,7 +48,6 @@ var (
 		selIsActive                   objc.SEL
 		selCanBecomeActive            objc.SEL
 		selBecomeActiveWithCompletion objc.SEL
-		selRemovePlayer               objc.SEL
 		selPlayCommand                objc.SEL
 		selPauseCommand               objc.SEL
 		selTogglePlayPauseCmd         objc.SEL
@@ -173,7 +172,6 @@ func loadMediaPlayer() bool {
 		mpNative.selIsActive = sel("isActive")
 		mpNative.selCanBecomeActive = sel("canBecomeActive")
 		mpNative.selBecomeActiveWithCompletion = sel("becomeActiveIfPossibleWithCompletion:")
-		mpNative.selRemovePlayer = sel("removePlayer:")
 		mpNative.selPlayCommand = sel("playCommand")
 		mpNative.selPauseCommand = sel("pauseCommand")
 		mpNative.selTogglePlayPauseCmd = sel("togglePlayPauseCommand")
@@ -235,10 +233,10 @@ func (p *tvosPlayer) destroyNowPlayingSession() {
 	}
 	if loadMediaPlayer() {
 		tvosNative.setObj(p.nowPlayingSession, mpNative.selSetDelegate, 0)
-		if p.player != 0 {
-			tvosNative.setObj(p.nowPlayingSession, mpNative.selRemovePlayer, p.player)
-		}
 	}
+	// Release the session without calling removePlayer: first; on tvOS,
+	// MPNowPlayingSession's dealloc unregisters its AVPlayer.currentItem KVO
+	// observer and throws NSRangeException if removePlayer: already removed it.
 	setOwned(&p.nowPlayingSession, 0)
 }
 
@@ -332,12 +330,24 @@ func (p *tvosPlayer) setNowPlaying(info NowPlayingInfo) {
 	pool := n.poolPush()
 	defer n.poolPop(pool)
 
+	if !info.Active {
+		if p.nowPlayingSession != 0 || len(p.remoteTargets) > 0 {
+			p.pushNowPlayingInfo(info)
+			p.clearRemoteCommands()
+			p.destroyNowPlayingSession()
+		} else {
+			p.clearNowPlayingArtwork()
+		}
+		return
+	}
+
 	p.ensureNowPlayingSession()
+	if p.hasRemoteHandlers && len(p.remoteTargets) == 0 {
+		p.installRemoteCommands()
+	}
 	p.pushNowPlayingInfo(info)
 	p.syncRemoteCommandAvailability(info)
-	if info.Active {
-		p.activateNowPlayingSessionIfNeeded()
-	}
+	p.activateNowPlayingSessionIfNeeded()
 }
 
 func (p *tvosPlayer) refreshNowPlayingAfterSeek() {
@@ -505,10 +515,28 @@ func (p *tvosPlayer) setRemoteHandlers(handlers RemoteHandlers) {
 	if p.destroyed || !loadMediaPlayer() {
 		return
 	}
+	p.remoteHandlers = handlers
+	p.hasRemoteHandlers = handlers.Play != nil || handlers.Pause != nil || handlers.Toggle != nil ||
+		handlers.Next != nil || handlers.Previous != nil || handlers.Seek != nil || handlers.Skip != nil
+
 	n := &tvosNative
-	mp := &mpNative
 	pool := n.poolPush()
 	defer n.poolPop(pool)
+
+	if !p.hasRemoteHandlers {
+		p.clearRemoteCommands()
+		return
+	}
+	if p.nowPlayingSession == 0 && !p.nowPlayingActive {
+		return
+	}
+	p.installRemoteCommands()
+}
+
+func (p *tvosPlayer) installRemoteCommands() {
+	n := &tvosNative
+	mp := &mpNative
+	handlers := p.remoteHandlers
 
 	p.clearRemoteCommands()
 	p.ensureNowPlayingSession()
