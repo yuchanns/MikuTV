@@ -48,24 +48,24 @@ const (
 	cmTimeFlagIndefinite       = 1 << 4
 	cmTimeNumericMask          = cmTimeFlagValid | cmTimeFlagPositiveInfinity | cmTimeFlagNegativeInfinity | cmTimeFlagIndefinite
 
-	cvPixelFormat32BGRA            = 0x42475241 // 'BGRA'
-	cmVideoCodecHEVC               = 0x68766331 // 'hvc1'
-	cgImageAlphaPremultipliedLast  = 1
-	uiViewAutoresizingFlexibleSize = (1 << 1) | (1 << 4)
-	uiViewContentModeAspectFit     = 1
-	uiApplicationStateBackground   = 2
-	avKeyValueStatusLoaded         = 2
-	avPlayerItemStatusUnknown      = 0
-	avPlayerItemStatusReadyToPlay  = 1
-	avPlayerItemStatusFailed       = 2
-	avPlayerTimeControlWaiting     = 1
+	cvPixelFormat32BGRA               = 0x42475241 // 'BGRA'
+	cmVideoCodecHEVC                  = 0x68766331 // 'hvc1'
+	cgImageAlphaPremultipliedLast     = 1
+	uiViewAutoresizingFlexibleSize    = (1 << 1) | (1 << 4)
+	uiViewContentModeAspectFit        = 1
+	uiApplicationStateBackground      = 2
+	avKeyValueStatusLoaded            = 2
+	avPlayerItemStatusUnknown         = 0
+	avPlayerItemStatusReadyToPlay     = 1
+	avPlayerItemStatusFailed          = 2
+	avPlayerTimeControlWaiting        = 1
 	avAudioSessionDeactivateNotify    = 1
 	avAudioSessionPolicyLongFormAudio = 1
 	avAudioSessionInterruptEnded      = 0
 	avAudioSessionInterruptBegan      = 1
 	avAudioSessionOptShouldResume     = 1
-	avErrorNoCompatibleAlternates  = -11868
-	nsKeyValueObservingOptionNew   = 1
+	avErrorNoCompatibleAlternates     = -11868
+	nsKeyValueObservingOptionNew      = 1
 
 	kvoContextToken uintptr = 0x4d696b7556696465 // "MikuVide"
 )
@@ -86,50 +86,50 @@ var (
 		objectGetClass func(objc.ID) objc.Class
 
 		// Typed objc_msgSend entry points for ABI accuracy and zero reflection overhead.
-		getRect            func(objc.ID, objc.SEL) cgRect
-		setRect            func(objc.ID, objc.SEL, cgRect)
-		initRect           func(objc.ID, objc.SEL, cgRect) objc.ID
-		setFloat32         func(objc.ID, objc.SEL, float32)
-		getFloat32         func(objc.ID, objc.SEL) float32
-		getFloat64         func(objc.ID, objc.SEL) float64
-		setFloat64         func(objc.ID, objc.SEL, float64)
-		blurSigma          func(objc.ID, objc.SEL, float64) objc.ID
-		applyTransform     func(objc.ID, objc.SEL, cgAffineTransform) objc.ID
-		createCGImage      func(objc.ID, objc.SEL, objc.ID, cgRect) uintptr
-		getCMTime          func(objc.ID, objc.SEL) cmTime
-		getCMTimeRange     func(objc.ID, objc.SEL) cmTimeRange
-		itemTimeForHost    func(objc.ID, objc.SEL, float64) cmTime
-		hasNewPixelBuffer  func(objc.ID, objc.SEL, cmTime) bool
-		copyPixelBuffer    func(objc.ID, objc.SEL, cmTime, uintptr) uintptr
-		seekToTime         func(objc.ID, objc.SEL, cmTime, cmTime, cmTime, objc.Block)
-		initDisplayCrit    func(objc.ID, objc.SEL, float32, uintptr) objc.ID
-		statusForKey       func(objc.ID, objc.SEL, objc.ID, *objc.ID) int64
+		getRect                func(objc.ID, objc.SEL) cgRect
+		setRect                func(objc.ID, objc.SEL, cgRect)
+		initRect               func(objc.ID, objc.SEL, cgRect) objc.ID
+		setFloat32             func(objc.ID, objc.SEL, float32)
+		getFloat32             func(objc.ID, objc.SEL) float32
+		getFloat64             func(objc.ID, objc.SEL) float64
+		setFloat64             func(objc.ID, objc.SEL, float64)
+		blurSigma              func(objc.ID, objc.SEL, float64) objc.ID
+		applyTransform         func(objc.ID, objc.SEL, cgAffineTransform) objc.ID
+		createCGImage          func(objc.ID, objc.SEL, objc.ID, cgRect) uintptr
+		getCMTime              func(objc.ID, objc.SEL) cmTime
+		getCMTimeRange         func(objc.ID, objc.SEL) cmTimeRange
+		itemTimeForHost        func(objc.ID, objc.SEL, float64) cmTime
+		hasNewPixelBuffer      func(objc.ID, objc.SEL, cmTime) bool
+		copyPixelBuffer        func(objc.ID, objc.SEL, cmTime, uintptr) uintptr
+		seekToTime             func(objc.ID, objc.SEL, cmTime, cmTime, cmTime, objc.Block)
+		initDisplayCrit        func(objc.ID, objc.SEL, float32, uintptr) objc.ID
+		statusForKey           func(objc.ID, objc.SEL, objc.ID, *objc.ID) int64
 		setAudioCategory       func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, *objc.ID) bool
 		setAudioCategoryPolicy func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, uintptr, *objc.ID) bool
 		setAudioActive         func(objc.ID, objc.SEL, bool, *objc.ID) bool
 		setAudioActiveOpts     func(objc.ID, objc.SEL, bool, uintptr, *objc.ID) bool
-		getBool            func(objc.ID, objc.SEL) bool
-		getBoolObj         func(objc.ID, objc.SEL, objc.ID) bool
-		setBool            func(objc.ID, objc.SEL, bool)
-		getInt64           func(objc.ID, objc.SEL) int64
-		getUintptr         func(objc.ID, objc.SEL) uintptr
-		setUintptr         func(objc.ID, objc.SEL, uintptr)
-		insertSubview      func(objc.ID, objc.SEL, objc.ID, int64)
-		addKVO             func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, uintptr)
-		removeKVO          func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr)
-		loadValues         func(objc.ID, objc.SEL, objc.ID, objc.Block)
-		addOpBlock         func(objc.ID, objc.SEL, objc.Block)
-		addObserverSel     func(objc.ID, objc.SEL, objc.ID, objc.SEL, objc.ID, objc.ID)
-		setObj             func(objc.ID, objc.SEL, objc.ID)
-		setObj2            func(objc.ID, objc.SEL, objc.ID, objc.ID)
-		getObj             func(objc.ID, objc.SEL) objc.ID
-		getObjIdx          func(objc.ID, objc.SEL, uintptr) objc.ID
-		getObjKey          func(objc.ID, objc.SEL, objc.ID) objc.ID
-		withObj            func(objc.ID, objc.SEL, objc.ID) objc.ID
-		withObj2           func(objc.ID, objc.SEL, objc.ID, objc.ID) objc.ID
-		withUint32         func(objc.ID, objc.SEL, uint32) objc.ID
-		withPtr            func(objc.ID, objc.SEL, uintptr) objc.ID
-		arrayWithObjects   func(objc.ID, objc.SEL, unsafe.Pointer, uintptr) objc.ID
+		getBool                func(objc.ID, objc.SEL) bool
+		getBoolObj             func(objc.ID, objc.SEL, objc.ID) bool
+		setBool                func(objc.ID, objc.SEL, bool)
+		getInt64               func(objc.ID, objc.SEL) int64
+		getUintptr             func(objc.ID, objc.SEL) uintptr
+		setUintptr             func(objc.ID, objc.SEL, uintptr)
+		insertSubview          func(objc.ID, objc.SEL, objc.ID, int64)
+		addKVO                 func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr, uintptr)
+		removeKVO              func(objc.ID, objc.SEL, objc.ID, objc.ID, uintptr)
+		loadValues             func(objc.ID, objc.SEL, objc.ID, objc.Block)
+		addOpBlock             func(objc.ID, objc.SEL, objc.Block)
+		addObserverSel         func(objc.ID, objc.SEL, objc.ID, objc.SEL, objc.ID, objc.ID)
+		setObj                 func(objc.ID, objc.SEL, objc.ID)
+		setObj2                func(objc.ID, objc.SEL, objc.ID, objc.ID)
+		getObj                 func(objc.ID, objc.SEL) objc.ID
+		getObjIdx              func(objc.ID, objc.SEL, uintptr) objc.ID
+		getObjKey              func(objc.ID, objc.SEL, objc.ID) objc.ID
+		withObj                func(objc.ID, objc.SEL, objc.ID) objc.ID
+		withObj2               func(objc.ID, objc.SEL, objc.ID, objc.ID) objc.ID
+		withUint32             func(objc.ID, objc.SEL, uint32) objc.ID
+		withPtr                func(objc.ID, objc.SEL, uintptr) objc.ID
+		arrayWithObjects       func(objc.ID, objc.SEL, unsafe.Pointer, uintptr) objc.ID
 
 		// CoreMedia / CoreVideo / CoreGraphics / QuartzCore / VideoToolbox / CoreFoundation.
 		cfEqual               func(uintptr, uintptr) bool
@@ -182,67 +182,67 @@ var (
 		avMediaCharacteristicContainsHDRVideo     objc.ID
 
 		// Cached selectors.
-		selAlloc, selInit, selRetain, selRelease                    objc.SEL
-		selStringWithUTF8, selUTF8String, selDescription            objc.SEL
-		selURLWithString, selURLAssetWithURL                        objc.SEL
-		selPlayerWithItem, selPlayerItemWithAsset                   objc.SEL
-		selReplaceCurrentItem, selCurrentItem                       objc.SEL
-		selSetAllowsExtPlayback, selSetPreventsSleep                objc.SEL
-		selSetPrefForwardBuffer                                     objc.SEL
-		selRootViewController, selView, selLayer                    objc.SEL
-		selBounds, selFrame, selSetFrame, selInitWithFrame          objc.SEL
-		selSetOpaque, selSetAutoresizingMask, selSetUserInteract    objc.SEL
-		selSetClipsToBounds                                         objc.SEL
-		selSetHidden, selIsHidden, selSetBackgroundColor            objc.SEL
-		selBlackColor, selSetZPosition, selSetVideoGravity          objc.SEL
-		selSetPlayer, selInsertSubviewAtIndex, selAddSubview        objc.SEL
-		selRemoveFromSuperview, selSuperview                        objc.SEL
-		selSetContentMode, selSetImage                              objc.SEL
-		selSharedApplication, selApplicationState                   objc.SEL
-		selIsIdleTimerDisabled, selSetIdleTimerDisabled             objc.SEL
-		selDefaultCenter, selAddObserver, selRemoveObserver         objc.SEL
-		selObject, selUserInfo, selObjectForKey                     objc.SEL
-		selMainQueue, selAddOperationWithBlock                      objc.SEL
-		selAVDisplayManager, selPrefDisplayCriteria                 objc.SEL
-		selSetPrefDisplayCriteria, selDisplayCriteriaMatching       objc.SEL
-		selDisplayModeSwitchInProgress, selInitRefreshFormat        objc.SEL
-		selIsEqual, selIsEqualToString                              objc.SEL
-		selLoadValuesAsynchronously, selStatusOfValueForKey         objc.SEL
-		selCancelLoading, selIsPlayable                             objc.SEL
-		selInitWithPixelBufferAttrs, selAddOutput, selRemoveOutput  objc.SEL
-		selPause, selSetRate, selSeekToTime, selCancelPendingSeeks  objc.SEL
-		selCurrentTime, selDuration, selLoadedTimeRanges            objc.SEL
-		selCMTimeRangeValue, selStatus, selError, selCode           objc.SEL
-		selDomain, selLocalizedDescription                          objc.SEL
-		selTimeControlStatus, selReasonForWaitingToPlay             objc.SEL
-		selIsReadyForDisplay                                        objc.SEL
-		selAccessLog, selEvents, selLastObject                      objc.SEL
-		selNumberOfStalls, selNumberOfDroppedVideoFrames            objc.SEL
-		selIndicatedBitrate, selObservedBitrate, selDurationWatched objc.SEL
-		selTracks, selIsEnabled, selAssetTrack, selMediaType        objc.SEL
-		selMediaSelectionGroup, selOptions, selDisplayName          objc.SEL
-		selSelectMediaOption                                        objc.SEL
-		selFormatDescriptions, selFirstObject, selNominalFrameRate  objc.SEL
-		selVariants, selVideoAttributes                             objc.SEL
-		selHasMediaCharacteristic, selCount, selObjectAtIndex       objc.SEL
-		selArrayWithObjectsCount, selDictWithObjectForKey           objc.SEL
-		selNumberWithUnsignedInt, selUnsignedIntegerValue           objc.SEL
-		selItemTimeForHostTime, selHasNewPixelBuffer                objc.SEL
-		selCopyPixelBuffer, selImageWithCVPixelBuffer               objc.SEL
-		selExtent, selImageByApplyingTransform                      objc.SEL
-		selImageByClampingToExtent, selImageByApplyingGaussianBlur  objc.SEL
-		selContextWithOptions, selCreateCGImageFromRect             objc.SEL
-		selImageWithCGImage                                         objc.SEL
-		selSharedInstance, selSetCategoryMode, selSetCategoryPolicy objc.SEL
-		selRouteSharingPolicy, selSetActive                         objc.SEL
-		selSetActiveWithOptions, selEligibleForHDRPlayback          objc.SEL
-		selAddKVO, selRemoveKVO                                     objc.SEL
-		selHandleResignActive, selHandleBecomeActive                objc.SEL
-		selHandleItemEnded, selHandleItemFailed                     objc.SEL
-		selHandleItemStalled, selHandleAccessLog                    objc.SEL
-		selHandleModeSwitchStart, selHandleModeSwitchEnd            objc.SEL
-		selHandleModeSwitchSettings, selHandleAudioInterruption     objc.SEL
-		selHandleAudioRouteChange                                   objc.SEL
+		selAlloc, selInit, selRetain, selRelease                            objc.SEL
+		selStringWithUTF8, selUTF8String, selDescription                    objc.SEL
+		selURLWithString, selURLAssetWithURL                                objc.SEL
+		selPlayerWithItem, selPlayerItemWithAsset                           objc.SEL
+		selReplaceCurrentItem, selCurrentItem                               objc.SEL
+		selSetAllowsExtPlayback, selSetPreventsSleep                        objc.SEL
+		selSetPrefForwardBuffer                                             objc.SEL
+		selRootViewController, selView, selLayer                            objc.SEL
+		selBounds, selFrame, selSetFrame, selInitWithFrame                  objc.SEL
+		selSetOpaque, selSetAutoresizingMask, selSetUserInteract            objc.SEL
+		selSetClipsToBounds                                                 objc.SEL
+		selSetHidden, selIsHidden, selSetBackgroundColor                    objc.SEL
+		selBlackColor, selSetZPosition, selSetVideoGravity                  objc.SEL
+		selSetPlayer, selInsertSubviewAtIndex, selAddSubview                objc.SEL
+		selRemoveFromSuperview, selSuperview                                objc.SEL
+		selSetContentMode, selSetImage                                      objc.SEL
+		selSharedApplication, selApplicationState                           objc.SEL
+		selIsIdleTimerDisabled, selSetIdleTimerDisabled                     objc.SEL
+		selDefaultCenter, selAddObserver, selRemoveObserver                 objc.SEL
+		selObject, selUserInfo, selObjectForKey                             objc.SEL
+		selMainQueue, selAddOperationWithBlock                              objc.SEL
+		selAVDisplayManager, selPrefDisplayCriteria                         objc.SEL
+		selSetPrefDisplayCriteria, selDisplayCriteriaMatching               objc.SEL
+		selDisplayModeSwitchInProgress, selInitRefreshFormat                objc.SEL
+		selIsEqual, selIsEqualToString                                      objc.SEL
+		selLoadValuesAsynchronously, selStatusOfValueForKey                 objc.SEL
+		selCancelLoading, selIsPlayable                                     objc.SEL
+		selInitWithPixelBufferAttrs, selAddOutput, selRemoveOutput          objc.SEL
+		selPause, selRate, selSetRate, selSeekToTime, selCancelPendingSeeks objc.SEL
+		selCurrentTime, selDuration, selLoadedTimeRanges                    objc.SEL
+		selCMTimeRangeValue, selStatus, selError, selCode                   objc.SEL
+		selDomain, selLocalizedDescription                                  objc.SEL
+		selTimeControlStatus, selReasonForWaitingToPlay                     objc.SEL
+		selIsReadyForDisplay                                                objc.SEL
+		selAccessLog, selEvents, selLastObject                              objc.SEL
+		selNumberOfStalls, selNumberOfDroppedVideoFrames                    objc.SEL
+		selIndicatedBitrate, selObservedBitrate, selDurationWatched         objc.SEL
+		selTracks, selIsEnabled, selAssetTrack, selMediaType                objc.SEL
+		selMediaSelectionGroup, selOptions, selDisplayName                  objc.SEL
+		selSelectMediaOption                                                objc.SEL
+		selFormatDescriptions, selFirstObject, selNominalFrameRate          objc.SEL
+		selVariants, selVideoAttributes                                     objc.SEL
+		selHasMediaCharacteristic, selCount, selObjectAtIndex               objc.SEL
+		selArrayWithObjectsCount, selDictWithObjectForKey                   objc.SEL
+		selNumberWithUnsignedInt, selUnsignedIntegerValue                   objc.SEL
+		selItemTimeForHostTime, selHasNewPixelBuffer                        objc.SEL
+		selCopyPixelBuffer, selImageWithCVPixelBuffer                       objc.SEL
+		selExtent, selImageByApplyingTransform                              objc.SEL
+		selImageByClampingToExtent, selImageByApplyingGaussianBlur          objc.SEL
+		selContextWithOptions, selCreateCGImageFromRect                     objc.SEL
+		selImageWithCGImage                                                 objc.SEL
+		selSharedInstance, selSetCategoryMode, selSetCategoryPolicy         objc.SEL
+		selRouteSharingPolicy, selSetActive                                 objc.SEL
+		selSetActiveWithOptions, selEligibleForHDRPlayback                  objc.SEL
+		selAddKVO, selRemoveKVO                                             objc.SEL
+		selHandleResignActive, selHandleBecomeActive                        objc.SEL
+		selHandleItemEnded, selHandleItemFailed                             objc.SEL
+		selHandleItemStalled, selHandleAccessLog                            objc.SEL
+		selHandleModeSwitchStart, selHandleModeSwitchEnd                    objc.SEL
+		selHandleModeSwitchSettings, selHandleAudioInterruption             objc.SEL
+		selHandleAudioRouteChange                                           objc.SEL
 
 		// Retained constant NSStrings.
 		strPlayable             objc.ID
@@ -494,6 +494,7 @@ func loadTVOSPlayer() error {
 		n.selAddOutput = sel("addOutput:")
 		n.selRemoveOutput = sel("removeOutput:")
 		n.selPause = sel("pause")
+		n.selRate = sel("rate")
 		n.selSetRate = sel("setRate:")
 		n.selSeekToTime = sel("seekToTime:toleranceBefore:toleranceAfter:completionHandler:")
 		n.selCancelPendingSeeks = sel("cancelPendingSeeks")
@@ -650,6 +651,11 @@ func loadTVOSPlayer() error {
 			{Cmd: n.selHandleAudioRouteChange, Fn: func(self objc.ID, _ objc.SEL, note objc.ID) {
 				if p := lookupObserver(self); p != nil {
 					p.onAudioRouteChange(note)
+				}
+			}},
+			{Cmd: sel("nowPlayingSessionDidChangeCanBecomeActive:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+				if p := lookupObserver(self); p != nil {
+					p.onNowPlayingSessionCanBecomeActive()
 				}
 			}},
 			{Cmd: sel("observeValueForKeyPath:ofObject:change:context:"), Fn: func(self objc.ID, _ objc.SEL, _, _, _ objc.ID, ctx uintptr) {
@@ -837,9 +843,11 @@ type tvosPlayer struct {
 	audioSession *audioSessionCoordinator
 
 	remoteTargets      []remoteCommandTarget
+	remoteCmds         remoteCommandSet
+	nowPlayingSession  objc.ID
+	nowPlayingActive   bool
+	lastNowPlaying     NowPlayingInfo
 	nowPlayingArt      objc.ID
-	nowPlayingArtImg   objc.ID
-	nowPlayingArtBlock objc.Block
 	nowPlayingArtBytes []byte
 }
 
@@ -987,10 +995,11 @@ func (p *tvosPlayer) destroy() {
 		p.idleDisabled = p.previousIdleDisabled
 	}
 	p.clearRemoteCommands()
-	p.setNowPlaying(NowPlayingInfo{Active: false})
+	p.clearNowPlayingInfo()
 	p.clearNowPlayingArtwork()
 	p.stop()
 	p.clearDisplayCriteria()
+	p.destroyNowPlayingSession()
 	if p.observer != 0 {
 		center := n.getObj(objc.ID(objc.GetClass("NSNotificationCenter")), n.selDefaultCenter)
 		n.setObj(center, n.selRemoveObserver, p.observer)
@@ -1182,6 +1191,7 @@ func (p *tvosPlayer) onBecomeActive() {
 		p.applyDisplayCriteria()
 		p.applyIdle()
 		p.applyRate()
+		p.activateNowPlayingSessionIfNeeded()
 	})
 }
 
@@ -1696,6 +1706,7 @@ func (p *tvosPlayer) applyRate() {
 			p.detachBackdropOutput()
 		}
 		n.setFloat32(p.player, n.selSetRate, p.rate)
+		p.activateNowPlayingSessionIfNeeded()
 	}
 	p.applyIdle()
 }
@@ -2005,6 +2016,7 @@ func (p *tvosPlayer) seek(seconds float64) {
 				p.seeking = false
 				p.nextBufferSample = 0
 				p.applyRate()
+				p.refreshNowPlayingAfterSeek()
 			}
 		})
 	})

@@ -20,16 +20,22 @@ const (
 )
 
 type nowPlayingSyncKey struct {
-	active   bool
-	revision uint64
-	title    string
-	artist   string
-	album    string
-	playing  bool
-	rate     float64
-	duration int64
-	art      *app.CatalogArtwork
-	hasArt   bool
+	active      bool
+	audioOnly   bool
+	live        bool
+	canSeek     bool
+	canNext     bool
+	canPrevious bool
+	revision    uint64
+	title       string
+	artist      string
+	album       string
+	playing     bool
+	rate        float64
+	defaultRate float64
+	duration    int64
+	art         *app.CatalogArtwork
+	hasArt      bool
 }
 
 func (v *View) canContinueAudioInBackground() bool {
@@ -153,13 +159,14 @@ func (v *View) syncNowPlaying(now time.Time) {
 	s := &v.player
 	state := v.Playback.State()
 	item := s.current()
-	if isLivePlayback(state, item) || state.Failure != "" {
+	if state.Failure != "" {
 		if s.nowPlayingKey.active {
 			s.nowPlayingKey = nowPlayingSyncKey{}
 			v.Playback.SetNowPlaying(player.NowPlayingInfo{Active: false})
 		}
 		return
 	}
+	live := isLivePlayback(state, item)
 	title := strings.TrimSpace(item.item.Title)
 	artist := ""
 	if item.item.Creator != nil {
@@ -186,42 +193,73 @@ func (v *View) syncNowPlaying(now time.Time) {
 	if state.Loading || state.Switching || state.Clock.Buffering || state.Clock.Ended {
 		rate = 0
 	}
+	defaultRate := v.Playback.Rate()
+	if live || defaultRate <= 0 {
+		defaultRate = 1
+	}
+	mode := v.playbackLoopMode()
+	_, canNext := s.stepIndex(1, mode)
+	_, canPrev := s.stepIndex(-1, mode)
+	if live {
+		canNext, canPrev = false, false
+	}
+	canSeek := !live && state.Duration > 0
+	duration := state.Duration
+	elapsed := state.Position
+	if live {
+		duration, elapsed = 0, 0
+	}
 	key := nowPlayingSyncKey{
-		active:   true,
-		revision: state.Revision,
-		title:    title,
-		artist:   artist,
-		album:    album,
-		playing:  state.Playing,
-		rate:     rate,
-		duration: int64(state.Duration),
-		art:      art,
-		hasArt:   len(s.nowPlayingArtJPG) > 0,
+		active:      true,
+		audioOnly:   state.AudioOnly,
+		live:        live,
+		canSeek:     canSeek,
+		canNext:     canNext,
+		canPrevious: canPrev,
+		revision:    state.Revision,
+		title:       title,
+		artist:      artist,
+		album:       album,
+		playing:     state.Playing,
+		rate:        rate,
+		defaultRate: defaultRate,
+		duration:    int64(duration),
+		art:         art,
+		hasArt:      len(s.nowPlayingArtJPG) > 0,
 	}
-	expectedPos := s.nowPlayingPos
-	if s.nowPlayingKey.rate > 0 && !s.nowPlayingAt.IsZero() && now.After(s.nowPlayingAt) {
-		expectedPos += now.Sub(s.nowPlayingAt).Seconds() * s.nowPlayingKey.rate
+	drifted := false
+	if !live {
+		expectedPos := s.nowPlayingPos
+		if s.nowPlayingKey.rate > 0 && !s.nowPlayingAt.IsZero() && now.After(s.nowPlayingAt) {
+			expectedPos += now.Sub(s.nowPlayingAt).Seconds() * s.nowPlayingKey.rate
+		}
+		driftLimit := nowPlayingDriftThreshold
+		if rate == 0 {
+			driftLimit = nowPlayingPausedDriftThreshold
+		}
+		drifted = math.Abs(elapsed-expectedPos) >= driftLimit
 	}
-	driftLimit := nowPlayingDriftThreshold
-	if rate == 0 {
-		driftLimit = nowPlayingPausedDriftThreshold
-	}
-	drifted := math.Abs(state.Position-expectedPos) >= driftLimit
 	if key == s.nowPlayingKey && !drifted && !s.nowPlayingAt.IsZero() {
 		return
 	}
 	s.nowPlayingKey = key
 	s.nowPlayingAt = now
-	s.nowPlayingPos = state.Position
+	s.nowPlayingPos = elapsed
 	v.Playback.SetNowPlaying(player.NowPlayingInfo{
-		Active:   true,
-		Title:    title,
-		Artist:   artist,
-		Album:    album,
-		Duration: state.Duration,
-		Elapsed:  state.Position,
-		Rate:     rate,
-		Artwork:  s.nowPlayingArtJPG,
+		Active:      true,
+		AudioOnly:   state.AudioOnly,
+		Live:        live,
+		CanSeek:     canSeek,
+		CanNext:     canNext,
+		CanPrevious: canPrev,
+		Title:       title,
+		Artist:      artist,
+		Album:       album,
+		Duration:    duration,
+		Elapsed:     elapsed,
+		Rate:        rate,
+		DefaultRate: defaultRate,
+		Artwork:     s.nowPlayingArtJPG,
 	})
 }
 
@@ -285,9 +323,28 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			})
 		},
 		Seek: func(seconds float64) {
+			if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+				return
+			}
 			run(func() {
 				if v.Playback != nil && v.Playback.Active() && !isLivePlayback(v.Playback.State(), v.player.current()) {
 					v.Playback.Seek(seconds)
+					v.syncNowPlaying(time.Now())
+				}
+			})
+		},
+		Skip: func(delta float64) {
+			if math.IsNaN(delta) || math.IsInf(delta, 0) {
+				return
+			}
+			run(func() {
+				if v.Playback != nil && v.Playback.Active() && !isLivePlayback(v.Playback.State(), v.player.current()) {
+					st := v.Playback.State()
+					target := max(0, st.Position+delta)
+					if st.Duration > 0 && target > st.Duration {
+						target = st.Duration
+					}
+					v.Playback.Seek(target)
 					v.syncNowPlaying(time.Now())
 				}
 			})

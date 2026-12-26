@@ -6,14 +6,20 @@ type ViewportRect struct {
 }
 
 type NowPlayingInfo struct {
-	Active   bool
-	Title    string
-	Artist   string
-	Album    string
-	Duration float64
-	Elapsed  float64
-	Rate     float64
-	Artwork  []byte
+	Active      bool
+	AudioOnly   bool
+	Live        bool
+	CanSeek     bool
+	CanNext     bool
+	CanPrevious bool
+	Title       string
+	Artist      string
+	Album       string
+	Duration    float64
+	Elapsed     float64
+	Rate        float64
+	DefaultRate float64
+	Artwork     []byte
 }
 
 type RemoteHandlers struct {
@@ -23,6 +29,7 @@ type RemoteHandlers struct {
 	Next     func()
 	Previous func()
 	Seek     func(seconds float64)
+	Skip     func(delta float64)
 }
 
 type Engine struct {
