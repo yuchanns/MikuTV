@@ -157,7 +157,7 @@ func (v *View) canPublishNowPlaying(state app.PlaybackState) bool {
 	if v == nil || v.Playback == nil || !v.Playback.Active() {
 		return false
 	}
-	if state.Failure != "" || state.LiveEnded || state.PreviewPending ||
+	if state.Failure != "" || state.LiveEnded || state.PreviewPending || playbackPreviewEnded(state) ||
 		state.Resolution.Plan.Access == provider.VideoAccessRestricted {
 		return false
 	}
@@ -209,7 +209,7 @@ func (v *View) syncNowPlaying(now time.Time) {
 	}
 
 	rate := v.Playback.EffectiveRate()
-	if state.Loading || state.Switching || state.Clock.Buffering || state.Clock.Ended {
+	if state.Loading || !v.Playback.HasMedia() || state.Clock.Buffering || state.Clock.Ended {
 		rate = 0
 	}
 	defaultRate := v.Playback.Rate()
@@ -298,15 +298,31 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			exec()
 		}
 	}
-	clearInteractiveHUD := func() {
+	clearInteractiveHUD := func(keepTrickPos bool, resetTrickRate bool) {
 		s := &v.player
 		if s.trick.active() {
+			wasScanning := s.trick.scanning()
+			targetPos := s.trick.position
 			s.trick.reset()
+			if keepTrickPos && wasScanning && v.Playback != nil && v.Playback.Active() {
+				state := v.Playback.State()
+				if math.Abs(targetPos-state.Position) > 0.25 || state.Clock.Seeking {
+					v.Playback.Seek(targetPos)
+				}
+			}
+		}
+		if resetTrickRate && v.Playback != nil && v.Playback.TrickRate() != 0 {
+			v.Playback.SetTrickRate(0)
 		}
 		s.trick.clearFeedback()
 		s.trick.clearScrubTap()
 		s.scrubbing = false
-		s.selectingChapter = false
+		if s.selectingChapter {
+			s.selectingChapter = false
+			if !s.background && v.State != nil && v.State.Page == app.Player && s.visible {
+				v.State.Focus, v.reveal = playerTimeline, true
+			}
+		}
 		if s.visible {
 			s.hideAt = time.Time{}
 		}
@@ -314,27 +330,46 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 	return player.RemoteHandlers{
 		Play: func() {
 			run(func() {
-				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !v.Playback.State().Playing {
-					clearInteractiveHUD()
-					v.Playback.Toggle()
-					v.syncNowPlaying(time.Now())
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					if wasTrick || !v.Playback.State().Playing {
+						clearInteractiveHUD(true, true)
+						if !v.Playback.State().Playing {
+							v.Playback.Toggle()
+						}
+						v.syncNowPlaying(time.Now())
+					}
 				}
 			})
 		},
 		Pause: func() {
 			run(func() {
-				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && v.Playback.State().Playing {
-					clearInteractiveHUD()
-					v.Playback.Toggle()
-					v.syncNowPlaying(time.Now())
+				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					if wasTrick || v.Playback.State().Playing {
+						if v.Playback.State().Playing {
+							clearInteractiveHUD(true, false)
+							v.Playback.Toggle()
+						} else {
+							clearInteractiveHUD(true, true)
+						}
+						v.syncNowPlaying(time.Now())
+					}
 				}
 			})
 		},
 		Toggle: func() {
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) {
-					clearInteractiveHUD()
-					v.Playback.Toggle()
+					wasTrick := v.player.trick.active() || v.Playback.TrickRate() != 0
+					clearInteractiveHUD(true, true)
+					if wasTrick {
+						if !v.Playback.State().Playing {
+							v.Playback.Toggle()
+						}
+					} else {
+						v.Playback.Toggle()
+					}
 					v.syncNowPlaying(time.Now())
 				}
 			})
@@ -363,7 +398,7 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			}
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
-					clearInteractiveHUD()
+					clearInteractiveHUD(false, true)
 					v.Playback.Seek(seconds)
 					v.syncNowPlaying(time.Now())
 				}
@@ -375,8 +410,14 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			}
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
-					clearInteractiveHUD()
-					v.Playback.Skip(delta)
+					scanning := v.player.trick.active() && v.player.trick.scanning()
+					scanPos := v.player.trick.position
+					clearInteractiveHUD(false, true)
+					if scanning {
+						v.Playback.Seek(scanPos + delta)
+					} else {
+						v.Playback.Skip(delta)
+					}
 					v.syncNowPlaying(time.Now())
 				}
 			})

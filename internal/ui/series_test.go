@@ -529,6 +529,21 @@ func TestSeriesPlaybackHeroEpisodesUpcomingAndAccessStates(t *testing.T) {
 		t.Fatalf("expected clicking ep 2 on Series detail to play cid-2 preview, got page=%s part=%d targetPart=%q pending=%t",
 			state.Page, view.videoDetail.part, playback.State().Target.PartID, playback.State().PreviewPending)
 	}
+	if lastNowPlaying.Active {
+		t.Fatalf("expected PreviewPending cid-2 to keep NowPlaying inactive, got %+v", lastNowPlaying)
+	}
+	// Confirming preview publishes NowPlaying; exhausting the trial clears NowPlaying on the access dialog.
+	playback.StartPreview()
+	tester.Frame()
+	if !lastNowPlaying.Active || !lastNowPlaying.CanSeek {
+		t.Fatalf("expected active NowPlaying during confirmed trial preview, got %+v", lastNowPlaying)
+	}
+	clock.Ended = true
+	view.NotifyPlayback()
+	tester.Frame()
+	if lastNowPlaying.Active || lastNowPlaying.CanSeek || lastNowPlaying.CanNext {
+		t.Fatalf("expected ended trial preview access dialog to clear NowPlaying, got %+v", lastNowPlaying)
+	}
 }
 
 func TestSeriesTrackingSyncAcrossHubCalendarDetailAndFeedback(t *testing.T) {

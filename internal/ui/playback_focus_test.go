@@ -697,7 +697,10 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	source := &autoNextPlaybackSession{plans: make(chan provider.PlaybackPlan, 8)}
 	clock := player.Status{HasFrame: true, Duration: 300, Position: 60, BufferEnd: 120}
 	var engineRate float64
+	var rateLog []float64
 	var seeks []float64
+	var lastNowPlaying player.NowPlayingInfo
+	var remoteHandlers player.RemoteHandlers
 	view := newTestView(t, Options{State: state, Pages: pages, Assets: assets, Theme: theme.Default()})
 	catalogEvents := make(chan func(), 8)
 	view.Catalog = app.NewCatalog(func(string) provider.Session { return source }, func(fn func()) { catalogEvents <- fn }, func() {})
@@ -706,12 +709,18 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	view.Playback = app.NewPlayback(view.Catalog, player.Engine{
 		Open:     func(string, float64) bool { return true },
 		Snapshot: func() player.Status { return clock },
-		SetRate:  func(r float64) { engineRate = r },
+		SetRate: func(r float64) {
+			engineRate = r
+			rateLog = append(rateLog, r)
+		},
 		Seek: func(sec float64) {
 			seeks = append(seeks, sec)
 			clock.Position = sec
 		},
+		SetNowPlaying:     func(info player.NowPlayingInfo) { lastNowPlaying = info },
+		SetRemoteHandlers: func(h player.RemoteHandlers) { remoteHandlers = h },
 	}, nil, func(fn func()) { deliveries <- fn }, func() {})
+	view.Playback.SetRemoteHandlers(view.RemoteHandlers(nil, view.NotifyPlayback))
 	defer view.Playback.Close()
 
 	item := provider.MediaItem{
@@ -977,6 +986,162 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 	if view.player.trick.rate != 0 || !view.Playback.State().Playing || engineRate != 1.25 {
 		t.Fatalf("Escape after timeline -2x rewind should resume 1.25x: trick=%.1f playing=%t engine=%.2f",
 			view.player.trick.rate, view.Playback.State().Playing, engineRate)
+	}
+
+	// 13. RemoteHandlers during trick play (+4x, +2x, paused +2x) and chapter selection:
+	//     must reset Playback.TrickRate(0), restore user's 1.25x or paused target state,
+	//     and return focus to playerTimeline when exiting chapter selection.
+	enterHidden4x := func() {
+		view.player.visible = false
+		state.Focus, view.reveal = playerWake, true
+		view.NotifyPlayback()
+		tester.Frame()
+		tester.Advance(1600 * time.Millisecond)
+		tester.Key(0, ui.KeyRight)
+		tester.Frame()
+		tester.Advance(150 * time.Millisecond)
+		tester.Key(0, ui.KeyRight)
+		tester.Frame()
+		tester.Key(0, ui.KeyRight)
+		tester.Frame()
+		if view.player.trick.rate != 4 || view.Playback.TrickRate() != 4 || engineRate != 0 {
+			t.Fatalf("expected +4x scan setup, got uiTrick=%.1f pbTrick=%.1f engine=%.2f",
+				view.player.trick.rate, view.Playback.TrickRate(), engineRate)
+		}
+	}
+
+	// 13a. +4x scan -> Remote Seek(136) exits trick and resumes 1.25x.
+	enterHidden4x()
+	remoteHandlers.Seek(136)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || math.Abs(view.Playback.State().Position-136) > 0.1 {
+		t.Fatalf("+4x -> Remote Seek(136) failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f pos=%.1f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, view.Playback.State().Position)
+	}
+
+	// 13b. +4x scan -> Remote Skip(+10) exits trick and resumes 1.25x from scan position + 10.
+	enterHidden4x()
+	scanPos := view.player.trick.position
+	remoteHandlers.Skip(10)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || math.Abs(view.Playback.State().Position-(scanPos+10)) > 0.2 {
+		t.Fatalf("+4x -> Remote Skip(+10) failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f pos=%.1f want=%.1f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, view.Playback.State().Position, scanPos+10)
+	}
+
+	// 13c. +2x scan -> Remote Seek(140) exits trick back to user's 1.25x (not stuck at 2x).
+	tester.Advance(1600 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	tester.Advance(150 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	if view.player.trick.rate != 2 || view.Playback.TrickRate() != 2 || engineRate != 2 {
+		t.Fatalf("expected +2x setup, got uiTrick=%.1f pbTrick=%.1f engine=%.2f", view.player.trick.rate, view.Playback.TrickRate(), engineRate)
+	}
+	remoteHandlers.Seek(140)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 {
+		t.Fatalf("+2x -> Remote Seek(140) should restore 1.25x: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+
+	// 13d. +4x scan -> Remote Play exits scan back to 1.25x (not blocked by Playing=true).
+	enterHidden4x()
+	remoteHandlers.Play()
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 {
+		t.Fatalf("+4x -> Remote Play failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+
+	// 13e. +4x scan -> Remote Pause exits scan to paused without flashing 1.25x.
+	enterHidden4x()
+	rateLog = rateLog[:0]
+	remoteHandlers.Pause()
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || view.Playback.State().Playing ||
+		engineRate != 0 || lastNowPlaying.Rate != 0 {
+		t.Fatalf("+4x -> Remote Pause failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+	for _, r := range rateLog {
+		if r != 0 {
+			t.Fatalf("+4x -> Remote Pause flashed non-zero engine rate: %v", rateLog)
+		}
+	}
+
+	// 13f. Paused + hidden double-tap Right enters +2x (Playing=false, engineRate=2);
+	//      Remote Pause must exit +2x to paused (rate=0) instead of being ignored.
+	tester.Advance(1600 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	tester.Advance(150 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	if view.Playback.State().Playing || view.Playback.TrickRate() != 2 || engineRate != 2 || lastNowPlaying.Rate != 2 {
+		t.Fatalf("expected paused +2x setup, got playing=%t pbTrick=%.1f engine=%.2f npRate=%.2f",
+			view.Playback.State().Playing, view.Playback.TrickRate(), engineRate, lastNowPlaying.Rate)
+	}
+	remoteHandlers.Pause()
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || view.Playback.State().Playing ||
+		engineRate != 0 || lastNowPlaying.Rate != 0 {
+		t.Fatalf("paused +2x -> Remote Pause failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+
+	// 13g. Resume via Remote Play, enter +4x, Remote Toggle exits scan back to 1.25x.
+	remoteHandlers.Play()
+	tester.Frame()
+	enterHidden4x()
+	remoteHandlers.Toggle()
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 {
+		t.Fatalf("+4x -> Remote Toggle failed: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+
+	// 13h. Hidden -> Up -> Up (chapter selection) -> Remote Seek(136) exits chapters
+	//      and restores focus to playerTimeline so Right enters timeline scrub immediately.
+	view.player.visible = false
+	state.Focus, view.reveal = playerWake, true
+	view.NotifyPlayback()
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	if !view.player.selectingChapter || state.Focus == playerTimeline {
+		t.Fatalf("expected chapter selection focus before Remote Seek, selecting=%t focus=%s", view.player.selectingChapter, state.Focus)
+	}
+	remoteHandlers.Seek(136)
+	tester.Frame()
+	if view.player.selectingChapter || state.Focus != playerTimeline || view.FocusedID() != playerTimeline {
+		t.Fatalf("Remote Seek during chapter selection should restore playerTimeline focus: selecting=%t stateFocus=%s focusedID=%s",
+			view.player.selectingChapter, state.Focus, view.FocusedID())
+	}
+	tester.Advance(700 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	if !view.player.scrubbing {
+		t.Fatalf("expected Right on restored playerTimeline to enter scrubbing, focus=%s", view.FocusedID())
+	}
+
+	// 13i. In-place quality switch while the current stream is still playing preserves NowPlaying rate=1.25.
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	view.Playback.ChooseQuality("1080")
+	view.NotifyPlayback()
+	tester.Frame()
+	if !view.Playback.State().Switching || !lastNowPlaying.Active || lastNowPlaying.Rate != 1.25 || !lastNowPlaying.CanSeek {
+		t.Fatalf("expected in-place quality switch to preserve live NowPlaying rate=1.25, switching=%t np=%+v",
+			view.Playback.State().Switching, lastNowPlaying)
 	}
 }
 
