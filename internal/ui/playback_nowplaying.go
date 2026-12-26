@@ -317,6 +317,7 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 		s.trick.clearFeedback()
 		s.trick.clearScrubTap()
 		s.scrubbing = false
+		s.scrubWasPlaying = false
 		if s.selectingChapter {
 			s.selectingChapter = false
 			if !s.background && v.State != nil && v.State.Page == app.Player && s.visible {
@@ -326,6 +327,16 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 		if s.visible {
 			s.hideAt = time.Time{}
 		}
+	}
+	remoteResumeIntent := func() bool {
+		s := &v.player
+		if s.trick.active() {
+			return s.trick.wasPlaying
+		}
+		if s.scrubbing {
+			return s.scrubWasPlaying
+		}
+		return false
 	}
 	return player.RemoteHandlers{
 		Play: func() {
@@ -398,8 +409,12 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			}
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
+					resumeAfter := remoteResumeIntent()
 					clearInteractiveHUD(false, true)
 					v.Playback.Seek(seconds)
+					if resumeAfter && !v.Playback.State().Playing {
+						v.Playback.Toggle()
+					}
 					v.syncNowPlaying(time.Now())
 				}
 			})
@@ -410,6 +425,7 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 			}
 			run(func() {
 				if v.Playback != nil && v.canControlNowPlayingMedia(v.Playback.State()) && !isLivePlayback(v.Playback.State(), v.player.current()) {
+					resumeAfter := remoteResumeIntent()
 					scanning := v.player.trick.active() && v.player.trick.scanning()
 					scanPos := v.player.trick.position
 					clearInteractiveHUD(false, true)
@@ -417,6 +433,9 @@ func (v *View) RemoteHandlers(post func(func()), invalidate func()) player.Remot
 						v.Playback.Seek(scanPos + delta)
 					} else {
 						v.Playback.Skip(delta)
+					}
+					if resumeAfter && !v.Playback.State().Playing {
+						v.Playback.Toggle()
 					}
 					v.syncNowPlaying(time.Now())
 				}

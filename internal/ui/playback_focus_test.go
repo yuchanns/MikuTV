@@ -1133,9 +1133,174 @@ func TestPlaybackQuickSkipAndMultiSpeedTrickPlay(t *testing.T) {
 		t.Fatalf("expected Right on restored playerTimeline to enter scrubbing, focus=%s", view.FocusedID())
 	}
 
-	// 13i. In-place quality switch while the current stream is still playing preserves NowPlaying rate=1.25.
+	// 13i. Timeline scrub / scrub+chapters / timeline -2x rewind preserve prior playing vs paused intent on Remote Seek/Skip.
+	// Playing 1.25x -> timeline single Right (scrub) -> Remote Seek(136) resumes 1.25x.
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
+	if !view.Playback.State().Playing || engineRate != 1.25 {
+		t.Fatalf("expected playing 1.25x before 13i, playing=%t engine=%.2f", view.Playback.State().Playing, engineRate)
+	}
+	tester.Advance(700 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	if !view.player.scrubbing || view.Playback.State().Playing {
+		t.Fatalf("expected timeline scrub temporary pause, scrubbing=%t playing=%t", view.player.scrubbing, view.Playback.State().Playing)
+	}
+	remoteHandlers.Seek(136)
+	tester.Frame()
+	if view.player.scrubbing || !view.Playback.State().Playing || engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || math.Abs(view.Playback.State().Position-136) > 0.1 {
+		t.Fatalf("scrub -> Remote Seek(136) should resume 1.25x: scrubbing=%t playing=%t engine=%.2f npRate=%.2f pos=%.1f",
+			view.player.scrubbing, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, view.Playback.State().Position)
+	}
+
+	// Playing 1.25x -> timeline single Right (scrub) -> Up (chapters) -> Remote Skip(+10) restores playerTimeline focus and resumes 1.25x.
+	tester.Advance(700 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	if !view.player.scrubbing || !view.player.selectingChapter || view.Playback.State().Playing {
+		t.Fatalf("expected scrub+chapters paused state, scrubbing=%t chapters=%t playing=%t",
+			view.player.scrubbing, view.player.selectingChapter, view.Playback.State().Playing)
+	}
+	remoteHandlers.Skip(10)
+	tester.Frame()
+	if view.player.scrubbing || view.player.selectingChapter || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || state.Focus != playerTimeline || view.FocusedID() != playerTimeline {
+		t.Fatalf("scrub+chapters -> Remote Skip(+10) failed: scrubbing=%t chapters=%t playing=%t engine=%.2f npRate=%.2f focus=%s focused=%s",
+			view.player.scrubbing, view.player.selectingChapter, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, state.Focus, view.FocusedID())
+	}
+
+	// Playing 1.25x -> timeline double-tap Left (-2x rewind) -> Remote Seek(136) and Skip(+10) resume 1.25x.
+	enterTimelineRewind := func() {
+		tester.Advance(700 * time.Millisecond)
+		tester.Key(0, ui.KeyLeft)
+		tester.Frame()
+		tester.Advance(200 * time.Millisecond)
+		tester.Key(0, ui.KeyLeft)
+		tester.Frame()
+		if view.player.trick.rate != -2 || view.Playback.TrickRate() != -2 || engineRate != 0 {
+			t.Fatalf("expected timeline -2x rewind setup, uiTrick=%.1f pbTrick=%.1f engine=%.2f",
+				view.player.trick.rate, view.Playback.TrickRate(), engineRate)
+		}
+	}
+	enterTimelineRewind()
+	remoteHandlers.Seek(136)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || math.Abs(view.Playback.State().Position-136) > 0.1 {
+		t.Fatalf("timeline -2x -> Remote Seek(136) should resume 1.25x: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f pos=%.1f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, view.Playback.State().Position)
+	}
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	enterTimelineRewind()
+	rewindPos := view.player.trick.position
+	remoteHandlers.Skip(10)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || !view.Playback.State().Playing ||
+		engineRate != 1.25 || lastNowPlaying.Rate != 1.25 || math.Abs(view.Playback.State().Position-(rewindPos+10)) > 0.2 {
+		t.Fatalf("timeline -2x -> Remote Skip(+10) should resume 1.25x: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f pos=%.1f want=%.1f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate, view.Playback.State().Position, rewindPos+10)
+	}
+
+	// Paused controls -> timeline scrub or timeline -2x -> Remote Seek/Skip must stay paused (0x).
+	remoteHandlers.Pause()
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	tester.Advance(700 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	remoteHandlers.Seek(136)
+	tester.Frame()
+	if view.player.scrubbing || view.Playback.State().Playing || engineRate != 0 || lastNowPlaying.Rate != 0 {
+		t.Fatalf("paused scrub -> Remote Seek(136) must stay paused: scrubbing=%t playing=%t engine=%.2f npRate=%.2f",
+			view.player.scrubbing, view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+	enterTimelineRewind()
+	remoteHandlers.Seek(120)
+	tester.Frame()
+	if view.player.trick.rate != 0 || view.Playback.TrickRate() != 0 || view.Playback.State().Playing || engineRate != 0 || lastNowPlaying.Rate != 0 {
+		t.Fatalf("paused timeline -2x -> Remote Seek(120) must stay paused: uiTrick=%.1f pbTrick=%.1f playing=%t engine=%.2f npRate=%.2f",
+			view.player.trick.rate, view.Playback.TrickRate(), view.Playback.State().Playing, engineRate, lastNowPlaying.Rate)
+	}
+
+	// 13j. Remote Next/Previous from hidden HUD or chapter selection restores valid focus on foreground Player.
+	remoteHandlers.Play()
+	tester.Frame()
+	ep2 := playbackItem{
+		item:   provider.MediaItem{Ref: provider.MediaRef{EntryID: entries[0].ID, Kind: provider.Video, ID: "BV1trick"}, Title: "Trick Play Ep 2"},
+		partID: "p2",
+	}
+	view.player.items = append(view.player.items, ep2)
+	view.NotifyPlayback()
+	tester.Frame()
+
+	// Hidden HUD -> Remote Next (ep 2 without chapters) focuses playerToggle.
+	view.player.visible = false
+	state.Focus, view.reveal = playerWake, true
+	view.NotifyPlayback()
+	tester.Frame()
+	source.plans <- provider.PlaybackPlan{PartID: "p2", Duration: 300, Access: provider.VideoAccessGranted}
+	remoteHandlers.Next()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 1 || !view.player.visible || state.Focus != playerToggle || view.FocusedID() != playerToggle {
+		t.Fatalf("hidden HUD -> Remote Next focus failed: idx=%d visible=%t stateFocus=%s focusedID=%s",
+			view.player.index, view.player.visible, state.Focus, view.FocusedID())
+	}
+
+	// Hidden HUD -> Remote Previous (back to ep 1 with chapters) focuses playerToggle.
+	view.player.visible = false
+	state.Focus, view.reveal = playerWake, true
+	view.NotifyPlayback()
+	tester.Frame()
+	source.plans <- provider.PlaybackPlan{
+		PartID: "p1", Duration: 300, Access: provider.VideoAccessGranted,
+		Chapters: []provider.PlaybackChapter{{Title: "Opening", Start: 0}, {Title: "Main", Start: 120}},
+	}
+	remoteHandlers.Previous()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 0 || !view.player.visible || state.Focus != playerToggle || view.FocusedID() != playerToggle {
+		t.Fatalf("hidden HUD -> Remote Previous focus failed: idx=%d visible=%t stateFocus=%s focusedID=%s",
+			view.player.index, view.player.visible, state.Focus, view.FocusedID())
+	}
+
+	// Chapter selection (Up -> Up) -> Remote Next (ep 2 without chapters) focuses playerTimeline so Right enters scrub.
+	view.player.visible = false
+	state.Focus, view.reveal = playerWake, true
+	view.NotifyPlayback()
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	if !view.player.selectingChapter {
+		t.Fatalf("expected selectingChapter before Remote Next, focus=%s", state.Focus)
+	}
+	source.plans <- provider.PlaybackPlan{PartID: "p2", Duration: 300, Access: provider.VideoAccessGranted}
+	remoteHandlers.Next()
+	deliver()
+	view.NotifyPlayback()
+	tester.Frame()
+	if view.player.index != 1 || view.player.selectingChapter || state.Focus != playerTimeline || view.FocusedID() != playerTimeline {
+		t.Fatalf("chapter selection -> Remote Next should restore playerTimeline: idx=%d chapters=%t stateFocus=%s focusedID=%s",
+			view.player.index, view.player.selectingChapter, state.Focus, view.FocusedID())
+	}
+	tester.Advance(700 * time.Millisecond)
+	tester.Key(0, ui.KeyRight)
+	tester.Frame()
+	if !view.player.scrubbing {
+		t.Fatalf("expected Right after chapter -> Remote Next to enter scrubbing, focus=%s", view.FocusedID())
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+
+	// 13k. In-place quality switch while the current stream is still playing preserves NowPlaying rate=1.25.
 	view.Playback.ChooseQuality("1080")
 	view.NotifyPlayback()
 	tester.Frame()
